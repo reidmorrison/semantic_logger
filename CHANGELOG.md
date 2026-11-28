@@ -172,6 +172,10 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   level, even when `call_site_level` is `nil`, rather than only at or above `call_site_level`, which
   now decides only when Semantic Logger finds a call site itself. See
   [A supplied call site is recorded at any level](https://logger.reidmorrison.com/upgrading.html#a-supplied-call-site-is-recorded-at-any-level).
+- A log call that passes `call_site: false` has no file name and line number in the text and JSON
+  formatters or the OpenTelemetry `code.file.path` and `code.line.number`, rather than taking them
+  from the entry's backtrace or the logged exception's backtrace, which is still kept. See
+  [`call_site: false` leaves out the file name and line number](https://logger.reidmorrison.com/upgrading.html#callsite-false-leaves-out-the-file-name-and-line-number).
 - The HTTP appender, and every appender built on it, such as `:otlp`, `:loki`, and the `:otlp` metric
   appender, reports to the internal logger, rather than raising from `add_appender` or a reopen, when
   it cannot connect, such as while a collector is not listening yet; the next request connects. Any

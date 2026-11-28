@@ -166,9 +166,12 @@ module SemanticLogger
 
           it "omits the file and line for call_site: false" do
             original = SemanticLogger.call_site_level
-            SemanticLogger.call_site_level = :trace
-            log.assign(message: "Failed", call_site: false, backtrace: backtrace)
-            SemanticLogger.call_site_level = original
+            begin
+              SemanticLogger.call_site_level = :trace
+              log.assign(message: "Failed", call_site: false, backtrace: backtrace)
+            ensure
+              SemanticLogger.call_site_level = original
+            end
 
             refute attributes.key?("code.file.path")
             refute attributes.key?("code.line.number")

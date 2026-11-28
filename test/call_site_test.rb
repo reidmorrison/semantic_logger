@@ -709,6 +709,14 @@ module SemanticLogger
           end
         end
 
+        it "takes the file name and line from a call site set after call_site: false" do
+          events = semantic_logger_events { SemanticLogger["Rack"].error("Failed", call_site: false) }
+          log    = events.first
+          log.call_site = SemanticLogger::CallSite.new("/app/models/order.rb", 12, "Order#submit")
+
+          assert_equal ["order.rb", 12], log.file_name_and_line(true)
+        end
+
         it "has no file name and line for call_site: false below call_site_level either" do
           with_call_site_level(nil) do
             events = semantic_logger_events { SemanticLogger["Rack"].error("Failed", call_site: false) }

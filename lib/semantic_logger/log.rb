@@ -123,6 +123,7 @@ module SemanticLogger
       @tags        = Context.tags(thread)
       @named_tags  = Context.named_tags(thread)
       @level_index = index.nil? ? Levels.index(level) : index
+      @without_location = false
     end
 
     # Assign named arguments to this log entry, supplying defaults where applicable
@@ -470,8 +471,8 @@ module SemanticLogger
 
     # Returns [String, Integer] the file name and line number where the entry was logged: from the call
     # site, or else the first line of the backtrace, or of the exception's backtrace.
-    # nil when there are none, or when the log call passed `call_site: false`, since it then said that
-    # the entry is about no place in the code.
+    # nil when there are none, or when the entry has no call site because the log call passed
+    # `call_site: false`, since it then said that the entry is about no place in the code.
     #
     # Parameters
     #   short_name: [true|false]
@@ -481,10 +482,9 @@ module SemanticLogger
     #     was raised rather than where the entry was logged.
     #     Default: true
     def file_name_and_line(short_name = false, from_exception: true)
-      return if @without_location
+      return call_site.file_name_and_line(short_name: short_name) if call_site
 
-      call_site&.file_name_and_line(short_name: short_name) ||
-        extract_file_and_line(backtrace || (exception&.backtrace if from_exception), short_name)
+      extract_file_and_line(backtrace || (exception&.backtrace if from_exception), short_name) unless @without_location
     end
 
     # Strip the standard Rails colorizing from the logged message.

@@ -489,8 +489,9 @@ that Semantic Logger does not know does.
 
 A log call that passes `call_site: false` now has no file name and line number in the text
 formatters, the JSON formatters, or the OpenTelemetry `code.file.path` and `code.line.number`. In v5.3
-they still came from the backtrace captured at `backtrace_level`, which is the code that made the log
-call, or else from the logged exception's backtrace. The backtrace is still kept, and `log.backtrace` still holds it. Without
+they still came from the entry's backtrace, the one the log call supplied with `backtrace:` or the
+one captured at `backtrace_level`, and in the text and JSON formatters, without one, from the logged
+exception's backtrace. The backtrace is still kept, and `log.backtrace` still holds it. Without
 `call_site: false`, nothing changes.
 
 #### Rails Semantic Logger
