@@ -191,8 +191,11 @@ module SemanticLogger
 
       # A call site supplied by the log call says where the entry is about, such as the application
       # code that ran a query. It is recorded whatever the level, since the code that supplied it
-      # decided when the entry needs one (false: none). call_site_level only decides when a call site
-      # is found here, from a supplied backtrace, such as that of the thread logged, or the stack.
+      # decided when the entry needs one. `call_site: false` says it is about no such place, so the
+      # entry has no file name and line either (see #file_name_and_line). call_site_level only decides
+      # when a call site is found here, from a supplied backtrace, such as that of the thread logged,
+      # or the stack.
+      @without_location = false.equal?(call_site)
       locate = !call_site.nil? || level_index >= SemanticLogger.call_site_level_index
       self.call_site = CallSite.locate(call_site: call_site, backtrace: backtrace) if locate
 
@@ -467,10 +470,21 @@ module SemanticLogger
 
     # Returns [String, Integer] the file name and line number where the entry was logged: from the call
     # site, or else the first line of the backtrace, or of the exception's backtrace.
-    # nil when there are none.
-    def file_name_and_line(short_name = false)
+    # nil when there are none, or when the log call passed `call_site: false`, since it then said that
+    # the entry is about no place in the code.
+    #
+    # Parameters
+    #   short_name: [true|false]
+    #     Whether to return the file name without its directory.
+    #   from_exception: [true|false]
+    #     Whether to fall back to the first line of the logged exception's backtrace, which is where it
+    #     was raised rather than where the entry was logged.
+    #     Default: true
+    def file_name_and_line(short_name = false, from_exception: true)
+      return if @without_location
+
       call_site&.file_name_and_line(short_name: short_name) ||
-        extract_file_and_line(backtrace || exception&.backtrace, short_name)
+        extract_file_and_line(backtrace || (exception&.backtrace if from_exception), short_name)
     end
 
     # Strip the standard Rails colorizing from the logged message.

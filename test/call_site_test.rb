@@ -679,9 +679,50 @@ module SemanticLogger
           end
         end
 
-        it "still takes the file name and line from a captured backtrace for call_site: false" do
+        it "has no file name and line for call_site: false, though it captures a backtrace" do
           with_call_site_level(:info) do
             events = semantic_logger_events { SemanticLogger["Rack"].error("Failed", call_site: false) }
+            log    = events.first
+
+            assert_nil log.call_site
+            refute_empty log.backtrace
+            assert_nil log.file_name_and_line
+            assert_nil log.file_name_and_line(true)
+          end
+        end
+
+        it "has no file name and line for call_site: false from an exception without an application frame" do
+          with_call_site_level(:info) do
+            empty = RuntimeError.new("No route matches")
+            empty.set_backtrace([])
+            framed = RuntimeError.new("Invalid authenticity token")
+            framed.set_backtrace(["/gems/actionpack/lib/request_forgery_protection.rb:12:in 'verify'"])
+            events = semantic_logger_events do
+              SemanticLogger["Rack"].error("Failed", exception: empty, call_site: false)
+              SemanticLogger["Rack"].error("Failed", exception: framed, call_site: false)
+            end
+
+            events.each { |log| assert_nil log.file_name_and_line(true) }
+            text = events.map { |log| SemanticLogger::Formatters::Default.new.call(log, nil) }
+
+            text.each { |line| refute_match(/\.rb:\d/, line.lines.first) }
+          end
+        end
+
+        it "has no file name and line for call_site: false below call_site_level either" do
+          with_call_site_level(nil) do
+            events = semantic_logger_events { SemanticLogger["Rack"].error("Failed", call_site: false) }
+            log    = events.first
+
+            assert_nil log.call_site
+            refute_empty log.backtrace
+            assert_nil log.file_name_and_line(true)
+          end
+        end
+
+        it "still takes the file name and line from a captured backtrace below call_site_level" do
+          with_call_site_level(nil) do
+            events = semantic_logger_events { SemanticLogger["Rack"].error("Failed") }
             line   = __LINE__ - 1
 
             assert_nil events.first.call_site

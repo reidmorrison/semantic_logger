@@ -1095,8 +1095,9 @@ Which code counts as the call site:
   A String, or any other value that parsed data can hold, is not accepted as a call site, nor is a
   `CallSite` without a String path, an Integer line, and a String or `nil` label: a log call logs it
   as part of the payload, and a `measure_*` call ignores it. An entry
-  with `call_site: false` that has a backtrace (see [Capturing backtraces](#capturing-backtraces)), or logs an exception,
-  still has a file name and line number from that backtrace, as the last point below says.
+  with `call_site: false` has no file name and line number either, even when it has a backtrace (see
+  [Capturing backtraces](#capturing-backtraces)) or logs an exception, since the log call said that no
+  code is where it was logged. The backtrace is still kept.
 * The first frame outside Semantic Logger, `rails_semantic_logger`, and Ruby's internal files (paths
   that start with `<internal:`). So an entry logged by a `measure_*` call, or by a logging block,
   records the code that called the logger. When the logger is called through `public_send`,
@@ -1113,7 +1114,7 @@ Which code counts as the call site:
   notifications, so their call site is an Active Support frame rather than the application's code.
 * With a call site, an entry's file name and line number are the call site's, also for an entry that
   logs an exception. Without one, they still come from a captured backtrace, or else the first line
-  of the exception's backtrace.
+  of the exception's backtrace, unless the log call passed `call_site: false`.
 
 Code that logs on behalf of its caller, such as an application's own logging helper, would always be
 recorded as the call site. Skip its frames with `call_site_skip_paths`, so that entries record the
@@ -3942,7 +3943,7 @@ These read-only helpers derive convenient values from the attributes above:
 |`backtrace_to_s(cleaner: nil)`|`String`|The exception backtrace as a string, including every exception in the `cause` chain. Lines are separated by a line break, with none before the first or after the last, so put your own line break before it. With a block, each cause's message and each backtrace line is replaced by the value the block returns, for example to escape it. With a `cleaner`, each backtrace is first cleaned as `backtrace_of` cleans it. Each cause is written as `Cause: Class: message`, with the class named as Ruby names it in `Exception#inspect`: the constant it was assigned to, even when the class overrides `self.name`, or for an anonymous class the class as Ruby writes it, such as `#<Class:0x000...>`. A cause's message, as written and as passed to the block, is always a `String`: when its `#message` raises, the message it was raised with is used instead, and a `nil` message is empty. Text in encodings that cannot be joined, such as a binary message and a UTF-8 backtrace line, is joined as UTF-8, and so are binary or US-ASCII backtrace lines that hold bytes outside ASCII, such as Ruby's own where no locale is set in a directory such as `café`, which would otherwise make the whole text binary or invalid US-ASCII.|
 |`backtrace_of(exception, cleaner: nil)`|`Array<String>` or `nil`|The backtrace of `exception` (this event's exception or one of its causes). With a [backtrace cleaner](config.html#cleaning-backtraces) object, such as `Rails.backtrace_cleaner` (not `true`, as the formatter option accepts), the lines it keeps, or the full backtrace when it keeps none; the exception is not changed. A cleaned backtrace, and each of its lines, is frozen and cached on the event.|
 |`exception_details(exception, source: false)`|`String` or `nil`|The detail Ruby's `Exception#detailed_message` adds to the message of `exception` (this event's exception or one of its causes), such as did_you_mean suggestions, without the class name. `source: true` also includes error_highlight's source snippet. `nil` when there is none. Cached on the event.|
-|`file_name_and_line(short_name = false)`|`[String, Integer]` or `nil`|The file name and line number from the event's call site, or else its backtrace or exception. Pass `true` for just the base file name.|
+|`file_name_and_line(short_name = false)`|`[String, Integer]` or `nil`|The file name and line number from the event's call site, or else its backtrace or exception. `nil` when the log call passed `call_site: false`. Pass `true` for just the base file name.|
 |`to_h`|`Hash`|The event as a plain Hash (via the Raw formatter), including `host`, `application`, and `environment`. Handy for inspecting an event or building a custom formatter.|
 |`set_context(key, value)`|`Object`|Lazily initializes `context`, stores a key/value pair on it, and returns the value.|
 |`capture(key, value)`|`Object`|Lazily initializes `captures`, stores a key/value pair on it, and returns the value, for an appender that needs state of the logging thread, such as the current trace, that is not log data.|
@@ -8412,6 +8413,14 @@ a supplied `backtrace:`. Code that supplies a call site and should follow `call_
 A level given as a negative Integer, such as `logger.level = -1`, was taken as counting back from the
 last Ruby `::Logger` level, so `-1` meant `:error`. It now raises `ArgumentError`, as any other level
 that Semantic Logger does not know does.
+
+#### `call_site: false` leaves out the file name and line number
+
+A log call that passes `call_site: false` now has no file name and line number in the text
+formatters, the JSON formatters, or the OpenTelemetry `code.file.path` and `code.line.number`. In v5.3
+they still came from the backtrace captured at `backtrace_level`, which is the code that made the log
+call, or else from the logged exception's backtrace. The backtrace is still kept, and `log.backtrace` still holds it. Without
+`call_site: false`, nothing changes.
 
 #### Rails Semantic Logger
 

@@ -144,16 +144,15 @@ module SemanticLogger
         end
       end
 
-      # Where the entry was logged: its call site, or else the first line of the backtrace it captured.
-      # Not the logged exception's backtrace, whose location is in its stacktrace.
+      # Where the entry was logged (see Log#file_name_and_line). Not the logged exception's backtrace,
+      # whose location is in its stacktrace.
       def add_code(attributes)
-        call_site  = log.call_site
-        file, line = call_site ? call_site.file_name_and_line : log.extract_file_and_line(log.backtrace)
+        file, line = log.file_name_and_line(from_exception: false)
         return unless file
 
         add(attributes, CODE_FILE_PATH, file)
         add(attributes, CODE_LINE_NUMBER, line)
-        add(attributes, CODE_FUNCTION_NAME, call_site&.label)
+        add(attributes, CODE_FUNCTION_NAME, log.call_site&.label)
       end
 
       # The logged exception, with the backtrace of each exception that caused it in its stacktrace.
