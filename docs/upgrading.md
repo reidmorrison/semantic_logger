@@ -528,7 +528,9 @@ with or without `permissions:`. In v5.3 it raised `ArgumentError` unless `permis
 directory is a problem of the file system, not of the options given, so it now raises what a file
 that cannot be opened with `permissions:` raises. `ArgumentError` is still raised for options that
 are wrong, such as a `file_name:` that is not a non-empty String. Rescue `IOError` rather than
-`ArgumentError` where you handle a log file that cannot be opened.
+`ArgumentError` where you handle a log file name that is a directory. Other log files that cannot be
+opened still raise as before: without `permissions:` a `SystemCallError`, such as `Errno::ENOENT` for
+a missing directory, and with it an `IOError`.
 
 #### Rails Semantic Logger
 

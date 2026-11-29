@@ -26,6 +26,7 @@ module SemanticLogger
       # Parameters
       #   file_name [String]
       #     Name of the file to write to.
+      #     One that names a directory raises IOError, whether or not permissions: is given.
       #
       #     File name format directives:
       #       %p - Process Id
