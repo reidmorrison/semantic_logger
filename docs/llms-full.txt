@@ -5312,10 +5312,11 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
 > at `:warn` with where they happened, the queries each action sends to the database, and
 > [metrics](#metrics) under OpenTelemetry's names, recorded whatever is logged. Rails'
 > `verbose_query_logs`, `verbose_enqueue_logs`, and `verbose_redirect_logs` record where each entry
-> came from at any level. `bin/rails generate rails_semantic_logger:install` converts an application
-> off the options removed in v6, and `bin/rails generate rails_semantic_logger:observability` adds a
-> local OpenTelemetry Collector, ClickHouse, and Grafana with dashboards (see
-> [ClickHouse](clickhouse.html)). Upgrading? See [Upgrading to v6](#upgrading-to-v6).
+> came from at any level. `bin/rails generate rails_semantic_logger:observability` adds a local
+> OpenTelemetry Collector, ClickHouse, and Grafana with dashboards (see
+> [ClickHouse](clickhouse.html)). Upgrading? See [Upgrading to v6](#upgrading-to-v6), and run
+> `bin/rails generate rails_semantic_logger:install` on Rails Semantic Logger 5.4 first, to convert
+> the application off the options removed in v6.
 
 This page is a step-by-step guide that assumes no prior knowledge of either gem. Work through it
 top to bottom: each section builds on the previous one. For the underlying logging API (logging
@@ -6431,8 +6432,18 @@ Without an appenders block nothing changes: Rails Semantic Logger writes `log/<e
 color (plain text when `config.colorize_logging` is `false`), and to the screen under `rails server`,
 Sidekiq, and `rails console`.
 
-Rails Semantic Logger 6.0 adds `bin/rails generate rails_semantic_logger:install`, which converts an
-existing application:
+`bin/rails generate rails_semantic_logger:install`, added in Rails Semantic Logger 5.4, converts an
+existing application. Run it on 5.4 before you upgrade, where the options it converts still work, so
+that you can check the logs of the converted application first. The default lines of the block that
+5.4 writes work unchanged in v6, except that the log file is `config.paths["log"].first`: if the path
+of `config.root` contains a `%`, change that to `RailsSemanticLogger.default_log_file_name(config)`
+once you are on v6. The generator copies the arguments of your own
+`config.semantic_logger.add_appender` calls into the block as they are, and v6 refuses some of them,
+which stops the boot. Change those as for any other appender, see
+[Options that now raise `ArgumentError`](upgrading.html#options-that-now-raise-argumenterror),
+[Options given with an appender instance raise `ArgumentError`](upgrading.html#options-given-with-an-appender-instance-raise-argumenterror),
+and the appenders removed in [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6).
+You can also run the generator after you upgrade. In v6:
 
 * It removes the Rails logger settings that Rails Semantic Logger replaces: `config.logger`,
   `config.log_formatter`, and a `RAILS_LOG_TO_STDOUT` block that only sets the Rails logger. It keeps
@@ -8711,30 +8722,32 @@ be created, such as one whose name a file already has, raises as a file that can
 
 #### Rails Semantic Logger
 
-A `rails_semantic_logger` release for v6 will send `sidekiq.queue.latency` with
-`logger.time("sidekiq.queue.latency", duration: latency_ms)`, a histogram of durations. Until then,
-`rails_semantic_logger` 5.x sends it as the `metric_amount` of a log entry, which v6 records as a
-counter of milliseconds, adding up the latencies of the interval.
+In a Rails application, upgrade `rails_semantic_logger` to v6 together with Semantic Logger. The two
+gems keep their major versions in step: `rails_semantic_logger` v6 requires Semantic Logger v6, and
+`rails_semantic_logger` 5.4 requires Semantic Logger v5, so Bundler does not install it with v6. See
+[Upgrading to v6](rails.html#upgrading-to-v6) in the Rails guide for its own changes.
 
-`rails_semantic_logger` 5.x adds `formatter: :color` to the appenders declared with `add_server` and
-`add_console`, which v6 refuses with an appender instance (see
-[Options given with an appender instance raise `ArgumentError`](#options-given-with-an-appender-instance-raise-argumenterror))
-and with a metric appender (see
-[Options that now raise `ArgumentError`](#options-that-now-raise-argumenterror)). Until its v6
-release, give such an appender `formatter: nil`, which sets nothing, so that it is not refused:
+`rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
+Bundler can choose one of them, rather than 5.4, when the `Gemfile` lists `semantic_logger` with no
+version, or with one that allows v6, and its `rails_semantic_logger` requirement allows one of them
+but not v6, such as `"~> 5.0"`. So change both requirements:
 
 ~~~ruby
-config.rails_semantic_logger.appenders do |appenders|
-  appenders.add_server(appender: MyAppender.new, formatter: nil)
-  appenders.add_server(metric: :statsd, formatter: nil)
-end
+# Gemfile
+gem "semantic_logger", "~> 6.0"
+gem "rails_semantic_logger", "~> 6.0"
 ~~~
 
-`rails_semantic_logger` v6 still records the call site of every entry in development: it sets
-`call_site_level = :trace` before the application's configuration is read, whatever its level was.
-5.x did that only while `call_site_level` was `nil`, which it no longer is by default, so until you
-upgrade it, set `config.semantic_logger.call_site_level = :trace` in
-`config/environments/development.rb` to keep them.
+To stay on v5 for now, require `rails_semantic_logger` 5.4 or later, which keeps Semantic Logger on
+v5 too:
+
+~~~ruby
+# Gemfile
+gem "rails_semantic_logger", "~> 5.4"
+~~~
+
+After `bundle update semantic_logger rails_semantic_logger`, check in `Gemfile.lock` that both gems
+have the same major version.
 
 ### Upgrading to Semantic Logger v5.3
 
