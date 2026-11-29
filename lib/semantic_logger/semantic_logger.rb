@@ -515,9 +515,12 @@ module SemanticLogger
 
   # Returns the internal logger (see .set_internal_logger), such as to report a problem in code that
   # extends Semantic Logger: `SemanticLogger.internal_logger.warn("...")`. In a Ractor other than the
-  # main one, the internal logger of that Ractor, which writes to its $stderr. Change its level with
-  # .set_internal_logger, which takes the internal logger's settings, rather than on the logger returned.
-  def self.internal_logger = RactorSupport.other_ractor? ? Logger.processor.logger : Processor.logger
+  # main one, the internal logger of that Ractor, which writes to its $stderr. It is a logger named
+  # SemanticLogger that writes each report through the internal logger as it is then, rather than the
+  # internal logger itself, an appender. Change the internal logger's level with .set_internal_logger: a
+  # level set on the logger returned, which every caller shares, applies to every report made through
+  # it, but not to those of the appenders.
+  def self.internal_logger = RactorSupport.other_ractor? ? Logger.processor.logger : InternalLogger.reporter
 
   # Flush all queued log entries disk, database, etc.
   #  All queued log messages are written and then each appender is flushed in turn.
@@ -586,9 +589,10 @@ module SemanticLogger
   def self.reopen(force: false)
     return if !force && @reopened_pid == ::Process.pid
 
+    # First, so that a report in a forked child, such as by an appender as it reopens, goes to its own file.
+    InternalLogger.reopen
     Logger.processor.reopen
     Metric.collector.reopen
-    InternalLogger.reopen
     RactorReceiver.reopen if RactorSupport.enabled?
     @reopened_pid = ::Process.pid
   end

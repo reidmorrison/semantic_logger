@@ -283,7 +283,7 @@ class AppenderTest < Minitest::Test
         assert_includes error.message, "A SemanticLogger::Logger cannot be the internal logger"
       end
 
-      it "returns as it is a logger that logs at trace and takes an exception" do
+      it "wraps a logger that logs at trace but is not an appender, since its reports are written through it" do
         custom = Class.new do
           attr_accessor :name, :reports
 
@@ -292,7 +292,11 @@ class AppenderTest < Minitest::Test
           end
         end.new
 
-        assert_same custom, SemanticLogger::Appender.internal_logger(custom)
+        internal = SemanticLogger::Appender.internal_logger(custom)
+        internal.log(SemanticLogger::Log.new("Test", :warn).tap { |log| log.message = "Could not connect" })
+
+        assert_kind_of SemanticLogger::Appender::Wrapper, internal
+        assert_includes custom.reports.map { |report| report[1] }.join, "Could not connect"
       end
 
       describe "with a Ruby Logger" do

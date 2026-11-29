@@ -76,12 +76,39 @@ class InternalLoggerCopyTest < Minitest::Test
       assert_includes output.string, "Failed to log to appender"
     end
 
-    it "leaves out a report that the internal logger's filter leaves out" do
-      source.logger = SemanticLogger::Appender::IO.new(output, filter: ->(log) { log.message != "Noise" })
+    it "writes the reports that a level set lower on it lets through, such as a client library's debug output" do
+      copy.level = :debug
 
-      copy.warn("Noise")
+      assert_predicate copy, :debug?
+      copy.debug("Sending a command")
 
-      refute_includes output.string, "Noise"
+      assert_includes output.string, "Sending a command"
+    end
+
+    it "asks for the internal logger to write to only while it holds the lock that replacing it takes" do
+      held   = []
+      mutex  = SemanticLogger::InternalLogger.instance_variable_get(:@mutex)
+      logger = internal
+      source.define_singleton_method(:logger) do
+        held << mutex.owned?
+        logger
+      end
+      copy.level = :warn
+
+      copy.warn("Could not connect")
+
+      assert_equal [true], held
+      assert_includes output.string, "Could not connect"
+    end
+
+    it "writes the reports of many threads, each on a line of its own" do
+      threads = Array.new(8) { |thread| Thread.new { 50.times { |n| copy.warn("Report #{thread}-#{n}") } } }
+      threads.each(&:join)
+
+      lines = output.string.lines
+
+      assert_equal 400, lines.size
+      assert(lines.all? { |line| line.match?(/ -- Report \d-\d+\n\z/) })
     end
 
     it "writes a report in a signal trap" do

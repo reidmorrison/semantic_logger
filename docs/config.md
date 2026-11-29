@@ -409,7 +409,7 @@ It takes effect at once: the running processor, and the appenders already added,
 problem to it, apart from an appender given a logger of its own with `appender.logger = ...` (set it
 to `nil` to follow the internal logger again). `appender.logger` writes each report through the
 internal logger as it is then, so the client library of the `:mongodb`, `:elasticsearch`,
-`:opensearch`, `:rabbitmq`, and `:sentry_ruby` appenders, which is given it as the appender
+`:opensearch`, `:kafka`, `:rabbitmq`, and `:sentry_ruby` appenders, which is given it as the appender
 connects, follows the internal logger too.
 
 It cannot be a logger returned by `SemanticLogger[...]`, which would log the report of a failing

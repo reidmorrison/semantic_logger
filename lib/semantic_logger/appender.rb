@@ -214,14 +214,21 @@ module SemanticLogger
     private_class_method :internal_logger_destination
 
     # Raises ArgumentError for a SemanticLogger::Logger: it logs back into the processor, so the report of an
-    # appender that fails would go to that appender, fail again, and be reported again.
+    # appender that fails would go to that appender, fail again, and be reported again. And for the logger of an
+    # appender (see InternalLoggerCopy), which writes through the internal logger, so would write to itself.
     def self.refuse_semantic_logger(logger)
-      return unless logger.is_a?(SemanticLogger::Logger)
+      if logger.is_a?(SemanticLogger::Logger)
+        raise(ArgumentError,
+              "A SemanticLogger::Logger cannot be the internal logger, since its reports of a failing " \
+              "appender would be logged to that appender. Use SemanticLogger.set_internal_logger with " \
+              "file_name:, io:, or a Ruby Logger as logger:.")
+      end
+      return unless logger.is_a?(InternalLoggerCopy)
 
       raise(ArgumentError,
-            "A SemanticLogger::Logger cannot be the internal logger, since its reports of a failing " \
-            "appender would be logged to that appender. Use SemanticLogger.set_internal_logger with " \
-            "file_name:, io:, or a Ruby Logger as logger:.")
+            "The logger of an appender (#{logger.name}) cannot be the internal logger, since it writes through " \
+            "the internal logger. Use SemanticLogger.set_internal_logger with file_name:, io:, or a Ruby Logger " \
+            "as logger:.")
     end
     private_class_method :refuse_semantic_logger
 
@@ -231,21 +238,21 @@ module SemanticLogger
     #
     # An internal logger is named after whatever reports to it, logs at :trace, and takes an
     # exception after the message, as every Semantic Logger appender does. So an appender, such as the
-    # default IO appender, or any other logger that logs at :trace, is returned as it is. Any other
-    # logger, such as a Ruby or Rails Logger, does none of that, so it is wrapped in a Wrapper
-    # appender, which writes each report to it as text, with the exception. Its own level then decides
-    # which reports it writes, apart from the :trace reports, which are below its lowest level, :debug,
-    # so are left out.
+    # default IO appender, is returned as it is. Any other logger, such as a Ruby or Rails Logger, does
+    # none of that, nor takes a log entry as an appender does, which whatever reports to it writes
+    # through it (see InternalLoggerCopy), so it is wrapped in a Wrapper appender, which writes each
+    # report to it as text, with the exception. Its own level then decides which reports it writes,
+    # apart from the :trace reports, which are below its lowest level, :debug, so are left out.
     #
     # Returns nil for nil or false, which restores the default internal logger.
     #
-    # Raises ArgumentError for a SemanticLogger::Logger: it logs back into the processor, so the
-    # report of an appender that fails would go to that appender, fail again, and be reported again.
+    # Raises ArgumentError for a SemanticLogger::Logger, or the logger of an appender, which log back
+    # into the internal logger (see .refuse_semantic_logger).
     def self.internal_logger(logger)
       return unless logger
 
       refuse_semantic_logger(logger)
-      return logger if logger.respond_to?(:trace)
+      return logger if logger.is_a?(Subscriber)
 
       SemanticLogger::Appender::Wrapper.new(logger: logger, level: :debug)
     end

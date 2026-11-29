@@ -6,8 +6,12 @@ module SemanticLogger
   # holds its destination, such as a log file, so that reopening it (see InternalLogger.reopen) reopens the file
   # that every report goes to.
   #
-  # Safe to use from any thread and from a signal trap: it takes no lock, and holds nothing that the internal
-  # logger being replaced would change.
+  # Its level, or that of the internal logger without one of its own, decides which reports it writes: one set lower
+  # on it, such as for a client library's debug output, lets those reports through. The internal logger's own
+  # filter is not applied; the internal logger that SemanticLogger.set_internal_logger builds has none.
+  #
+  # Safe to use from any thread and from a signal trap: InternalLogger.write serializes its writes where it can
+  # lock, and it holds nothing that the internal logger being replaced would change.
   class InternalLoggerCopy < Base
     # Parameters
     #   name: [String]
@@ -19,10 +23,9 @@ module SemanticLogger
       super(name)
     end
 
-    # Writes the report through the internal logger, unless it would leave it out, such as for its filter.
+    # Writes the report, which its own level let through, to the internal logger as it is now.
     def log(log)
-      internal = @source.logger
-      internal.should_log?(log) ? internal.log(log) : false
+      InternalLogger.write(@source, log)
     end
 
     # Without a level of its own, it takes that of the internal logger, which follows neither

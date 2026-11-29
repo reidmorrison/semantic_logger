@@ -172,9 +172,10 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `nil` follows the internal logger again.
 - `appender.logger` writes each report through the internal logger as it is then, rather than being a
   copy of it, so it follows the internal logger once that is replaced, as does the client library of the
-  `:mongodb`, `:elasticsearch`, `:opensearch`, `:rabbitmq`, and `:sentry_ruby` appenders that is given
+  `:mongodb`, `:elasticsearch`, `:opensearch`, `:kafka`, `:rabbitmq`, and `:sentry_ruby` appenders that is given
   it, and takes the internal logger's level unless one is set on it. It is no longer an appender, so it
   answers the logging methods, `level`, and `name`, but not `formatter`, `host`, or `reopen`.
+  `SemanticLogger.internal_logger` returns such a logger too, named `SemanticLogger`.
 - A level given as a negative Integer, such as `logger.level = -1`, raises `ArgumentError`, rather
   than counting back from the last Ruby `::Logger` level.
 - A call site that a log call or a `measure_*` call supplies with `call_site:` is recorded at any
