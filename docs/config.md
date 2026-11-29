@@ -428,13 +428,9 @@ may write to the same file, it takes neither `append:`, as it always appends, no
 since a second lock on a file that the process already holds locked would wait for good. Any other
 option raises `ArgumentError`. The internal logger reports its own problems, such as a log file that
 it cannot open, to `$stderr` at `:warn` and above, whatever its `level:`, since it cannot report them
-to itself. `SemanticLogger.internal_logger_file_options` returns the names of
-those it takes, such as to set the internal logger from the options of a file appender:
+to itself. To report to the file of an appender, with that appender's options, add the appender
+with `internal_logger: true` instead (see [Reporting to an appender's destination](#reporting-to-an-appenders-destination)).
 
-~~~ruby
-options = {file_name: "log/production.log", append: false, reopen_period: "1d", permissions: 0o640}
-SemanticLogger.set_internal_logger(**options.slice(:file_name, *SemanticLogger.internal_logger_file_options))
-~~~
 `SemanticLogger.reopen`, such as after a log rotation, and the reopen in a forked child reopen that
 file too. It is closed once the internal logger is replaced; a stream or Ruby `Logger` given to it
 is neither reopened nor closed.

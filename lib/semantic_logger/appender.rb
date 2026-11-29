@@ -221,7 +221,7 @@ module SemanticLogger
     private_constant :INTERNAL_FILE_REFUSALS
 
     # Returns [Array<Symbol>] the names of the options of Appender::File that an internal logger takes with
-    # `file_name:` (see SemanticLogger.internal_logger_file_options): all of them apart from those it refuses.
+    # `file_name:` (see InternalLogger.declared_options): all of them apart from those it refuses.
     def self.internal_file_option_names
       SemanticLogger::Appender::File.option_names - INTERNAL_FILE_REFUSALS.keys
     end
