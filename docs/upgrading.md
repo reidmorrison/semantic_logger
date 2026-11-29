@@ -547,30 +547,31 @@ be created, such as one whose name a file already has, raises as a file that can
 
 #### Rails Semantic Logger
 
-A `rails_semantic_logger` release for v6 will send `sidekiq.queue.latency` with
-`logger.time("sidekiq.queue.latency", duration: latency_ms)`, a histogram of durations. Until then,
-`rails_semantic_logger` 5.x sends it as the `metric_amount` of a log entry, which v6 records as a
-counter of milliseconds, adding up the latencies of the interval.
+In a Rails application, upgrade `rails_semantic_logger` to v6 together with Semantic Logger. The two
+gems keep their major versions in step: `rails_semantic_logger` v6 requires Semantic Logger v6, and
+`rails_semantic_logger` 5.4 requires Semantic Logger v5, so Bundler does not install it with v6. See
+[Upgrading to v6](rails.html#upgrading-to-v6) in the Rails guide for its own changes.
 
-`rails_semantic_logger` 5.x adds `formatter: :color` to the appenders declared with `add_server` and
-`add_console`, which v6 refuses with an appender instance (see
-[Options given with an appender instance raise `ArgumentError`](#options-given-with-an-appender-instance-raise-argumenterror))
-and with a metric appender (see
-[Options that now raise `ArgumentError`](#options-that-now-raise-argumenterror)). Until its v6
-release, give such an appender `formatter: nil`, which sets nothing, so that it is not refused:
+`rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
+Bundler can choose one of them, rather than 5.4, when the `Gemfile` asks for Semantic Logger v6 but
+keeps `rails_semantic_logger` on v5, so change both requirements:
 
 ~~~ruby
-config.rails_semantic_logger.appenders do |appenders|
-  appenders.add_server(appender: MyAppender.new, formatter: nil)
-  appenders.add_server(metric: :statsd, formatter: nil)
-end
+# Gemfile
+gem "semantic_logger", "~> 6.0"
+gem "rails_semantic_logger", "~> 6.0"
 ~~~
 
-`rails_semantic_logger` v6 still records the call site of every entry in development: it sets
-`call_site_level = :trace` before the application's configuration is read, whatever its level was.
-5.x did that only while `call_site_level` was `nil`, which it no longer is by default, so until you
-upgrade it, set `config.semantic_logger.call_site_level = :trace` in
-`config/environments/development.rb` to keep them.
+To stay on v5 for now, require `rails_semantic_logger` 5.4 or later, which keeps Semantic Logger on
+v5 too:
+
+~~~ruby
+# Gemfile
+gem "rails_semantic_logger", "~> 5.4"
+~~~
+
+After `bundle update semantic_logger rails_semantic_logger`, check in `Gemfile.lock` that both gems
+have the same major version.
 
 ### Upgrading to Semantic Logger v5.3
 
