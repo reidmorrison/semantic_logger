@@ -35,17 +35,23 @@ module Appender
           end
         end
 
-        it "raises immediately when the file name is a directory" do
-          assert_raises ArgumentError do
-            SemanticLogger::Appender::File.new(__dir__)
-          end
+        it "raises IOError immediately when the file name is a directory, a problem of the file system" do
+          error = assert_raises(IOError) { SemanticLogger::Appender::File.new(__dir__) }
+
+          assert_equal "Not writing to the log file #{__dir__}: it is a directory", error.message
         end
 
-        it "raises immediately when the file name, once formatted, is a directory" do
+        it "raises the same IOError for a directory with permissions" do
+          error = assert_raises(IOError) { SemanticLogger::Appender::File.new(__dir__, permissions: 0o640) }
+
+          assert_equal "Not writing to the log file #{__dir__}: it is a directory", error.message
+        end
+
+        it "raises IOError immediately when the file name, once formatted, is a directory" do
           Dir.mktmpdir do |dir|
             Dir.mkdir(File.join(dir, "log-#{Process.pid}"))
 
-            assert_raises(ArgumentError) { SemanticLogger::Appender::File.new(File.join(dir, "log-%p")) }
+            assert_raises(IOError) { SemanticLogger::Appender::File.new(File.join(dir, "log-%p")) }
           end
         end
       end
@@ -356,8 +362,9 @@ module Appender
               2.times { refute appender.log(log) }
 
               assert_equal 1, refusals(appender).size
-              assert_match(/\ANot writing to the log file #{Regexp.escape(path)}: it could not be opened \(/,
-                           refusals(appender).first)
+              reason = /it (could not be opened \(|is a directory)/
+
+              assert_match(/\ANot writing to the log file #{Regexp.escape(path)}: #{reason}/, refusals(appender).first)
               FileUtils.rm_rf(path)
             end
           end
