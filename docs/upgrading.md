@@ -520,6 +520,18 @@ one captured at `backtrace_level`, and in the text and JSON formatters, without 
 exception's backtrace. The backtrace is still kept, and `log.backtrace` still holds it. Without
 `call_site: false`, nothing changes.
 
+#### A log file name that is a directory raises `IOError`
+
+`add_appender(file_name: ...)`, and `SemanticLogger.set_internal_logger(file_name: ...)`, raise
+`IOError` for a file name that is a directory, such as a volume mounted where the log file should be,
+with or without `permissions:`. In v5.3 it raised `ArgumentError` unless `permissions:` was given. A
+directory is a problem of the file system, not of the options given, so it now raises what a file
+that cannot be opened with `permissions:` raises. `ArgumentError` is still raised for options that
+are wrong, such as a `file_name:` that is not a non-empty String. Rescue `IOError` rather than
+`ArgumentError` where you handle a log file name that is a directory. Other log files that cannot be
+opened still raise as before: without `permissions:` a `SystemCallError`, such as `Errno::ENOENT` for
+a missing directory, and with it an `IOError`.
+
 #### Rails Semantic Logger
 
 A `rails_semantic_logger` release for v6 will send `sidekiq.queue.latency` with

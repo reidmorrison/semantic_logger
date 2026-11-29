@@ -169,6 +169,9 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Changed
 
+- The file appender raises `IOError`, rather than `ArgumentError`, for a `file_name:` that is a
+  directory, whether or not `permissions:` is given, since it is a problem of the file system rather
+  than of the options. With `permissions:` the message now says that it is a directory.
 - `SemanticLogger.set_internal_logger`, which v6 adds in place of `SemanticLogger::Processor.logger=`,
   takes effect on the running processor and on the appenders already added, rather than only on the
   appenders added afterwards. An appender given a logger of its own with `appender.logger =` keeps it;

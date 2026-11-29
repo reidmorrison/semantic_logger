@@ -17,7 +17,9 @@ module SemanticLogger
       SECURE_OPEN_FLAGS = ::File::NOFOLLOW | ::File::NONBLOCK | ::File::NOCTTY
       # Seconds to wait before opening a refused log file again.
       REFUSED_RETRY_INTERVAL = 5
-      private_constant :SECURE_OPEN_FLAGS, :REFUSED_RETRY_INTERVAL
+      # Why a log file name that names a directory is not written to.
+      DIRECTORY_REFUSAL = "it is a directory".freeze
+      private_constant :SECURE_OPEN_FLAGS, :REFUSED_RETRY_INTERVAL, :DIRECTORY_REFUSAL
 
       # Returns [Array<Symbol>] the names of the options that the file appender takes for its file, such as
       # :reopen_period and :permissions, apart from those of every appender (level:, formatter:, filter:, ...).
@@ -34,6 +36,7 @@ module SemanticLogger
       # Parameters
       #   file_name [String]
       #     Name of the file to write to.
+      #     One that names a directory raises IOError, whether or not permissions: is given.
       #
       #     File name format directives:
       #       %p - Process Id
@@ -189,9 +192,11 @@ module SemanticLogger
         close_quietly(@file)
 
         self.current_file_name = apply_format_directives(file_name)
-        # With permissions, a directory is refused when it fails to open, like any other file.
+        # With permissions, a directory is refused when it fails to open, like any other file. Either way it is a
+        # problem of the file system rather than of the configuration, such as a volume mounted in its place, so it
+        # raises IOError, as a refused file does.
         if !permissions && ::File.directory?(current_file_name)
-          raise(ArgumentError, "The supplied log file_name: #{current_file_name} is already a directory.")
+          raise(IOError, "Not writing to the log file #{current_file_name}: #{DIRECTORY_REFUSAL}")
         end
 
         self.log_count = 0
@@ -324,6 +329,7 @@ module SemanticLogger
       # Returns why the log file could not be opened with permissions.
       def open_refusal(error)
         return "it is a symbolic link" if error.is_a?(Errno::ELOOP) && ::File.symlink?(current_file_name)
+        return DIRECTORY_REFUSAL if error.is_a?(Errno::EISDIR)
 
         "it could not be opened (#{error.message})"
       end
