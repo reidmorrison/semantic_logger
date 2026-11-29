@@ -1174,8 +1174,12 @@ Without an appenders block nothing changes: Rails Semantic Logger writes `log/<e
 color (plain text when `config.colorize_logging` is `false`), and to the screen under `rails server`,
 Sidekiq, and `rails console`.
 
-Rails Semantic Logger 6.0 adds `bin/rails generate rails_semantic_logger:install`, which converts an
-existing application:
+`bin/rails generate rails_semantic_logger:install`, added in Rails Semantic Logger 5.4, converts an
+existing application. Run it on 5.4 before you upgrade, where the options it converts still work, so
+that you can check the logs of the converted application first. The block that 5.4 writes works
+unchanged in v6, except that it names the log file `config.paths["log"].first`: if the path of
+`config.root` contains a `%`, change that to `RailsSemanticLogger.default_log_file_name(config)` once
+you are on v6. You can also run the generator after you upgrade. In v6:
 
 * It removes the Rails logger settings that Rails Semantic Logger replaces: `config.logger`,
   `config.log_formatter`, and a `RAILS_LOG_TO_STDOUT` block that only sets the Rails logger. It keeps
