@@ -14,28 +14,76 @@ module SemanticLogger
     NONE_SKIPPED = {}.freeze
     private_constant :NONE_SKIPPED
 
-    attr_accessor :logger
+    # Sets the internal logger that these appenders report to, in place of the one they follow, or
+    # nil to follow it again. So does the copy that #logger returns, such as one saved to be set back.
+    def logger=(logger)
+      @logger = logger.nil? || logger.equal?(@internal_logger_copy) ? nil : logger
+    end
 
-    def initialize(logger = Processor.logger.dup)
+    # Parameters
+    #   logger: [Subscriber|nil]
+    #     The internal logger to report to, which is named after this class.
+    #     nil: Report through a copy of the internal logger of the source, which follows it when it is
+    #     replaced (see SemanticLogger.set_internal_logger).
+    #   source: [#logger]
+    #     Answers the internal logger to follow, the processor class.
+    #     Default: SemanticLogger::Processor
+    def initialize(logger = nil, source: Processor)
       @logger      = logger
-      @logger.name = self.class.name
+      @logger.name = self.class.name if logger
+      @source      = source
       @exiting     = false
       @skipped     = {}.compare_by_identity
       super()
+      @current_captures = SourceCaptures::Current.new(self)
     end
 
-    def add(**args, &)
-      appender = SemanticLogger::Appender.factory(**args, &)
+    # Returns [SourceCaptures::Current] the source captures of these appenders, which the processor
+    # runs for each log entry on the thread that logged it (see Subscriber#source_captures).
+    attr_reader :current_captures
 
-      stream = appender.respond_to?(:console_stream) && appender.console_stream
-      if stream && console_streams.include?(stream)
-        logger.warn "Ignoring attempt to add a second #{stream} console appender since it " \
-                    "would result in duplicate console output."
-        return
+    # Returns the internal logger that these appenders report to.
+    def logger = @logger || (@internal_logger_copy ||= InternalLoggerCopy.new(self.class.name, @source))
+
+    # Adds the appender for the options of SemanticLogger.add_appender, and returns it, or nil when it
+    # is not added. With `internal_logger:`, Semantic Logger also reports its own problems to the
+    # appender's destination, through a writer of its own (see InternalLogger.declared_options), for
+    # as long as the appender is one of these (see InternalLogger.claim).
+    def add(internal_logger: nil, **args, &)
+      options = InternalLogger.declared_options(internal_logger, **args, &)
+      return add_appender(**args, &) unless options
+
+      added = InternalLogger.claim(self, **options) { add_appender(**args, &) }
+      logger.warn "Ignoring internal_logger: too, since that console appender was not added." unless added
+      added
+    end
+
+    # The methods of Array that can change which appenders these are. Each builds the source
+    # captures again once it has (see #current_captures), and lets the internal logger know, which
+    # follows an appender added with `internal_logger:` only while it is one of these (see
+    # InternalLogger.members_changed).
+    MEMBERSHIP_CHANGES = %i[
+      << push append unshift prepend insert concat []= fill replace
+      delete delete_at delete_if reject! select! filter! keep_if slice! pop shift clear
+      compact! uniq! flatten! map! collect!
+    ].freeze
+    private_constant :MEMBERSHIP_CHANGES
+
+    # Those of them that change the appenders only through a block. Without one they return an
+    # Enumerator, which calls them again with a block.
+    BLOCK_CHANGES = %i[delete_if reject! select! filter! keep_if map! collect!].freeze
+    private_constant :BLOCK_CHANGES
+
+    MEMBERSHIP_CHANGES.each do |name|
+      through_block = BLOCK_CHANGES.include?(name)
+      define_method(name) do |*args, &block|
+        return to_enum(name, *args) if through_block && block.nil?
+
+        result = super(*args, &block)
+        source_captures_changed
+        InternalLogger.members_changed(self)
+        result
       end
-
-      self << appender
-      appender
     end
 
     # The console streams (:stdout and/or :stderr) already being written to by the existing appenders.
@@ -91,6 +139,43 @@ module SemanticLogger
       rescue Exception => e
         logger.error "Failed to log to appender: #{appender.name}", e
         skip_while_exiting(appender, e) if writing
+      end
+    end
+
+    # Give the snapshot of metrics to every metric appender: each one with a metrics interval (see
+    # Subscriber#metrics_interval). An appender that fails is reported, and the others are still given
+    # it. A stack overflow is raised, as by #log.
+    def log_metrics(snapshot)
+      each do |appender|
+        next unless appender.metrics_interval
+
+        appender.log_metrics(snapshot)
+      rescue SystemStackError
+        raise
+      rescue Exception => e
+        logger.error "Failed to write metrics to appender: #{appender.name}", e
+      end
+      true
+    end
+
+    # Returns [Numeric|nil] the shortest metrics interval of the appenders, or nil when none is a
+    # metric appender (see Subscriber#metrics_interval). Takes no lock.
+    def shortest_metrics_interval
+      filter_map(&:metrics_interval).min
+    end
+
+    # Returns [true|false] whether any appender writes Semantic Logger's own metrics (see
+    # Subscriber#internal_metrics?), which are then recorded (see Metric::InternalMetrics). Takes no lock.
+    def internal_metrics?
+      any?(&:internal_metrics?)
+    end
+
+    # Yields each appender with a queue of its own, added with async: true or in batches, with its name
+    # and the cumulative counts of its queue (see Subscriber#queue_log_counts). Takes no lock.
+    def each_queue_log_counts
+      each do |appender|
+        counts = appender.queue_log_counts
+        yield appender, appender.name, counts if counts
       end
     end
 
@@ -205,6 +290,30 @@ module SemanticLogger
     end
 
     private
+
+    # Adds the appender for the options of SemanticLogger.add_appender, other than `internal_logger:`,
+    # and returns it, or nil when it would write to a console stream that another already writes to.
+    def add_appender(**args, &)
+      appender = SemanticLogger::Appender.factory(**args, &)
+
+      stream = appender.respond_to?(:console_stream) && appender.console_stream
+      if stream && console_streams.include?(stream)
+        logger.warn "Ignoring attempt to add a second #{stream} console appender since it " \
+                    "would result in duplicate console output."
+        return
+      end
+
+      self << appender
+      appender
+    end
+
+    # Counts the change, then builds the captures at once, so that a Ractor other than the main one
+    # captures what the appenders now need before the main Ractor logs again (see
+    # SourceCaptures.publish). Not while Array builds the list, before #initialize made them.
+    def source_captures_changed
+      SourceCaptures.changed
+      @current_captures&.rebuild
+    end
 
     # Whether this process is exiting (see #process_exiting=), rather than a child process forked while
     # it was.

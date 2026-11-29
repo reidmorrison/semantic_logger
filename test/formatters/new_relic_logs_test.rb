@@ -30,11 +30,20 @@ module SemanticLogger
 
         let(:formatted_log) do
           formatter = appender.formatter
-          formatter.call(log, appender.logger)
+          formatter.call(log, appender)
         end
 
         let(:message_hash) do
           JSON.parse(formatted_log[:message]) if formatted_log[:message].is_a?(String)
+        end
+
+        describe "#source_captures" do
+          it "captures New Relic's linking metadata for any appender that writes with it, such as a file" do
+            io_appender = SemanticLogger::Appender::IO.new(StringIO.new, formatter: NewRelicLogs.new)
+
+            assert_equal [NewRelicLogs::CAPTURE_CONTEXT], io_appender.source_captures
+            assert_same NewRelicLogs::CAPTURE_CONTEXT, SemanticLogger::Appender::NewRelicLogs::CAPTURE_CONTEXT
+          end
         end
 
         describe "duration" do

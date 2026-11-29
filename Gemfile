@@ -33,20 +33,13 @@ gem "ruby-kafka"
 # [optional] MongoDB appender
 gem "base64"
 gem "mongo"
-# [optional] NewRelic appender ( Tests use a mock class )
+# [optional] New Relic Logs appender and New Relic metrics ( Tests use a mock class )
 # gem 'newrelic_rpm'
 # [optional] Open Telemetry appender
 gem "opentelemetry-logs-sdk"
-# [optional] Net::TCP appender
-gem "net_tcp_client", ">= 2.3"
-# [optional] Splunk appender
-gem "nokogiri"
-gem "splunk-sdk-ruby"
 # [optional] Statsd metrics
 gem "statsd-ruby"
-# [optional] legacy Sentry appender
-gem "sentry-raven"
-# [optional] new Sentry appender
+# [optional] Sentry appender
 gem "sentry-ruby"
 # [optional] Syslog appender: syslog for a local syslog daemon (a bundled gem since Ruby 3.4),
 # syslog_protocol for a remote syslogd over TCP or UDP

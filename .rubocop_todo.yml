@@ -76,7 +76,6 @@ Minitest/AssertTruthy:
   Exclude:
     - 'test/appender/honeybadger_test.rb'
     - 'test/appender/new_relic_logs_test.rb'
-    - 'test/appender/sentry_test.rb'
     - 'test/base_test.rb'
     - 'test/formatters/syslog_cee_test.rb'
     - 'test/logger_test.rb'
@@ -90,12 +89,9 @@ Minitest/AssertWithExpectedArgument:
     - 'test/appender/graylog_test.rb'
     - 'test/appender/http_test.rb'
     - 'test/appender/new_relic_logs_test.rb'
-    - 'test/appender/new_relic_test.rb'
     - 'test/appender/splunk_http_test.rb'
-    - 'test/appender/splunk_test.rb'
     - 'test/appender/tcp_test.rb'
     - 'test/appender/udp_test.rb'
-    - 'test/formatters/signalfx_test.rb'
 
 # Offense count: 111
 Minitest/MultipleAssertions:

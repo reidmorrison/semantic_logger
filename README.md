@@ -59,13 +59,13 @@ Logging to the following destinations are all supported "out-of-the-box":
 * Splunk
 * MongoDB
 * Honeybadger (exceptions and events)
-* Sentry (both with legacy `sentry-raven` and modern `sentry-ruby` gem)
+* Sentry
 * HTTP
 * TCP
 * UDP
 * Syslog
 * CloudWatch Logs
-* OpenTelemetry
+* OpenTelemetry (OTLP/HTTP, with no extra gems)
 * Add any existing Ruby logger as another destination.
 * Roll-your-own
 
@@ -95,18 +95,13 @@ and are therefore not automatically included by this gem:
 - MongoDB Appender: gem 'mongo' 1.9.2 or above
 - Honeybadger Appender: gem 'honeybadger'
 - HoneybadgerInsights Appender: gem 'honeybadger'
-- NewRelic Appender: gem 'newrelic_rpm'
-- NewRelicLogs Appender: gem 'newrelic_rpm'
+- New Relic Logs Appender: gem 'newrelic_rpm'
 - Syslog Appender to a local syslog daemon: gem 'syslog' (a bundled gem since Ruby 3.4)
 - Syslog Appender to a remote syslog server over TCP or UDP: gem 'syslog_protocol' 0.9.2 or above
-- TCP Appender, and Syslog Appender to a remote syslog server over TCP: gem 'net_tcp_client' 2.3 or above
-- Splunk Appender (deprecated, use the Splunk HTTP appender): gem 'splunk-sdk-ruby'
 - Elasticsearch Appender: gem 'elasticsearch'
 - OpenSearch Appender: gem 'opensearch-ruby'
 - Kafka Appender: gem 'ruby-kafka'
-- Legacy Sentry Appender: gem 'sentry-raven' (deprecated)
 - Sentry Appender: gem 'sentry-ruby'
-- OpenTelemetry Appender: gem 'opentelemetry-logs-sdk' (plus an exporter, e.g. 'opentelemetry-exporter-otlp-logs')
 
 ## Upgrading
 

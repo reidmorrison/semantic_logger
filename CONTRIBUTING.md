@@ -191,7 +191,7 @@ classDiagram
         +filter
         +level / level=
         +debug()/info()/warn()/error()...
-        +measure_*() / benchmark_*()
+        +measure_*()
         +tagged() / backtrace()
         #log_internal() #measure_internal()
     }
@@ -273,8 +273,6 @@ classDiagram
     class Wrapper
     class Elasticsearch
     class MongoDB
-    class NewRelicApp["Appender::NewRelic"]
-    class Splunk
 
     Subscriber <|-- IO
     Subscriber <|-- File
@@ -285,8 +283,6 @@ classDiagram
     Subscriber <|-- Wrapper
     Subscriber <|-- Elasticsearch
     Subscriber <|-- MongoDB
-    Subscriber <|-- NewRelicApp
-    Subscriber <|-- Splunk
     Http <|-- Loki
     Http <|-- SplunkHttp
 
@@ -338,7 +334,7 @@ classDiagram
     FBase ..> Log : reads
 ```
 
-The smaller appenders (`Bugsnag`, `Honeybadger`, `CloudwatchLogs`, `Kafka`, `Rabbitmq`, `Sentry`,
+The smaller appenders (`Bugsnag`, `Honeybadger`, `CloudwatchLogs`, `Kafka`, `Rabbitmq`, `SentryRuby`,
 `OpenTelemetry`, and others) are left out of the diagram to keep it legible. They are all direct
 `Subscriber` subclasses like the appenders shown above.
 

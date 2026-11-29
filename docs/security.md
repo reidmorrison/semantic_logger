@@ -78,11 +78,12 @@ Semantic Logger only uses such a key as an argument when its value is valid for 
 valid level. Any other value stays in the payload as data, and a `nil` value is ignored, so an
 untrusted hash passed to a level method such as `info` can never make the logging call raise.
 `message`, `exception`, and `metric` take any value, so untrusted data can still set them: an
-`exception` that is not an Exception is logged as an `ArgumentError` naming it.
+`exception` passed with the call that is not an Exception is logged as an `ArgumentError` naming it.
 A valid `backtrace` also sets where the entry is recorded as logged: its file name, line number, and,
 with [`call_site_level`](config.html#recording-where-each-entry-was-logged), its method. A
-`call_site` key can only leave out the recorded call site, with `false`: the values that set one are
-Ruby objects that parsed data cannot hold.
+`call_site` key can only leave out the recorded call site, and with it the file name and line number,
+with `false` (the backtrace is still kept): the values that set one are Ruby objects that parsed data
+cannot hold.
 
 To make sure none of its keys are treated as arguments, pass it as the explicit `payload:`. Any other
 keys supplied alongside an explicit `payload:` are merged into it, and win over the explicit
@@ -100,8 +101,8 @@ The same goes for a logging block: return the untrusted data as `payload:`, as i
 `logger.debug("Webhook received") { {payload: JSON.parse(body, symbolize_names: true)} }`.
 A hash returned from a block is otherwise checked the same way as one passed with the call, and
 never replaces a value the log call supplied. A key is only used as an argument when
-its value is valid for it and the log entry does not have that argument yet: an empty `message`
-counts as none, and a backtrace captured at the `backtrace_level` counts as supplied. A `payload`
+its value is valid for it (for `exception`, only an Exception) and the log entry does not have that argument yet: an empty `message`
+counts as none, and a backtrace captured at the deprecated `backtrace_level` counts as supplied. A `payload`
 that is not a Hash, such as the Array that `JSON.parse` can return, is logged under a `payload` key. Every other key, including an argument the entry already has, is
 added to the payload without replacing the log call's values, and wins over the block's own
 `payload` values of the same name. The caller's own payload Hash is left unchanged.
@@ -186,6 +187,11 @@ These are written as they are, so keep secrets out of them:
 * Any other object, which is written the way the formatter writes it. For some objects that
   includes all of their attributes: for example a JSON formatter writes an Active Record model with
   `as_json`. Log a Hash of the values you need instead.
+* The keys of the dimensions of the metrics that the metric appenders write, from
+  `logger.increment`, `time`, and `record`, or the `metric:` of a log call: only the values of
+  sensitive keys are replaced (see [Metric dimensions](#metric-dimensions)). A dimension should hold
+  only a small, fixed set of values, never a secret (see
+  [Keep the values of each dimension bounded](metrics.html#keep-the-values-of-each-dimension-bounded)).
 
 To change text in messages, rewrite the message in a logger's `filter` or in an `on_log` subscriber;
 see [Filtering](config.html#filtering). Do not redact in an appender's `filter`: every appender writes
@@ -208,6 +214,46 @@ were logged.
 When an entry cannot be redacted, for example because a Proc raises an error, the field is replaced
 with `{redaction_failed: "ErrorClass"}`, never written as it is. The error's class, and where it was
 raised, are reported to the internal logger, but not its message, which could hold the value.
+
+#### Metric dimensions
+
+The dimensions of the metrics given to metric appenders, from `increment`, `time`, `record`, and the
+`metric:` of log calls, are redacted too: the value of a dimension whose key is sensitive is replaced,
+such as with `[FILTERED]`. Only values are replaced, never the keys. This happens once per interval,
+as the metrics of the interval are collected, so it costs once per series rather than per call, and
+series that differed only by the value of a sensitive dimension are merged into one. A dimension value
+that is itself a structure, such as a Hash, is written as text, so its sensitive keys are redacted at
+any depth as it is recorded, with the sensitive keys of that moment. Semantic Logger's own metrics are
+left as they are.
+
+Until the interval is collected, a sensitive dimension value is held in memory as it was given, and
+each distinct value is a series of its own, counting toward the limit of series per metric: values
+beyond it go to the overflow series. Never use a sensitive value, such as a password or a user's
+email address, as a dimension: redaction is a safety net, not a way to record one.
+
+When a metric's dimensions cannot be redacted, for example because a Proc raises an error, that
+series is never delivered, while the others of the interval are. How many series were left out, and
+the first error's class and where it was raised, are reported once per interval to the internal
+logger.
+
+A sensitive key matches any dimension key that holds it, so a key such as `:name` or `:type`, which
+an application may filter out of its parameters, also matches the attribute names of the
+OpenTelemetry semantic conventions, such as `messaging.destination.name` or `error.type`, and would
+merge every series of a metric into one. Declare the dimension keys whose values are never sensitive
+with `SemanticLogger.safe_dimension_keys`, which a library that records metrics adds its own keys
+to. Each is matched exactly, so a key that is not declared, such as `url.query`, is still redacted
+when it is sensitive. They apply to metric dimensions only, including those of a log entry with a
+metric, never to a log entry's payload or named tags. `error.type`, the attribute of the OpenTelemetry
+semantic conventions that names the error of a failed operation, is always safe. Declare them before adding metric appenders, as
+for the sensitive keys:
+
+~~~ruby
+SemanticLogger.safe_dimension_keys |= %w[http.request.method http.route http.response.status_code]
+~~~
+
+Metrics that a metric appender already holds when `sensitive_keys` is first assigned, such as those it
+merges until its own interval has passed, are delivered as they were collected: assign the sensitive
+keys before adding metric appenders.
 
 #### With Rails
 
@@ -262,9 +308,6 @@ verifying the server certificate (`OpenSSL::SSL::VERIFY_PEER`) when an `https` U
 used. The `:tcp` appender, and the `:syslog` appender over TCP, verify both the certificate
 and the host name when `ssl:` is enabled.
 
-The deprecated `:splunk` appender is the exception: its `splunk-sdk-ruby` gem never verifies
-the certificate. Use `:splunk_http` instead.
-
 Do not disable certificate verification. Settings such as
 `ssl: {verify_mode: OpenSSL::SSL::VERIFY_NONE}` expose the connection to
 man-in-the-middle attacks. To connect to a server with a self-signed certificate, or one issued
@@ -306,6 +349,15 @@ instead of blocking the process.
 Without `permissions`, the file appender opens the log file the way Ruby's own `Logger` does,
 following symbolic links, so that a log file can for example be linked to `/dev/stdout`. Keep the
 log directory writable only by the application.
+
+The file appender creates a missing log directory. With `permissions`, only the owner may write to
+the directories it creates, so that others cannot plant files in them under the names of later log
+files, and the group and others may read and search them only when `permissions` lets them read the
+log file: `0o640` creates them with `0o750`, and `0o600` with `0o700`, which the process umask can
+restrict further. Each is created with that mode and never changed afterwards by name, so a
+directory swapped for a symbolic link meanwhile cannot have the permissions of what it links to
+changed. Without `permissions`, they get the process umask. A directory that already exists is left
+as it is, so keep it writable only by the application.
 
 ### Dependencies and supply chain
 

@@ -418,8 +418,8 @@ module SemanticLogger
     describe "logging" do
       include Helpers
 
-      it "records no call site by default" do
-        assert_nil SemanticLogger.call_site_level
+      it "records no call site below :error by default" do
+        assert_equal :error, SemanticLogger.call_site_level
 
         events = semantic_logger_events { Order.new.submit }
 
@@ -581,12 +581,57 @@ module SemanticLogger
           end
         end
 
-        it "does not record it below call_site_level" do
+        it "records it below call_site_level" do
           with_call_site_level(:warn) do
             events = semantic_logger_events { SemanticLogger["Order"].info("Rendered", call_site: supplied) }
 
+            assert_equal supplied, events.first.call_site
+            assert_nil events.first.payload
+          end
+        end
+
+        it "records it without call_site_level" do
+          with_call_site_level(nil) do
+            events = semantic_logger_events { SemanticLogger["Order"].info("Rendered", call_site: supplied) }
+
+            assert_equal supplied, events.first.call_site
+          end
+        end
+
+        it "records a supplied Thread::Backtrace::Location below call_site_level" do
+          with_call_site_level(:warn) do
+            location = caller_locations(0, 1).first
+            events   = semantic_logger_events { SemanticLogger["Order"].info("Query", call_site: location) }
+
+            assert_equal location.lineno, events.first.call_site.line
+          end
+        end
+
+        it "records no call site for call_site: false below call_site_level" do
+          with_call_site_level(:warn) do
+            events = semantic_logger_events { SemanticLogger["Rack"].info("Started", call_site: false) }
+
             assert_nil events.first.call_site
             assert_nil events.first.payload
+          end
+        end
+
+        it "does not take one from a supplied backtrace below call_site_level" do
+          with_call_site_level(:warn) do
+            events = semantic_logger_events { SemanticLogger["Order"].info("Query", backtrace: ["/app/a.rb:1:in 'x'"]) }
+
+            assert_nil events.first.call_site
+            assert_equal ["/app/a.rb:1:in 'x'"], events.first.backtrace
+          end
+        end
+
+        it "records it as a measure option below call_site_level" do
+          with_call_site_level(:warn) do
+            events = semantic_logger_events do
+              SemanticLogger["View"].measure_info("Rendered", call_site: supplied) { 1 }
+            end
+
+            assert_equal supplied, events.first.call_site
           end
         end
 
@@ -634,9 +679,58 @@ module SemanticLogger
           end
         end
 
-        it "still takes the file name and line from a captured backtrace for call_site: false" do
+        it "has no file name and line for call_site: false, though it captures a backtrace" do
           with_call_site_level(:info) do
             events = semantic_logger_events { SemanticLogger["Rack"].error("Failed", call_site: false) }
+            log    = events.first
+
+            assert_nil log.call_site
+            refute_empty log.backtrace
+            assert_nil log.file_name_and_line
+            assert_nil log.file_name_and_line(true)
+          end
+        end
+
+        it "has no file name and line for call_site: false from an exception without an application frame" do
+          with_call_site_level(:info) do
+            empty = RuntimeError.new("No route matches")
+            empty.set_backtrace([])
+            framed = RuntimeError.new("Invalid authenticity token")
+            framed.set_backtrace(["/gems/actionpack/lib/request_forgery_protection.rb:12:in 'verify'"])
+            events = semantic_logger_events do
+              SemanticLogger["Rack"].error("Failed", exception: empty, call_site: false)
+              SemanticLogger["Rack"].error("Failed", exception: framed, call_site: false)
+            end
+
+            events.each { |log| assert_nil log.file_name_and_line(true) }
+            text = events.map { |log| SemanticLogger::Formatters::Default.new.call(log, nil) }
+
+            text.each { |line| refute_match(/\.rb:\d/, line.lines.first) }
+          end
+        end
+
+        it "takes the file name and line from a call site set after call_site: false" do
+          events = semantic_logger_events { SemanticLogger["Rack"].error("Failed", call_site: false) }
+          log    = events.first
+          log.call_site = SemanticLogger::CallSite.new("/app/models/order.rb", 12, "Order#submit")
+
+          assert_equal ["order.rb", 12], log.file_name_and_line(true)
+        end
+
+        it "has no file name and line for call_site: false below call_site_level either" do
+          with_call_site_level(nil) do
+            events = semantic_logger_events { SemanticLogger["Rack"].error("Failed", call_site: false) }
+            log    = events.first
+
+            assert_nil log.call_site
+            refute_empty log.backtrace
+            assert_nil log.file_name_and_line(true)
+          end
+        end
+
+        it "still takes the file name and line from a captured backtrace below call_site_level" do
+          with_call_site_level(nil) do
+            events = semantic_logger_events { SemanticLogger["Rack"].error("Failed") }
             line   = __LINE__ - 1
 
             assert_nil events.first.call_site

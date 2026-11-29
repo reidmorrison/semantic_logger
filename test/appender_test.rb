@@ -7,7 +7,7 @@ class AppenderTest < Minitest::Test
       built(**, &).first
     end
 
-    # Returns [appender, created] as #build returns them.
+    # Returns [appender, on_failure] as #build returns them.
     def built(**, &)
       SemanticLogger::Appender.send(:build, **, &)
     end
@@ -22,9 +22,40 @@ class AppenderTest < Minitest::Test
           assert_includes error.message, "not: \"not valid\""
         end
 
+        {
+          sentry:    ["sentry-raven", "appender: :sentry_ruby"],
+          new_relic: ["error events", "appender: :new_relic_logs"],
+          splunk:    ["splunk-sdk-ruby", "appender: :splunk_http"]
+        }.each_pair do |removed, (reason, replacement)|
+          it "raises naming the replacement of appender: #{removed.inspect}, which v6 removed" do
+            error = assert_raises(ArgumentError) { build(appender: removed) }
+
+            assert_includes error.message, "appender: #{removed.inspect}"
+            assert_includes error.message, reason
+            assert_includes error.message, "was removed in v6"
+            assert_includes error.message, replacement
+          end
+        end
+
+        it "builds a class of that name that the application defined itself" do
+          stand_in = Class.new(SemanticLogger::Subscriber) { def log(_log) = true }
+          SemanticLogger::Appender.const_set(:Splunk, stand_in)
+
+          assert_instance_of stand_in, build(appender: :splunk)
+        ensure
+          SemanticLogger::Appender.send(:remove_const, :Splunk) if SemanticLogger::Appender.const_defined?(:Splunk,
+                                                                                                           false)
+        end
+
+        it "raises for a Symbol that names no appender" do
+          error = assert_raises(ArgumentError) { build(appender: :no_such_appender) }
+
+          assert_includes error.message, "Could not convert symbol: :no_such_appender"
+        end
+
         it "formats with the block, for an appender named by a Symbol" do
           formatter = ->(log, _logger) { log.message }
-          appender  = build(appender: :udp, server: "localhost:10514", metrics: false, &formatter)
+          appender  = build(appender: :udp, server: "localhost:10514", &formatter)
 
           assert_same formatter, appender.formatter
         ensure
@@ -65,25 +96,27 @@ class AppenderTest < Minitest::Test
         end
       end
 
-      describe "says whether it created the appender" do
-        it "created it for file_name:, or for a Symbol given as appender: or metric:" do
+      describe "says what to do with the appender when add_appender fails afterwards" do
+        it "closes it for file_name:, or for a Symbol given as appender: or metric:, which it created" do
           file_name = File.join(Dir.tmpdir, "semantic_logger_appender_test_#{Process.pid}.log")
 
-          assert built(file_name: file_name).last
-          assert built(appender: :bugsnag).last
-          assert built(metric: :statsd).last
+          assert_equal :close, built(file_name: file_name).last
+          assert_equal :close, built(appender: :bugsnag).last
+          assert_equal :close, built(metric: :statsd).last
         ensure
           FileUtils.rm_f(file_name)
         end
 
-        it "did not for a Subscriber instance given as appender: or metric:, nor for io: or logger:, " \
-           "which the caller holds" do
+        it "leaves the appender for io: or logger:, whose destination the caller holds" do
           io = StringIO.new
 
-          refute built(appender: InMemoryAppender.new).last
-          refute built(metric: InMemoryMetricsAppender.new).last
-          refute built(io: io).last
-          refute built(logger: Logger.new(io)).last
+          assert_nil built(io: io).last
+          assert_nil built(logger: Logger.new(io)).last
+        end
+
+        it "leaves a Subscriber instance given as appender: or metric:, which the caller holds" do
+          assert_nil built(appender: InMemoryAppender.new).last
+          assert_nil built(metric: InMemoryMetricsAppender.new).last
         end
       end
 
@@ -96,144 +129,94 @@ class AppenderTest < Minitest::Test
 
       describe "with more than one destination" do
         let(:io) { StringIO.new }
-        let(:file_name) { File.join(Dir.tmpdir, "semantic_logger_appender_test_#{Process.pid}.log") }
 
-        after do
-          FileUtils.rm_f(file_name)
+        it "raises naming them, and says to add each destination on its own" do
+          error = assert_raises(ArgumentError) { SemanticLogger::Appender.factory(appender: InMemoryAppender.new, io: io) }
+
+          assert_equal "add_appender adds one destination, but was given io: and appender:. " \
+                       "Call add_appender once for each destination.", error.message
         end
 
-        it "adds the first destination, and warns naming it and the one it ignores, at the line that supplied them" do
-          subscriber = InMemoryAppender.new
-          line       = __LINE__ + 3
-          warning    = /appender_test\.rb:#{line}: warning: SemanticLogger: .* it uses io: and ignores appender:,/
-          appender   = assert_deprecated(warning) do
-            SemanticLogger::Appender.factory(appender: subscriber, io: io)
+        it "names each destination given" do
+          error = assert_raises(ArgumentError) do
+            build(metric: :statsd, appender: InMemoryAppender.new, logger: Logger.new(io), io: io)
           end
+
+          assert_includes error.message, "but was given io:, logger:, appender:, and metric:."
+        end
+
+        it "creates nothing, such as the file for file_name:" do
+          SemanticLogger::Appender::File.stub(:new, ->(*) { flunk "created the file appender" }) do
+            assert_raises(ArgumentError) { build(file_name: "never.log", logger: Logger.new(io)) }
+          end
+        end
+
+        it "accepts a destination that is nil or false, which is not given" do
+          appender = build(file_name: nil, io: io, logger: false, appender: nil, metric: nil)
 
           assert_instance_of SemanticLogger::Appender::IO, appender
-        end
-
-        it "says that v6 raises ArgumentError for them, and to add each destination on its own" do
-          message = "add_appender adds one destination, so it uses file_name: and ignores io:, and v6 raises " \
-                    "ArgumentError when given more than one. Call add_appender once for each destination."
-          appender = assert_deprecated(/SemanticLogger: #{Regexp.escape(message)}$/) do
-            build(io: io, file_name: file_name)
-          end
-
-          assert_instance_of SemanticLogger::Appender::File, appender
-        ensure
-          appender&.close
-        end
-
-        it "takes file_name:, io:, logger:, appender:, and metric: in that order, naming each one it ignores" do
-          wrapped = Logger.new(io)
-          warning = /it uses io: and ignores logger:, appender:, and metric:,/
-          appender = assert_deprecated(warning) do
-            build(metric: :statsd, appender: InMemoryAppender.new, logger: wrapped, io: io)
-          end
-
-          assert_instance_of SemanticLogger::Appender::IO, appender
-
-          appender = assert_deprecated(/it uses logger: and ignores appender: and metric:,/) do
-            build(metric: InMemoryMetricsAppender.new, appender: :bugsnag, logger: wrapped)
-          end
-
-          assert_same wrapped, appender.wrapped_logger
-
-          appender = assert_deprecated(/it uses appender: and ignores metric:,/) do
-            build(metric: :statsd, appender: :bugsnag)
-          end
-
-          assert_instance_of SemanticLogger::Appender::Bugsnag, appender
-        end
-
-        it "does not warn for a destination that is nil or false, which is not given" do
-          appender = refute_deprecated { build(file_name: nil, io: io, logger: false, appender: nil, metric: nil) }
-
-          assert_instance_of SemanticLogger::Appender::IO, appender
-        end
-
-        it "says that it created the appender for file_name:, which it adds rather than the logger: it ignores" do
-          appender, created = assert_deprecated(/it uses file_name: and ignores logger:,/) do
-            built(file_name: file_name, logger: Logger.new(io))
-          end
-
-          assert_instance_of SemanticLogger::Appender::File, appender
-          assert created
-        end
-
-        it "hands the other options and the block to the destination that it adds" do
-          formatter = ->(log, _logger) { log.message }
-          appender  = assert_deprecated(/it uses io: and ignores appender:,/) do
-            build(appender: InMemoryAppender.new, io: io, level: :warn, &formatter)
-          end
-
-          assert_equal :warn, appender.level
-          assert_same formatter, appender.formatter
         end
       end
 
       [[:appender, InMemoryAppender], [:metric, InMemoryMetricsAppender]].each do |option, subscriber_class|
         describe "with a Subscriber instance as #{option}:" do
           let(:subscriber) { subscriber_class.new }
-          let(:ignored) { "add_appender ignores" }
+          let(:refused) { "add_appender cannot apply" }
           let(:instance) { Regexp.escape("when #{option}: is a Subscriber instance (#{subscriber_class})") }
 
-          it "returns the instance, without a warning" do
-            result = refute_deprecated { build(option => subscriber) }
+          it "returns the instance" do
+            result = build(option => subscriber)
 
             assert_same subscriber, result
           end
 
-          it "warns that the block is ignored, at the line that supplied it, and returns the instance unchanged" do
+          it "raises for a formatter block, leaving the instance unchanged" do
             formatter = subscriber.formatter
-            line      = __LINE__ + 3
-            warning   = /appender_test\.rb:#{line}: warning: SemanticLogger: #{ignored} the formatter block /
-            result    = assert_deprecated(warning) do
+            error     = assert_raises(ArgumentError) do
               SemanticLogger::Appender.factory(option => subscriber) { |log, _logger| log.message }
             end
 
-            assert_same subscriber, result
+            assert_match(/\A#{refused} the formatter block #{instance}\./, error.message)
             assert_same formatter, subscriber.formatter
           end
 
-          it "says that v6 raises ArgumentError for the block, to set it on the instance, and what applies to it" do
+          it "says to set the block on the instance, and what applies to it" do
             advice = "Set it on the instance itself; only async:, batch:, and the queue options of add_appender " \
                      "apply to an instance."
-            assert_deprecated(/#{instance}, and v6 raises ArgumentError for it\. #{Regexp.escape(advice)}$/) do
-              build(option => subscriber) { |log, _logger| log.message }
-            end
+            error  = assert_raises(ArgumentError) { build(option => subscriber) { |log, _logger| log.message } }
+
+            assert_match(/#{instance}\. #{Regexp.escape(advice)}\z/, error.message)
           end
 
-          it "does not warn for the options that are nil, which set nothing" do
-            result = refute_deprecated { build(option => subscriber, level: nil, formatter: nil, filter: nil) }
+          it "accepts the options that are nil, which set nothing" do
+            result = build(option => subscriber, level: nil, formatter: nil, filter: nil)
 
             assert_same subscriber, result
           end
 
           it "names only the options that are not nil" do
-            assert_deprecated(/#{ignored} formatter: #{instance}, .* for it\. Set it /) do
-              build(option => subscriber, level: nil, formatter: :json)
-            end
+            error = assert_raises(ArgumentError) { build(option => subscriber, level: nil, formatter: :json) }
+
+            assert_match(/\A#{refused} formatter: #{instance}\. Set it /, error.message)
           end
 
           it "names a misspelled option of add_appender, and the options that apply to an instance" do
-            assert_deprecated(/#{ignored} max_queue: #{instance}, .*; only async:, batch:, and the queue options /) do
-              SemanticLogger::Appender.factory(option => subscriber, max_queue: 5)
-            end
+            error = assert_raises(ArgumentError) { SemanticLogger::Appender.factory(option => subscriber, max_queue: 5) }
+
+            assert_match(/\A#{refused} max_queue: #{instance}\. .*; only async:, batch:, and the queue options /,
+                         error.message)
           end
 
-          it "warns naming each option that is ignored, and returns the instance unchanged" do
+          it "raises naming each option, leaving the instance unchanged" do
             level     = subscriber.level
             formatter = subscriber.formatter
-            result    = assert_deprecated(
-              /#{ignored} level:, formatter:, filter:, application:, and metrics: #{instance}, .* for them\. Set them /
-            ) do
+            error     = assert_raises(ArgumentError) do
               build(option => subscriber, level: :fatal, formatter: :json, filter: /Other/, application: "Other",
                     metrics: true)
             end
 
-            assert_same subscriber, result
+            assert_match(/\A#{refused} level:, formatter:, filter:, application:, and metrics: #{instance}\. Set them /,
+                         error.message)
             assert_equal level, subscriber.level
             assert_same formatter, subscriber.formatter
             assert_nil subscriber.filter
@@ -241,10 +224,12 @@ class AppenderTest < Minitest::Test
             refute_predicate subscriber, :metrics?
           end
 
-          it "warns naming the block and the option that are ignored" do
-            assert_deprecated(/#{ignored} the formatter block and level: #{instance}, .* for them\. Set them /) do
+          it "names the block and the option that it cannot apply" do
+            error = assert_raises(ArgumentError) do
               build(option => subscriber, level: :fatal) { |log, _logger| log.message }
             end
+
+            assert_match(/\A#{refused} the formatter block and level: #{instance}\. Set them /, error.message)
           end
 
           it "applies the options of add_appender to the instance, without a warning" do
@@ -298,7 +283,7 @@ class AppenderTest < Minitest::Test
         assert_includes error.message, "A SemanticLogger::Logger cannot be the internal logger"
       end
 
-      it "returns as it is a logger that logs at trace and takes an exception" do
+      it "wraps a logger that logs at trace but is not an appender, since its reports are written through it" do
         custom = Class.new do
           attr_accessor :name, :reports
 
@@ -307,7 +292,11 @@ class AppenderTest < Minitest::Test
           end
         end.new
 
-        assert_same custom, SemanticLogger::Appender.internal_logger(custom)
+        internal = SemanticLogger::Appender.internal_logger(custom)
+        internal.log(SemanticLogger::Log.new("Test", :warn).tap { |log| log.message = "Could not connect" })
+
+        assert_kind_of SemanticLogger::Appender::Wrapper, internal
+        assert_includes custom.reports.map { |report| report[1] }.join, "Could not connect"
       end
 
       describe "with a Ruby Logger" do
@@ -366,9 +355,8 @@ class AppenderTest < Minitest::Test
         end
 
         {
-          SemanticLogger::Appender::Http   => {appender: :http, url: "http://localhost:8088/path"},
-          SemanticLogger::Appender::Loki   => {appender: :loki, url: "http://localhost:3100"},
-          SemanticLogger::Metric::Signalfx => {metric: :signalfx, token: "TEST"}
+          SemanticLogger::Appender::Http => {appender: :http, url: "http://localhost:8088/path"},
+          SemanticLogger::Appender::Loki => {appender: :loki, url: "http://localhost:3100"}
         }.each_pair do |appender_class, options|
           it "raises ArgumentError for #{options.values.first.inspect} with batch: true and a formatter block" do
             error = assert_raises(ArgumentError) { factory(**options, batch: true, &block) }
@@ -389,7 +377,7 @@ class AppenderTest < Minitest::Test
                 logs.each { |log| written << format_log(log) }
               end
             end
-            appender = stub_http_start { subclass.new(**options.except(:appender, :metric), &block) }
+            appender = stub_http_start { subclass.new(**options.except(:appender), &block) }
             added    = factory(options.keys.first => appender, batch: true)
             log      = SemanticLogger::Log.new("Test", :info).tap { |entry| entry.message = "hello" }
             added.log(log)
@@ -517,7 +505,7 @@ class AppenderTest < Minitest::Test
           # Its #reopen closes the socket it replaces, of which there is none when it is created.
           SemanticLogger::Appender::Udp.stub_any_instance(:close, -> { closed << @socket if @socket }) do
             error = assert_raises(ArgumentError) do
-              factory(appender: :udp, server: "localhost:2000", metrics: false, batch: true)
+              factory(appender: :udp, server: "localhost:2000", batch: true)
             end
 
             assert_includes error.message, "does not support batching"
@@ -540,7 +528,7 @@ class AppenderTest < Minitest::Test
 
         it "leaves open an appender instance given as appender: or metric:, which the caller holds" do
           appender = factory(appender: :http, url: "http://localhost:8088/path", &block)
-          metric   = factory(metric: :signalfx, token: "TEST", &block)
+          metric   = factory(metric: :signalfx, token: "TEST")
           closed   = []
           [[:appender, appender], [:metric, metric]].each do |option, instance|
             instance.stub(:close, -> { closed << option }) do
@@ -557,28 +545,6 @@ class AppenderTest < Minitest::Test
           assert_raises(ArgumentError) { factory(logger: Logger.new(io), batch: true) }
 
           refute_predicate io, :closed?
-        end
-
-        it "closes the appender that it created for file_name:, though also given logger:, which it ignores" do
-          file_name = File.join(Dir.tmpdir, "semantic_logger_appender_test_#{Process.pid}.log")
-          io        = StringIO.new
-          closed    = []
-
-          SemanticLogger::Appender::File.stub_any_instance(:close, -> { closed << self }) do
-            assert_deprecated(/it uses file_name: and ignores logger:,/) do
-              error = assert_raises(ArgumentError) do
-                factory(file_name: file_name, logger: Logger.new(io), batch: true)
-              end
-
-              assert_includes error.message, "does not support batching"
-            end
-          end
-
-          assert_equal 1, closed.size
-          assert_instance_of SemanticLogger::Appender::File, closed.first
-          refute_predicate io, :closed?
-        ensure
-          FileUtils.rm_f(file_name)
         end
       end
 

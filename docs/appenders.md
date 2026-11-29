@@ -37,14 +37,12 @@ SemanticLogger.add_appender(appender: :elasticsearch, url: "http://localhost:920
 SemanticLogger.add_appender(logger: Logger.new($stdout))
 
 # A metrics destination (see the Metrics guide)
-SemanticLogger.add_appender(metric: :statsd, url: "udp://localhost:8125")
+SemanticLogger.add_appender(metric: :otlp, url: "http://localhost:4318")
 ~~~
 
 Pass one of these keywords to each call, and call `add_appender` once for each destination, see
 [Logging to several destinations at once](#logging-to-several-destinations-at-once). Given more than
-one, it adds only the first of `file_name:`, `io:`, `logger:`, `appender:`, and `metric:`, and
-reports a [deprecation warning](upgrading.html#seeing-deprecation-warnings); v6 raises an
-`ArgumentError`.
+one of `file_name:`, `io:`, `logger:`, `appender:`, and `metric:`, it raises an `ArgumentError`.
 
 In a Rails app using [rails_semantic_logger](rails.html), put `add_appender` calls in an initializer
 such as `config/initializers/semantic_logger.rb`. Otherwise add them wherever you configure Semantic
@@ -61,7 +59,7 @@ destination can keep a different subset of the logs in a different format:
 | `formatter` | How to format the output, for example `:default`, `:color`, or `:json`. A [block given to `add_appender`](config.html#formatter-as-a-block-or-proc) takes its place. See [Custom formatters](config.html#custom-formatters). |
 | `filter` | A `Regexp` or `Proc` selecting which entries this appender accepts. See [Filtering](config.html#filtering). |
 | `application`, `environment`, `host` | Override the global values for this appender only. |
-| `metrics` | Whether to also write metric-only entries, which have a metric but no message and no exception. Defaults to `false`, except for `:kafka`, `:rabbitmq`, and `:udp`, which default to `true` until v6, and warn when it is not supplied. See [Metrics in log appenders](metrics.html#metrics-in-log-appenders). |
+| `metrics` | Whether to also write metric-only entries, which have a metric but no message and no exception. Defaults to `false`. See [Metrics in log appenders](metrics.html#metrics-in-log-appenders). |
 
 For example, write only warnings and above to a file, formatted as JSON:
 
@@ -91,9 +89,9 @@ time the appender is used, and is never a hard dependency of Semantic Logger its
 | Destination | `add_appender` argument | Gem |
 |-------------|-------------------------|-----|
 | [HTTP(S)](#https) | `appender: :http` | |
-| [TCP (+SSL)](#tcp-appender-ssl) | `appender: :tcp` | `net_tcp_client` 2.3 or above |
+| [TCP (+SSL)](#tcp-appender-ssl) | `appender: :tcp` | |
 | [UDP](#udp-appender) | `appender: :udp` | |
-| [Syslog](#syslog) | `appender: :syslog` | `syslog` (local, Ruby 3.4+), `syslog_protocol` (remote), `net_tcp_client` 2.3 or above (TCP) |
+| [Syslog](#syslog) | `appender: :syslog` | `syslog` (local, Ruby 3.4+), `syslog_protocol` (remote) |
 
 **Centralized logging and log aggregators**
 
@@ -103,14 +101,14 @@ time the appender is used, and is never a hard dependency of Semantic Logger its
 | [OpenSearch](#opensearch) | `appender: :opensearch` | `opensearch-ruby` |
 | [Graylog](#graylog) | `appender: :graylog` | `gelf` |
 | [Splunk over HTTP](#splunk-http) | `appender: :splunk_http` | |
-| [Splunk SDK](#splunk-sdk) (deprecated) | `appender: :splunk` | `splunk-sdk-ruby` |
 | [Grafana Loki](#grafana-loki) | `appender: :loki` | |
 | [CloudWatch Logs](#cloudwatch-logs) | `appender: :cloudwatch_logs` | `aws-sdk-cloudwatchlogs` |
-| [OpenTelemetry](#opentelemetry) | `appender: :open_telemetry` | `opentelemetry-logs-sdk` |
+| [New Relic Logs](#new-relic-logs) | `appender: :new_relic_logs` | `newrelic_rpm` |
+| [OpenTelemetry over OTLP/HTTP](#otlp) | `appender: :otlp` | |
 | [Logstash](#logstash) | `logger:` | `logstash-logger` |
-| [logentries.com](#logentriescom) | `appender: :tcp` | `net_tcp_client` 2.3 or above |
+| [logentries.com](#logentriescom) | `appender: :tcp` | |
 | [loggly.com](#logglycom) | `appender: :http` | |
-| [Papertrail](#papertrail) | `appender: :syslog` | `syslog_protocol`, `net_tcp_client` 2.3 or above |
+| [Papertrail](#papertrail) | `appender: :syslog` | `syslog_protocol` |
 
 **Error and exception monitoring**
 
@@ -120,7 +118,6 @@ time the appender is used, and is never a hard dependency of Semantic Logger its
 | [Sentry](#sentry) | `appender: :sentry_ruby` | `sentry-ruby` |
 | [Honeybadger](#honeybadger-and-honeybadger-insights) | `appender: :honeybadger` | `honeybadger` |
 | [Honeybadger Insights](#honeybadger-and-honeybadger-insights) | `appender: :honeybadger_insights` | `honeybadger` |
-| [New Relic](#newrelic) | `appender: :new_relic` | `newrelic_rpm` |
 | [Rollbar](#rollbar) | via `SemanticLogger.on_log` | `rollbar` |
 
 **Databases and message queues**
@@ -131,7 +128,8 @@ time the appender is used, and is never a hard dependency of Semantic Logger its
 | [Apache Kafka](#apache-kafka) | `appender: :kafka` | `ruby-kafka` |
 | [RabbitMQ](#rabbitmq-amqp) | `appender: :rabbitmq` | `bunny` |
 
-For metrics destinations such as Statsd, SignalFx, and New Relic, see [Metrics](metrics.html).
+For metrics destinations such as OpenTelemetry (OTLP), StatsD, SignalFx, and New Relic, see
+[Metrics](metrics.html#metric-appenders).
 
 > **Tip:** To ensure no log messages are lost, prefer TCP over UDP. Because of Semantic Logger's
 > asynchronous design, the performance difference between the two will not impact your application.
@@ -155,6 +153,16 @@ SemanticLogger.add_appender(file_name: "development.log", formatter: :json)
 
 The file is opened when the appender is added, so a bad path or insufficient permissions raise
 immediately from `add_appender` instead of failing later on the logging thread.
+
+A missing directory is created, along with any missing above it, each time the file is opened, once
+the directives in the file name, such as `%Y` for the year or `%p` for the process id, are replaced.
+So `file_name: "log/%Y/app.log"` writes to `log/2026/app.log`, and to `log/2027/app.log` once the
+file is reopened in 2027, for example with `reopen_period: "1d"`. New directories get the
+permissions of the process umask, unless `permissions:` is given: then only the owner may write to
+them, and those whom `permissions:` lets read the log file may read and search them, so `0o640`
+creates them with `0o750`. The umask can restrict new directories further, though not the log file
+itself: with a umask of `027` and `permissions: 0o644`, others may read the file but not reach it,
+so create the directory beforehand when they must.
 
 For performance the log file is not re-opened on every call, so rotate it with a copy-truncate
 operation rather than deleting the file. See [Log rotation](operations.html#log-rotation).
@@ -270,7 +278,11 @@ The file, IO, and HTTP appenders can emit machine-readable output by choosing a 
       "message": "Exception message",
       "stack_trace": ["line 1", "line 2"]
     }
-  }
+  },
+
+  "trace_id": "32 hex digits of the trace the entry was logged in",
+  "span_id": "16 hex digits of its span",
+  "trace_flags": "01 when the span is sampled, 00 when not"
 }
 ~~~
 
@@ -285,9 +297,55 @@ Notes:
   such as `#<Class:0x000...>`. Its `message` is always a String: when the exception's `#message`
   raises, such as one that reads a record that is nil, the message it was raised with is written
   instead.
+* `trace_id`, `span_id`, and `trace_flags` link the entry to the trace it was logged in, so that a log
+  agent that reads the file, such as the OpenTelemetry Collector's `filelog` receiver, can link it to
+  its trace. When the `opentelemetry-api` gem is loaded, as it is by any OpenTelemetry instrumentation,
+  they are those of the span that was current on the thread that logged the entry. Without it, or
+  outside a span, they are taken from the `trace_id` and `span_id` named tags, when they hold valid
+  hex ids, and `trace_flags` is left out; the named tags are still written as they are. An entry
+  logged outside a trace has none of them. The appenders that write `:json` by default, `:http`, `:tcp`,
+  `:udp`, `:kafka`, `:rabbitmq`, and `:cloudwatch_logs`, write them too.
 * To also log the detail Ruby adds to an exception's message, such as did_you_mean suggestions, as
   `exception.details`, enable `log_exception_details`: `formatter: {json: {log_exception_details: true}}`.
   See [Exception details](config.html#exception-details).
+
+#### Reading the file with an OpenTelemetry agent {#json-filelog}
+
+In production, write the `:json` file on the host and let a local agent read it and send it on: the
+agent then owns the network, its retries, and a buffer on disk, so that a backend that is down never
+slows the application. [examples/filelog/filelog.yaml](https://github.com/reidmorrison/semantic_logger/blob/main/examples/filelog/filelog.yaml)
+is a `filelog` receiver for the file, the same for each agent below, and
+[filelog.alloy](https://github.com/reidmorrison/semantic_logger/blob/main/examples/filelog/filelog.alloy)
+is the same in Grafana Alloy's syntax. Each line becomes one OpenTelemetry log record: its `message` the
+body, its `timestamp` and `level` the record's time and severity, `trace_id`, `span_id`, and
+`trace_flags` the record's trace, the logger `name` its instrumentation scope, `application`, `host`,
+`environment`, and `pid` its resource (`service.name`, `host.name`, `deployment.environment.name`, and
+`process.pid`), and `thread` the attribute `thread.name`. The other fields, such as `payload` and
+`named_tags`, stay attributes. An entry without a message has no body, unless it has an exception,
+which then is its body, as `ArgumentError: the message`, as `:otlp` writes it. A line that is not JSON,
+such as a crash dump, is sent on with its text as the body. So is a JSON line without a `level`, which
+another process wrote, unless it has a `message`, with its fields as attributes too.
+
+~~~ruby
+SemanticLogger.add_appender(file_name: "/var/log/app/production.log", formatter: :json)
+~~~
+
+Add the receiver to the agent's own configuration, with its exporter, list its storage extension,
+`file_storage/semantic_logger`, under `service.extensions`, and point `SEMANTIC_LOGGER_LOGS`
+at the files (default `/var/log/app/*.log`) and `FILELOG_STORAGE_DIR` at a persistent directory, where
+it keeps how far it has read each file.
+
+| Agent | Configuration | Tested with |
+|-------|---------------|-------------|
+| OpenTelemetry Collector (contrib) | `filelog.yaml` | `otel/opentelemetry-collector-contrib:0.166.0` |
+| Datadog Agent's DDOT Collector | `filelog.yaml`, in `otel-config.yaml` | `datadog/agent:7.86.0-full` |
+| Elastic EDOT Collector | `filelog.yaml` | `elastic-otel-collector:9.5.7` |
+| Grafana Alloy | `filelog.alloy`, run with `--stability.level=public-preview` | `grafana/alloy:v1.22.0` |
+
+[examples/filelog/test.rb](https://github.com/reidmorrison/semantic_logger/blob/main/examples/filelog/test.rb)
+runs each agent in Docker against a file that Semantic Logger wrote, and checks every record it sends.
+Recent Collectors log that `filelog` is a deprecated name for `file_log`: the old name is kept, since
+it works in every agent tested.
 
 ### Fluentd
 
@@ -406,6 +464,42 @@ Notes:
   (off by default), the detail Ruby adds to the exception's message is included as
   `exception_details`; see [Exception details](config.html#exception-details).
 
+### OTLP JSON Lines {#otlp-json-lines}
+
+`formatter: :otlp_json_lines` writes each entry as one line of OTLP JSON: a `LogsData` holding the
+resource of the process, the instrumentation scope named after the entry's logger, and its OTLP log
+record, as the [`:otlp` appender](#otlp) sends it, trace included. The OpenTelemetry Collector's
+[`otlpjsonfile` receiver](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/otlpjsonfilereceiver)
+reads such a file as it is, with no parsing to configure. That receiver is in the Collector's contrib
+build, but not in Grafana Alloy, Datadog's DDOT, or Elastic's EDOT, which read the [`:json`](#json)
+format with their `filelog` receiver instead.
+
+~~~ruby
+SemanticLogger.add_appender(file_name: "log/otlp.jsonl", formatter: :otlp_json_lines)
+~~~
+
+Notes:
+
+* [examples/filelog/otlp_json_file.yaml](https://github.com/reidmorrison/semantic_logger/blob/main/examples/filelog/otlp_json_file.yaml)
+  is the Collector's receiver for these files, tested with `otel/opentelemetry-collector-contrib:0.166.0`
+  by `examples/filelog/test.rb`. Point `SEMANTIC_LOGGER_OTLP_LOGS` at them (default
+  `/var/log/app/*.jsonl`).
+* Rotating the file is left to the file appender, with `reopen_period:`, `reopen_size:`, or an external
+  tool followed by `SemanticLogger.reopen`.
+* Each line holds at most `max_bytes:`, 1 MiB by default, the most that the receiver reads of one line
+  unless its `max_log_size` is raised. A longer line is cut until it fits: first the exception's stack
+  trace, then the body, each ending with `...[truncated]`, then the attributes, the largest first,
+  counted in the record's `droppedAttributesCount`.
+* The resource takes `application:`, `host:`, `environment:`, and `resource_attributes:` given to the
+  formatter over `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, which win over the appender's own
+  application, host, and environment. Each line holds the `process.pid` of the process that wrote it.
+* The resource follows the appender's application, host, and environment as they change, such as
+  when a framework sets `SemanticLogger.application` after the first line.
+* Hashes in the payload and named tags are flattened into dotted attribute names, as for `:otlp`;
+  `flatten: false` writes them as maps, and the other options of the `:otlp` formatter, such as
+  `log_exception_details:`, apply too:
+  `formatter: {otlp_json_lines: {flatten: false, max_bytes: 4 * 1024 * 1024}}`.
+
 ## Network protocols
 
 ### HTTP(S)
@@ -450,8 +544,9 @@ SemanticLogger.add_appender(
 ~~~
 
 The query is applied after the request path, so it also works for the appenders built on top of the
-HTTP appender (`:elasticsearch_http`, `:splunk_http`, `:loki`, and the `:signalfx` metrics appender),
-each of which appends its own path to the url:
+HTTP appender (`:elasticsearch_http`, `:splunk_http`, `:loki`, and the `:otlp` and `:signalfx`
+metric appenders), each of which appends its own path to the url. (`:otlp` appends `/v1/metrics`
+only to `url:`; it posts to an `endpoint:` as it is.) For example:
 
 ~~~ruby
 SemanticLogger.add_appender(
@@ -493,11 +588,33 @@ SemanticLogger.add_appender(
 )
 ~~~
 
+#### When the server cannot be reached
+
+The HTTP appender, and every appender built on it (`:elasticsearch_http`, `:splunk_http`, `:loki`,
+`:otlp`, and the `:otlp` and `:signalfx` metric appenders), connects to the server when it is added,
+and again when it is reopened, such as after a fork. When it cannot connect, it reports that to the
+internal logger as `Could not connect`, rather than raising, and the next request connects. That is
+when the host name does not resolve, the server cannot be reached, or it refuses the connection, does
+not accept it within `open_timeout`, or resets it during the TLS handshake, such as while a collector
+is not listening yet as the application starts. It is also when the host name is misspelled, which
+then fails every request: check the internal logger when entries do not arrive. Any other failure,
+such as a server certificate that does not verify, or a server that closes the connection during the
+TLS handshake, still raises from `add_appender`.
+
+With `async: true` or `batch: true`, a request that could not connect is written again later, as
+described below. An appender added without either is written to by the thread that writes every
+appender's entries, or by the application's thread in sync mode, which discards the entry once it
+fails, and while its server cannot be reached, that thread waits up to `open_timeout` for each entry.
+Pass `async: true` or `batch: true` when the server may be down.
+
 #### When the server does not accept a request
 
 An entry is written once the server answers its request with a 2xx status. The HTTP appender, and
-those built on it (`:elasticsearch_http`, `:splunk_http`, `:loki`, and the `:signalfx` metrics
-appender), handle any other answer by its status:
+the log appenders built on it (`:elasticsearch_http`, `:splunk_http`, and `:loki`), handle any other
+answer by its status, as below. The `:otlp` and `:signalfx` metric appenders send each interval's
+metrics in one request, and keep a request that the server asked to send again, or could not be
+reached for, to send with the next interval instead; see
+[Intervals, flushes, and outages](metrics.html#intervals-flushes-and-outages).
 
 * A 4xx other than 408 and 429, such as `400 Bad Request` or `401 Unauthorized`, rejects the request
   itself, so sending it again cannot succeed. With `async: true` or `batch: true`, its entries are
@@ -522,7 +639,8 @@ appender), handle any other answer by its status:
 
 A request that the appender could not send, since it could not connect to the server (the name does
 not resolve, the server cannot be reached, or it refuses the connection or does not accept it within
-`open_timeout`), is sent again in the same way as a `503`, but without counting towards the 3 times:
+`open_timeout`, or, when the request starts the connection, the operating system timed out the
+connect, or the server reset it during the TLS handshake), is sent again in the same way as a `503`, but without counting towards the 3 times:
 the server has not answered it, so an outage loses no entries until the worker thread gives up. A
 request that failed once it was sent, such as one whose answer did not come within `read_timeout`,
 or whose connection was reset, is discarded instead, after the same back-off, since the server may
@@ -599,30 +717,35 @@ end
 SemanticLogger.add_appender(appender: :tcp, server: "localhost:8088", formatter: formatter)
 ~~~
 
-The `server:` is `"host:port"`. [Net::TCPClient](https://github.com/reidmorrison/net_tcp_client)
-connects over IPv4 only, so give an IPv4 address, or a host name that has one. Pass several servers
-as `servers:` to try the next when one cannot be connected to. Every host name is resolved before
-the first of them is connected to, so a name that does not resolve fails at once, without trying the
-others or retrying.
+The `server:` is `"host:port"`, with an IPv6 address in brackets, such as `"[::1]:8088"`. A host name
+is connected to at any of its addresses, IPv4 or IPv6. Pass several servers as `servers:` to try
+the next when one cannot be connected to, in the order given, or shuffled for each connection with
+`policy: :random`.
 
-Net::TCPClient retries only after a network error, such as a refused, reset, or timed-out
-connection: it connects again up to `connect_retry_count:` times (default 10), and writes an entry
-again on a new connection up to `retry_count:` times (default 3), all on the appender's worker
-thread. A write timeout, or an SSL error such as a certificate that does not verify, fails without
-a retry. To have the appender's back-off retry instead, as v6 does, pass `connect_retry_count: 0`
-and `retry_count: 0`, which v6 also takes. The appender passes these and its
-other connection options, such as `connect_timeout:`, `write_timeout:`, and `ssl:`, to
-`Net::TCPClient.new`, which raises `ArgumentError` for a keyword it does not take; see
-[`Net::TCPClient#initialize`](https://github.com/reidmorrison/net_tcp_client/blob/master/lib/net/tcp_client/tcp_client.rb)
-for them all and their defaults.
+| Option | Description |
+|--------|-------------|
+| `server:`, `servers:` | The server, or the servers to try in turn. |
+| `policy:` | `:ordered` (the default) or `:random`. |
+| `connect_timeout:` | Seconds to wait for a server's host name to be looked up, and then for it to accept the connection; a negative value waits as long as it takes. Default: 10. |
+| `write_timeout:` | Seconds to wait for a write to complete; a negative value waits as long as it takes, which can hold up the flush at exit while the server does not read. Default: 60. |
+| `keepalive:` | Whether to turn on TCP keepalive. Default: true. |
+| `ssl:` | `true`, or the parameters of an `OpenSSL::SSL::SSLContext`, such as `ca_file:`, plus `handshake_timeout:`, the seconds to wait for the TLS handshake (default `connect_timeout:`). The server's certificate and host name are verified unless the parameters say otherwise. |
 
-v6 connects with a connection class of its own instead of Net::TCPClient, and takes only `server:`,
-`servers:`, `policy:` (`:ordered` or `:random`), `connect_timeout:`, `write_timeout:`, `keepalive:`,
-and `ssl:`, plus `connect_retry_count: 0`, `retry_count: 0`, and `buffered: false`, which are what
-it does. So the other options and values report a
-[deprecation warning](upgrading.html#seeing-deprecation-warnings), as do the same ones in the
-`tcp_client:` Hash of the `:syslog` appender, where `server:` and `servers:` are deprecated too,
-since v6 connects to the server of its `url:`.
+The appender connects when it is added. When it cannot, such as when the server is down as the
+application starts, it reports that to the internal logger rather than raising, and connects at the
+next write. When it is reopened, such as after a log rotation, and cannot connect, it reports that
+too, and keeps the connection it has, if any.
+
+The appender connects to each server once. When it cannot connect to any of them, or the TLS
+handshake fails, such as for a certificate that does not verify, it writes nothing, and writes the
+entry again after its back-off, without counting it as failed, so that an outage loses no entries
+until `async_max_retries` (see [Operations](operations.html)). A write to a connection that the
+server reset or closed before any of it was sent, such as one that was idle, is written once more at
+once, on a new connection, as is one to a connection that failed, such as a host that became
+unreachable. One that otherwise fails before any of it was sent, such as by timing out, is written
+again after the back-off instead, so that the worker thread does not wait twice at once. One that fails after part of
+it was sent is not written again, so that the server never gets an entry twice, and is counted as
+failed.
 
 The TCP and UDP appenders separate records with a newline, so they default to the JSON formatter,
 which escapes embedded newlines and is safe with untrusted data. If you switch to a text formatter
@@ -644,7 +767,7 @@ SemanticLogger.add_appender(
 The UDP appender sends JSON or other formatted messages over UDP:
 
 ~~~ruby
-SemanticLogger.add_appender(appender: :udp, server: "localhost:8088", metrics: false)
+SemanticLogger.add_appender(appender: :udp, server: "localhost:8088")
 ~~~
 
 The `server:` is `"host:port"`. Write an IPv6 address in brackets, as a URL does, such as
@@ -660,8 +783,7 @@ fails, rather than finding no address. On Ruby 3.2 and JRuby, whose `SocketError
 a lookup failed, the IPv6 addresses are looked up after any failure.
 
 Pass `metrics: true` to also send metric-only entries, which have a metric but no message and no
-exception. Without `metrics:`, it sends them and reports a
-[deprecation warning](upgrading.html#seeing-deprecation-warnings), since v6 leaves them out by default.
+exception.
 
 Customize the message with a formatter:
 
@@ -672,7 +794,7 @@ formatter = Proc.new do |log, logger|
   h.to_json
 end
 
-SemanticLogger.add_appender(appender: :udp, server: "localhost:8088", formatter: formatter, metrics: false)
+SemanticLogger.add_appender(appender: :udp, server: "localhost:8088", formatter: formatter)
 ~~~
 
 ### Syslog
@@ -684,12 +806,15 @@ Gemfile:
 SemanticLogger.add_appender(appender: :syslog)
 ~~~
 
-Log to a remote Syslog server over TCP (the `net_tcp_client` gem, 2.3 or above, and the `syslog_protocol` gem are required).
+Log to a remote Syslog server over TCP (the `syslog_protocol` gem is required).
 The default packet size is 1024 bytes:
 
 ~~~ruby
 SemanticLogger.add_appender(appender: :syslog, url: "tcp://myloghost:514", max_size: 2048)
 ~~~
+
+As with the [TCP appender](#tcp-appender-ssl), a server that cannot be connected to as the appender is added is
+reported to the internal logger rather than raised, and the next write connects.
 
 `max_size` also applies when `formatter:` names the `:syslog` or `:syslog_cee` formatter. A
 formatter passed as an instance uses its own `max_size`, which also defaults to 1024 bytes:
@@ -885,16 +1010,6 @@ second, one entry for each request. To send more, add it with `batch: true`, or 
 the [TCP appender](#tcp-appender-ssl) instead, which reached about 1,400 entries per second (1,200
 with SSL).
 
-### Splunk SDK
-
-> **Deprecated:** `appender: :splunk` is deprecated and will be removed in v6. Use the
-> [HTTP Event Collector](#splunk-http) (`appender: :splunk_http`) or the
-> [TCP appender](#tcp-appender-ssl) instead.
-
-`appender: :splunk` submits entries through the `splunk-sdk-ruby` gem to the Splunk management
-port. That gem was last released in 2015 and does not verify the server's TLS certificate, so the
-connection, including the login credentials, is open to interception.
-
 ### Grafana Loki
 
 Send log entries to [Grafana Loki](https://grafana.com/docs/loki) via its
@@ -906,20 +1021,19 @@ SemanticLogger.add_appender(
   url:       "https://logs-prod-001.grafana.net",
   username:  "grafana_username",
   password:  "grafana_token_here",
-  compress:  true,
-  formatter: {loki: {structured_metadata: [:pid, :thread]}}
+  compress:  true
 )
 ~~~
 
 Set the URL, username, and password to match your Loki instance. Set `compress: true` to compress the
 log messages. The ingestion path is appended to the url, so a query string on the url is kept and sent
-with every push. `structured_metadata:` writes the process id and the thread name as structured
-metadata rather than as labels, see
+with every push. It writes the process id and the thread name as structured metadata rather than as
+labels, which needs a Loki that accepts it, see
 [pid and thread as structured metadata](#pid-and-thread-as-structured-metadata).
 
-Each entry is a stream whose labels are `pid`, `host`, `application`, `environment`, `level`,
-`thread`, `tags` (as JSON), each named tag, and each value an `on_log` subscriber adds to the
-context, except `pid` and `thread` when they are structured metadata. Its line is the message. Its
+Each entry is a stream whose labels are `host`, `application`, `environment`, `level`, `tags` (as
+JSON), each named tag, and each value an `on_log` subscriber adds to the context, and `pid` and
+`thread` when they are kept as labels. Its line is the message. Its
 structured metadata holds each payload key, and these fields when the entry has the value:
 
 | Field | Value |
@@ -928,7 +1042,7 @@ structured metadata holds each payload key, and these fields when the entry has 
 | `duration`, `duration_human` | The duration in milliseconds, from the `measure_*` methods, and as text. |
 | `exception_name`, `exception_message` | The class and message of the logged exception. |
 | `stack_trace` | Its backtrace, followed by each exception that caused it. |
-| `pid`, `thread` | The process id and the thread name, instead of as labels, when [`structured_metadata:`](#pid-and-thread-as-structured-metadata) names them. |
+| `pid`, `thread` | The process id and the thread name, unless [`structured_metadata:`](#pid-and-thread-as-structured-metadata) keeps them as labels. |
 
 Structured metadata holds only Strings, so a nested value in the payload is written as JSON, and any
 other value as its text. A payload key named like one of these fields is written with a `payload_`
@@ -966,32 +1080,27 @@ whose values are many and keep changing, as `pid` and `thread` do: every process
 thread, adds a stream, which Loki indexes and stores on its own. Its documentation names process and
 thread ids as data for
 [structured metadata](https://grafana.com/docs/loki/latest/get-started/labels/structured-metadata/)
-instead. The formatter's `structured_metadata:` option names the labels to write there instead,
-`:pid`, `:thread`, or both, where a query can still filter on them, as in
-`{application="shop"} | thread="worker-1"`, but a stream selector cannot:
+instead. So the formatter writes both there by default, where a query can still filter on them, as
+in `{application="shop"} | thread="worker-1"`, but a stream selector cannot.
+
+Structured metadata needs a Loki that accepts it: one with schema v13, and with
+`allow_structured_metadata`, which is on by default since Loki 3.0. Any other Loki rejects each
+entry that has structured metadata, which with `:pid` is every entry, rather than only those with a
+payload, a metric, a duration, or an exception. For such a Loki, keep both as labels with the
+formatter's `structured_metadata:` option, which names the labels to write as structured metadata:
+`:pid`, `:thread`, both (`[:pid, :thread]`, the default), or neither (`[]`):
 
 ~~~ruby
 SemanticLogger.add_appender(
   appender:  :loki,
   url:       "https://logs-prod-001.grafana.net",
-  formatter: {loki: {structured_metadata: [:pid, :thread]}}
+  formatter: {loki: {structured_metadata: []}}
 )
 ~~~
-
-Structured metadata needs a Loki that accepts it: one with schema v13, and with
-`allow_structured_metadata`, which is on by default since Loki 3.0. Any other Loki rejects each
-entry that has structured metadata, which with `:pid` is every entry, rather than only those with a
-payload, a metric, a duration, or an exception.
 
 A payload key named `pid` or `thread` is then written with the `payload_` prefix, as for the other
 fields above. A named tag or context key of that name is written as a label with a number added, as
 in `thread_2`, since Loki would otherwise show the structured metadata as `thread_extracted`.
-
-By default both are labels, as with `structured_metadata: []`. Semantic Logger v6 writes both as
-structured metadata by default, so building the formatter without `structured_metadata:`, as
-`appender: :loki` does unless it is given one with `formatter: {loki: {...}}`, reports a
-[deprecation warning](upgrading.html#seeing-deprecation-warnings). Pass `structured_metadata: []` to
-keep them as labels without it.
 
 #### Loki's label limits
 
@@ -1023,7 +1132,6 @@ SemanticLogger.add_appender(
   url:       "https://logs-prod-001.grafana.net",
   formatter: {
     loki: {
-      structured_metadata:        [:pid, :thread],
       max_label_names_per_series: 30,
       max_label_name_length:      2048,
       max_label_value_length:     4096
@@ -1051,39 +1159,54 @@ SemanticLogger.add_appender(
 )
 ~~~
 
-### OpenTelemetry
+### New Relic Logs
 
-Send log entries to [OpenTelemetry](https://opentelemetry.io) through its
-[Logs API](https://opentelemetry.io/docs/specs/otel/logs/), so they can be exported to any
-OpenTelemetry-compatible backend (the OTLP collector, Honeycomb, Datadog, Grafana, and so on).
-
-This appender requires the `opentelemetry-logs-sdk` gem plus an exporter such as
-`opentelemetry-exporter-otlp-logs`:
+Forward log entries to New Relic Logs through the New Relic Ruby agent (requires the `newrelic_rpm`
+gem):
 
 ~~~ruby
-gem "opentelemetry-logs-sdk"
-gem "opentelemetry-exporter-otlp-logs"
+SemanticLogger.add_appender(appender: :new_relic_logs)
+
+# Only forward warnings and above:
+SemanticLogger.add_appender(appender: :new_relic_logs, level: :warn)
 ~~~
 
-Configure the OpenTelemetry SDK once at startup, then add the appender. `OpenTelemetry::SDK.configure`
-reads the standard `OTEL_*` environment variables (for example `OTEL_EXPORTER_OTLP_ENDPOINT`) and
-installs a logger provider, which the appender picks up automatically:
+The appender hands each entry to the agent, which sends it to New Relic on its own thread, so the
+agent's log forwarding must be on (`application_logging.forwarding.enabled`). Each entry
+carries the agent's linking metadata of the thread that logged it, such as `trace.id` and
+`entity.name`, so that New Relic shows it with its trace. The `NewRelicLogs` formatter captures it,
+so an entry written with that formatter by any appender, such as a file appender, carries it too.
+
+### OpenTelemetry over OTLP/HTTP {#otlp}
+
+Send log entries to an OpenTelemetry collector, or any other receiver of OTLP/HTTP, such as Grafana
+Alloy, Datadog, Honeycomb, or New Relic's OTLP endpoint, as OTLP log records. It needs no OpenTelemetry
+gems, nor the `google-protobuf` gem: Semantic Logger writes OTLP's binary Protobuf encoding
+(`http/protobuf`, the default) or its JSON encoding (`http/json`) itself.
 
 ~~~ruby
-require "opentelemetry-logs-sdk"
-require "opentelemetry-exporter-otlp-logs"
+SemanticLogger.add_appender(appender: :otlp)
 
-OpenTelemetry::SDK.configure
-
-SemanticLogger.add_appender(appender: :open_telemetry)
+SemanticLogger.add_appender(
+  appender:            :otlp,
+  url:                 "https://otlp.example.com",
+  header:              {"Authorization" => "Bearer TOKEN"},
+  resource_attributes: {"service.version" => "1.2.3"}
+)
 ~~~
 
-Each entry is emitted with its level mapped to the matching OpenTelemetry severity number, the message
-as the record body, and the named tags and payload as record attributes. The appender registers a
-`SemanticLogger.on_log` subscriber that captures the current OpenTelemetry context as each entry is
-logged, so log records are correlated with the active trace and span.
+It is batched by default: each batch of entries is posted as one `ExportLogsServiceRequest` to
+`<url>/v1/logs`. Its resource is that of the [`metric: :otlp` appender](metrics.html#opentelemetry-otlp):
+`service.name`, `host.name`, `deployment.environment.name`, and the `process.pid` of the process that
+sends it, so that each forked worker reports its own. Each logger name in the batch is an
+instrumentation scope of its own, such as `MyApp::Orders`, holding the records it logged.
 
-For example, inside a span:
+Each entry is a log record with the time it was logged, its level as the severity number and text,
+such as `9` and `info`, and its message as the body. An exception logged without a message, such as
+`logger.error(exception)`, has the exception as its body, as `ArgumentError: the message`, so that a
+log view that shows the body, such as Grafana's, shows what happened; its `exception.*` attributes are
+written too. An entry with neither, such as a metric-only entry, has no body. For example, inside a
+span:
 
 ~~~ruby
 SemanticLogger.named_tagged(request_id: "abc") do
@@ -1091,60 +1214,90 @@ SemanticLogger.named_tagged(request_id: "abc") do
 end
 ~~~
 
-is emitted as a record with the severity text `info` and number `9`, the trace and span ids of that
-span, and:
+logged by the logger of `UserService`, is sent as a record of the scope `UserService`, with the trace
+and span ids of that span, and:
 
 ~~~
 body:       "Created user"
-attributes: {"request_id" => "abc", "user_id" => 42, "semantic_logger.name" => "UserService",
-             "thread.name" => "puma srv tp 001", "process.pid" => 12345}
+attributes: {"request_id" => "abc", "user_id" => 42, "thread.name" => "puma srv tp 001"}
 ~~~
 
 Each named tag and payload key is an attribute of its own; a payload key takes precedence over a
-named tag of the same name. An entry without a message, such as `logger.error(exception)`, has no
-body. Semantic Logger adds these attributes when the entry has the value:
+named tag of the same name. Semantic Logger adds these attributes when the entry has the value:
 
 | Attribute | Value |
 |-----------|-------|
 | `exception.type`, `exception.message` | The class and message of the logged exception. |
 | `exception.stacktrace` | Its backtrace, followed by each exception that caused it. |
-| `code.file.path`, `code.line.number` | Where the entry was logged, when it has a call site (see [`call_site_level`](config.html#recording-where-each-entry-was-logged)) or captured a backtrace (see `backtrace_level`). |
+| `code.file.path`, `code.line.number` | Where the entry was logged, when it has a call site (see [`call_site_level`](config.html#recording-where-each-entry-was-logged)) or a backtrace (see [Capturing backtraces](config.html#capturing-backtraces)), unless the log call passed `call_site: false`. |
 | `code.function.name` | The method that logged the entry, such as `Order#submit`, when it has a call site. |
 | `thread.name` | The name of the thread that logged the entry, or its object id when it has none. |
-| `process.pid` | The id of the process that logged the entry. |
-| `semantic_logger.name` | The logger's name, usually the class name. |
 | `semantic_logger.tags` | The tags, as an array. |
 | `semantic_logger.duration_ms` | The duration in milliseconds, from the `measure_*` methods. |
 | `semantic_logger.metric`, `semantic_logger.metric_amount` | The metric name and amount. |
 | `semantic_logger.dimensions.<key>` | Each of the metric's dimensions, such as `semantic_logger.dimensions.region`. |
 
-The first six rows use the names from the
+The first five rows use the names from the
 [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/). A named tag or
 payload key named like one of these attributes is prefixed with its source, as in
-`payload.exception.type`, so that logged data cannot replace or forge them.
+`payload.exception.type`, so that logged data cannot replace or forge them. The logger's name is the
+scope of the record, and the process id is in the resource, so neither is an attribute.
 
-OpenTelemetry attribute values are Strings, Integers, Floats, booleans, or arrays of one of those
-types, so a nested Hash, Array, `Struct`, or `Set` is sent as JSON, any other value, such as a Symbol
-or a Time, as its `#to_s`, every element of an array that mixes types, such as `[1, "two"]`, as a
-String, and a `nil` value is left out.
+A Hash in the payload or named tags is flattened into an attribute for each of its values, its keys
+joined with `.`, at any depth, as the OpenTelemetry semantic conventions name attributes, so that
+every backend can query each value. An Array is sent as an array, which may mix types, such as
+`[1, "two"]`, and a Hash within it as a map. A `nil` attribute value, or a `nil` value in a Hash, is
+left out. A String, Integer, Float, `true`, or `false` keeps its type; any other value, such as a
+Symbol or a Time, is sent as its text, as is an Integer beyond 64 bits, and a structure nested
+deeper than 20 levels is sent as a placeholder.
 
-The host name, application, and environment are not attributes: OpenTelemetry reports them once per
-export, in its resource, rather than on every record. Set them with the standard environment
-variables:
+For example, `logger.info("Charged", order: {id: 42, address: {zip_code: "10001"}})` has the
+attributes `order.id` and `order.address.zip_code`. A flattened name never replaces one of the
+entry's own attributes, such as `thread.name`: that value alone is then prefixed with `payload.` or
+`named_tags.`. When two values of the same Hash get one name, such as the key `"a.b"` and
+`{a: {b: 1}}`, the first is kept, and the internal logger warns once for the name. Each value of a
+nested Hash is an attribute of its own, so a large payload makes many attributes, which a collector or
+backend may limit per record.
 
+To send each Hash as a map instead, up to 20 structures deep:
+
+~~~ruby
+SemanticLogger.add_appender(appender: :otlp, formatter: SemanticLogger::Formatters::Otlp.new(flatten: false))
 ~~~
-OTEL_SERVICE_NAME=my_app
-OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production,host.name=web-1
+
+**Traces.** Each record is linked to the trace it was logged in. When the `opentelemetry-api` gem is
+loaded, as it is by any OpenTelemetry instrumentation, the appender captures the span that is current
+on the thread that logs the entry, and sends its trace id, span id, and sampled flag. It never requires
+the gem itself. Without it, or outside a span, it takes the trace from the named tags `trace_id` and
+`span_id`, when the application sets them as hex text, such as from a `traceparent` header:
+
+~~~ruby
+SemanticLogger.named_tagged(trace_id: "5b8efff798038103d269b633813fc60c", span_id: "eee19b7ec3c1b174") do
+  logger.info("Created user")
+end
 ~~~
 
-The process id is an attribute because the resource holds the id of the process that configured
-OpenTelemetry, which is wrong for a worker forked from it, for example by Puma or Unicorn.
+A `trace_id` that is not 32 hex digits, or a `span_id` that is not 16, or either all zeros, is sent as
+an ordinary attribute instead.
 
 | Option | Description |
 |--------|-------------|
-| `name` | Instrumentation scope name reported to OpenTelemetry. Defaults to `"SemanticLogger"`. |
-| `version` | Instrumentation scope version. Defaults to the Semantic Logger gem version. |
-| `metrics` | Whether to also send metric-only entries, as log records with no body. Defaults to `false`. |
+| `url:` | Base url of the receiver; the entries are posted to `v1/logs` under its path. Default: `OTEL_EXPORTER_OTLP_ENDPOINT`, or else `http://localhost:4318`. |
+| `endpoint:` | The full url to post the entries to, used as it is, instead of `url:`. Default: `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, unless `url:` is given. |
+| `protocol:` | `"http/protobuf"` or `"http/json"`. Default: `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`, or else `OTEL_EXPORTER_OTLP_PROTOCOL`, or else `"http/protobuf"`. |
+| `application:`, `host:`, `environment:`, `resource_attributes:` | The resource, as for the [`metric: :otlp` appender](metrics.html#opentelemetry-otlp). |
+| `header:`, `compress:`, `ssl:`, `open_timeout:`, `read_timeout:` | As for the [`metric: :otlp` appender](metrics.html#opentelemetry-otlp), with defaults from the same variables, in their `_LOGS_` form, such as `OTEL_EXPORTER_OTLP_LOGS_HEADERS`. |
+| `formatter:` | `SemanticLogger::Formatters::Otlp`, or a subclass of it. Any other formatter, or a formatter block, raises `ArgumentError`, since the appender sends what it returns as a log record. |
+| `level:`, `filter:`, `metrics:`, `batch_size:`, ... | As for any [HTTP appender](#https). |
+
+It reads the same [environment variables](metrics.html#opentelemetry-otlp) as `metric: :otlp`, each in
+its `_LOGS_` form, such as `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, which replaces the generic form as a
+whole, other than `OTEL_METRIC_EXPORT_INTERVAL` and `OTEL_METRIC_EXPORT_TIMEOUT`. A partial success,
+where the receiver stored only some of the records, is reported on the internal logger; the rest are not
+sent again. A `502 Bad Gateway` or `504 Gateway Timeout` is sent again after the back-off, as OTLP/HTTP
+asks and as `metric: :otlp` does, unlike the other HTTP appenders: a proxy may answer either after the
+receiver stored the records, which are then stored twice. Any other response is handled as by the [HTTP
+appender](#when-the-server-does-not-accept-a-request).
 
 ### Logstash
 
@@ -1254,6 +1407,10 @@ SemanticLogger.add_appender(appender: :bugsnag, level: :warn)
 SemanticLogger.add_appender(appender: :bugsnag, level: :info)
 ~~~
 
+Each entry without an exception, or with one that was never raised, is sent with the backtrace of the
+code that logged it, which the appender captures as the entry is logged, since Bugsnag groups errors
+by their stack trace.
+
 ### Sentry
 
 Use the `sentry-ruby` gem and the corresponding appender:
@@ -1262,16 +1419,14 @@ Use the `sentry-ruby` gem and the corresponding appender:
 SemanticLogger.add_appender(appender: :sentry_ruby)
 ~~~
 
-> **Deprecated:** the older `appender: :sentry` (backed by the end-of-life `sentry-raven` gem) still
-> works but is deprecated and will be removed in v6. Switch to `appender: :sentry_ruby`.
-
 Each entry is sent with the Sentry context of the thread (or fiber) that logged it: the user, tags,
 contexts, breadcrumbs, trace, and event processors that `sentry-ruby`, `sentry-rails`, or the
 application set for it, such as with `Sentry.set_user`. The request itself (its url, headers, and
 body) is left out, since Sentry reads the request body to send it, which the appender thread must not
 do while the request is using it; the errors that `sentry-rails` reports itself still include it. The appender sends the entry from its own thread, so it
-registers an `on_log` subscriber that keeps a copy of that Sentry scope with each entry it will send
-(with `Log#capture`, so that no formatter writes it), as the entry is logged.
+keeps a copy of that Sentry scope with each entry it will send (with `Log#capture`, so that no
+formatter writes it), as the entry is logged, and the backtrace of the code that logged an entry
+without an exception, which Sentry shows as the stack trace of its message.
 
 Some logging context is also forwarded to Sentry, added to that of the thread:
 
@@ -1287,14 +1442,9 @@ Some logging context is also forwarded to Sentry, added to that of the thread:
 * Named tags are sent as Sentry tags. See
   <https://docs.sentry.io/platforms/ruby/enriching-events/tags/>.
 * Unnamed tags are sent as the `:tag` tag, separated by commas.
-* Everything else from the payload and context is added to `extras`, including a value of the
-  wrong type for one of the keys above.
-
-> **Deprecated:** the `user` and `fingerprint` keys are also still taken from the payload, but that
-> is deprecated and will be removed in v6, since the payload often holds untrusted data, such as a
-> request body, that could set the user an error is reported for. Set them with named tags. The
-> named tags win over the payload, and a user field is only taken from the payload when it is a
-> String, Symbol, or Integer.
+* The payload and the rest of the context are added to `extras`. The user and fingerprint are never
+  taken from the payload, since it often holds untrusted data, such as a request body, that could
+  set the user an error is reported for.
 
 ~~~ruby
 SemanticLogger.tagged(transaction_name: "foo", user_id: 42, username: "joe", fingerprint: ["bar"], baz: "quz") do
@@ -1316,23 +1466,11 @@ Or forward log entries at `:info` and above, its default level, to Honeybadger I
 SemanticLogger.add_appender(appender: :honeybadger_insights)
 ~~~
 
+`:honeybadger` sends each entry without an exception with the backtrace of the code that logged it,
+which it captures as the entry is logged.
+
 Both appenders use the Honeybadger
 [gem configuration](https://docs.honeybadger.io/lib/ruby/gem-reference/configuration/).
-
-### NewRelic
-
-New Relic supports Error Events on both its paid and free plans. The appender sends `:error` and
-`:fatal` entries to New Relic as error events by default (requires the `newrelic_rpm` gem):
-
-~~~ruby
-SemanticLogger.add_appender(appender: :new_relic)
-
-# To also send warnings:
-SemanticLogger.add_appender(appender: :new_relic, level: :warn)
-~~~
-
-> **Deprecated:** `appender: :new_relic` (error events via `newrelic_rpm`) is deprecated and will be
-> removed in v6. To forward log entries to New Relic, use `appender: :new_relic_logs` instead.
 
 ### Rollbar
 
@@ -1345,7 +1483,7 @@ SemanticLogger.on_log do |log|
   next unless log.try(:level) == :error
 
   err = RuntimeError.new(log.try(:message))
-  err.set_backtrace(log.backtrace) if log.backtrace
+  err.set_backtrace(log.capture_backtrace!)
   Rollbar.error(err, :log_extra => log.to_h)
 end
 ~~~
@@ -1400,14 +1538,12 @@ Publish log entries to an Apache Kafka broker (requires the `ruby-kafka` gem):
 ~~~ruby
 SemanticLogger.add_appender(
   appender:     :kafka,
-  seed_brokers: ["kafka1:9092", "kafka2:9092"],
-  metrics:      false
+  seed_brokers: ["kafka1:9092", "kafka2:9092"]
 )
 ~~~
 
 Pass `metrics: true` to also publish metric-only entries, which have a metric but no message and no
-exception. Without `metrics:`, it publishes them and reports a
-[deprecation warning](upgrading.html#seeing-deprecation-warnings), since v6 leaves them out by default.
+exception.
 
 ### RabbitMQ (AMQP)
 
@@ -1419,14 +1555,12 @@ SemanticLogger.add_appender(
   queue_name:    "semantic_logger",
   rabbitmq_host: "localhost",
   username:      "the-username",
-  password:      "the-password",
-  metrics:       false
+  password:      "the-password"
 )
 ~~~
 
 Pass `metrics: true` to also send metric-only entries, which have a metric but no message and no
-exception. Without `metrics:`, it sends them and reports a
-[deprecation warning](upgrading.html#seeing-deprecation-warnings), since v6 leaves them out by default.
+exception.
 
 When it is reopened, such as with `SemanticLogger.reopen(force: true)`, it connects to RabbitMQ again,
 publishes the next entries on a new channel, and closes the connection it replaced. When it cannot

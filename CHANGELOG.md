@@ -3,6 +3,327 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## [6.0.0] Unreleased
+
+See [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
+and [Metrics](https://logger.reidmorrison.com/metrics.html).
+
+### Added
+
+- A [ClickHouse guide](https://logger.reidmorrison.com/clickhouse.html), with `examples/clickhouse/`: a
+  Docker Compose stack of ClickHouse, the OpenTelemetry Collector, and Grafana, its Collector
+  configuration, a sample application, and the test that checks its rows arrive.
+- `appender: :otlp` and `formatter: :otlp_json_lines` write an exception logged without a message as the
+  body of its record, as `ArgumentError: the message`, rather than no body, so that log views
+  that show the body, such as Grafana's, show what happened. So do the `examples/filelog/` receivers.
+- `examples/filelog/` holds a `filelog` receiver for the files that `formatter: :json` writes, tested
+  with the OpenTelemetry Collector, Datadog's DDOT, Elastic's EDOT, and, in its own syntax, Grafana
+  Alloy, and the Collector's `otlpjsonfile` receiver for `formatter: :otlp_json_lines`, with the Docker
+  test that runs each agent against files that Semantic Logger wrote.
+- `formatter: :otlp_json_lines` writes each log entry as one line of OTLP JSON, a `LogsData` with the
+  resource of the process, the scope of its logger, and its log record, as `appender: :otlp` sends it,
+  for the OpenTelemetry Collector's `otlpjsonfile` receiver. Each line is capped at `max_bytes:`,
+  1 MiB by default: a longer one is cut, first the stack trace, then the body, then the largest
+  attributes.
+- Every logger has `increment(name, amount = 1, unit: nil, dimensions: nil)` for a counter,
+  `time(name, duration: nil, dimensions: nil) { ... }` for a histogram of durations in seconds (it
+  times the block and returns its result, or records a `duration:` given in milliseconds; when the
+  block raises, its metric gets the dimension `"error.type"`, as for a `measure_*` call, unless its
+  dimensions have one; its `dimensions:` can be a callable, called with the block's result and the
+  exception it raised only while metrics are collected), and
+  `record(name, value, unit: nil, dimensions: nil)` for a histogram of any value. They do not depend
+  on the log level, and log nothing: once a metric appender is added, each call is aggregated and the
+  metric appenders are given what was recorded in each interval; without one, they return at once.
+  Like log calls they never raise: a negative counter amount, a value that is NaN, Infinite, or not a
+  Numeric, or a name that is not a String or Symbol, is dropped, with a warning on the internal logger
+  once per metric name, as is a call that fails as it is recorded.
+- `SemanticLogger::Test::CaptureLogEvents` captures these metric calls in `metric_events`, as they are
+  made, both when it stands in for a logger and for the processor, with their dimensions as they are
+  recorded (String keys, Symbol values as Strings); an expected `dimensions:` is compared the same
+  way, so `dimensions: {plan: "free"}` matches. Minitest: `semantic_logger_metrics { ... }` returns
+  them, and `assert_metric(metrics, name:, kind:, value:, unit:, dimensions:, scope:)` asserts that
+  one of them matches. RSpec: `capture_semantic_logger_metrics`, the matchers
+  `be_a_semantic_logger_metric` and `a_semantic_logger_metric`, and the block matcher
+  `record_semantic_logger_metric`. Each captured call has the `scope` that `metric: :otlp` sends it
+  in, the name of the logger that made it, except those captured through one class's logger.
+- Semantic Logger's own metrics, for a metric appender added with `internal_metrics: true`: the counter
+  `semantic_logger.log.processed` (unit `{log_record}`) counts the log entries that each queue has
+  finished with in each interval, with the dimension `appender` (`"main"` for the main queue, otherwise
+  the name of an appender added with `async: true` or in batches, as `"<name>#2"` for a second one with
+  the same name) and, for the entries dropped because a queue was full or discarded because they could
+  not be written, `error.type` set to `"dropped"` or `"failed"`, as OpenTelemetry counts the log records
+  of its own processors. They are read from `SemanticLogger.stats` at each collection, only while a
+  metric appender writes them, so logging pays nothing for them. Metric appenders without the option
+  never see them.
+- `SemanticLogger.add_appender(metric: :summary)` writes the metrics of each interval (`interval:`,
+  60 seconds by default) as log entries, one per series, at `level:` (`:info` by default), so that
+  every log appender writes them with its own formatter: the message is the metric name, and the
+  payload holds the `sum` of a counter, or the `count`, `sum`, `min`, `max`, `p50`, `p95`, and `p99`
+  of a histogram, with its `unit` and `dimensions`. For example:
+  `SemanticLogger::Metric::Summary -- supplier.add_user -- {count: 1204, sum: 98.1, min: 0.012,
+  max: 2.7, p50: 0.061, p95: 0.24, p99: 0.81, unit: "s"}`. `SemanticLogger.flush`, and so the flush
+  at exit, writes and flushes the entries that the summary writes as it is flushed, before it returns, so that
+  the summary of the last partial interval is written too. Its entries carry no tags of
+  the thread that writes them.
+- `add_appender(metric: :otlp)` sends the metrics of each interval to an OpenTelemetry collector, or
+  any other OTLP/HTTP receiver, as OTLP/JSON posted to `<url>/v1/metrics` (default
+  `http://localhost:4318`), without any OpenTelemetry gems: counters as monotonic sums and histograms
+  as base-2 exponential histograms, both with delta temporality. `endpoint:` gives the full url
+  instead, and `resource_attributes:` adds to the resource (`service.name`, `host.name`,
+  `deployment.environment.name`, and `process.pid`). It reads `OTEL_EXPORTER_OTLP_ENDPOINT`,
+  `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_SERVICE_NAME` when the matching option is not
+  given, takes the options of the HTTP appender, such as `header:` and `compress:`, sends a snapshot
+  that the receiver asks to send later (408, 429, 502, 503, 504) or cannot be reached with the next
+  one, and reports a partial success on the internal logger. A 502 or 504 from a proxy in front of
+  the receiver may come after the receiver stored the snapshot, which sending it again then counts
+  twice.
+- `metric: :otlp` also reads the OpenTelemetry exporter variables `OTEL_EXPORTER_OTLP_HEADERS`,
+  `OTEL_EXPORTER_OTLP_TIMEOUT` (milliseconds, for the open and read timeouts), and
+  `OTEL_EXPORTER_OTLP_COMPRESSION` (`gzip` or `none`), each replaced as a whole by its
+  `OTEL_EXPORTER_OTLP_METRICS_*` form, and `OTEL_RESOURCE_ATTRIBUTES`. A `header:`, timeout, or
+  `compress:` given wins (a header per name, in any case), as do `resource_attributes:`, and
+  `application:`, `host:`, `environment:`, or `OTEL_SERVICE_NAME` for the attributes they set. The
+  timeout applies only when neither `open_timeout:` nor `read_timeout:` is given. A header of the
+  environment that the HTTP appender sets itself, such as `Content-Type`, or `Authorization` while it
+  sends basic auth, and a `process.pid` resource attribute are left out, with a warning. A value it cannot use, including one that is not valid UTF-8, is ignored with
+  a warning on the internal logger, which never holds a header's value; a malformed header entry is
+  left out, and a malformed `OTEL_RESOURCE_ATTRIBUTES` is ignored as a whole. The headers of the
+  environment are sent to a `url:` or `endpoint:` given too, as the specification asks.
+- `metric: :otlp` also reads the certificate variables `OTEL_EXPORTER_OTLP_CERTIFICATE` (the `ca_file:`
+  of `ssl:`), `OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE` and `OTEL_EXPORTER_OTLP_CLIENT_KEY` (PEM files, the
+  `cert:` and `key:` of `ssl:`, taken as a pair), each replaced as a whole by its
+  `OTEL_EXPORTER_OTLP_METRICS_*` form, for an https url, an option of `ssl:` given winning; a file
+  that cannot be read or parsed, one client variable without the other, or a key that is public or
+  not the certificate's, raises `ArgumentError` naming the variables.
+  It reads `OTEL_METRIC_EXPORT_INTERVAL` (milliseconds) as the default of `interval:`.
+- `metric: :otlp` bounds the whole export of each snapshot with `export_timeout:`, in seconds, from
+  `OTEL_METRIC_EXPORT_TIMEOUT` (milliseconds) by default, or else 30 as in the OpenTelemetry metrics
+  SDK, `0` meaning no limit: connecting, sending the request, and each read of the response are
+  bounded by the time left, as well as by `open_timeout:` and `read_timeout:`. A snapshot whose time
+  ran out before its request was sent is sent with the next one.
+- `metric: :otlp` sends OTLP's binary Protobuf encoding (`http/protobuf`) by default, as the
+  OpenTelemetry specification asks, rather than the OTLP/JSON of `6.0.0.beta1`, written by Semantic
+  Logger itself, without the `google-protobuf` gem. `protocol: "http/json"`, or
+  `OTEL_EXPORTER_OTLP_[METRICS_]PROTOCOL=http/json`, sends OTLP/JSON. The environment's `grpc` sends
+  `http/protobuf`, with a warning, since the appender speaks OTLP/HTTP only. A partial success is read
+  from a response in either encoding.
+- `add_appender(appender: :otlp)` sends log entries to an OpenTelemetry collector, or any other
+  OTLP/HTTP receiver, as OTLP log records posted to `<url>/v1/logs`, in batches, without any
+  OpenTelemetry gems or `google-protobuf`, as `http/protobuf` by default or `http/json`. Each logger
+  name is an instrumentation scope, the resource is that of `metric: :otlp` (with the `process.pid`
+  of the sender), a Hash in the payload or named tags is flattened into dotted attribute names, such
+  as `order.address.zip_code` (`Formatters::Otlp.new(flatten: false)` sends it as a map), and an
+  Array is sent as an array. A record is linked to the span current when it was logged, when the `opentelemetry-api` gem
+  is loaded, or else to the `trace_id` and `span_id` named tags. It takes the options of
+  `metric: :otlp` and reads the same variables in their `OTEL_EXPORTER_OTLP_LOGS_*` form, and sends a
+  batch again after a 502 or 504, as OTLP/HTTP asks. Its formatter is
+  `SemanticLogger::Formatters::Otlp`, or a subclass of it.
+- `metric: :otlp` sends the metrics of each logger in an instrumentation scope named after the logger,
+  as `appender: :otlp` sends its log records, rather than all of them in the scope `SemanticLogger`,
+  which now holds only Semantic Logger's own metrics, with the gem's version. A name recorded by the
+  loggers of two classes is two metrics, which count twice towards the limit of 2000 metrics per
+  interval, each with up to 2000 series; a name still has one kind and one unit in every class. The other metric appenders are given the series of every logger
+  merged, unless a custom one answers true to `metric_scopes?`, and is then given each point's `scope`.
+- `logger.collecting_metrics?`, whether the metric calls are collected, so that code that builds
+  costly dimensions can skip them without a metric appender.
+- `SemanticLogger.safe_dimension_keys`, the metric dimension keys that are never redacted, matched
+  exactly, so that a sensitive key such as `:name` or `:type` does not redact OpenTelemetry attribute
+  names such as `messaging.destination.name`. `error.type` is always safe. A library adds its own:
+  `SemanticLogger.safe_dimension_keys |= %w[http.route]`.
+- `SemanticLogger.sensitive_keys=` also redacts the dimensions of the metrics given to the metric
+  appenders, from `increment`, `time`, `record`, and the `metric:` of log calls alike: a dimension
+  whose key is sensitive gets the filtered value, such as `"[FILTERED]"`, so that it never leaves the
+  process in a metric. It is applied once per interval, as the metrics are collected, so it costs once
+  per series rather than per call; series that differed only by the value of a sensitive dimension are
+  merged into one. Only values are replaced, never keys. A dimension value that is a structure, such as
+  a Hash, is redacted at any depth as it is recorded, before it becomes text. A series whose dimensions
+  cannot be redacted, such as when the sensitive keys raise, is never delivered; the others are, and
+  how many were left out is reported once per interval.
+- A custom metric appender is a `Subscriber` that includes `SemanticLogger::Metric::Snapshots` and
+  implements `write_metrics(snapshot)`, and optionally `metrics_retryable?(exception)` and the private
+  `forget_parent_state`. `Metric::Snapshot#merged_by { |point| key }` merges the points of a snapshot
+  by a key such as the name, for a destination that keys its metrics by less than a series.
+  `SemanticLogger::Test::CaptureLogEvents#snapshots` holds the snapshots given to it when it stands in
+  for the processor. See
+  [Write a custom metric appender](https://logger.reidmorrison.com/metrics.html#write-a-custom-metric-appender).
+- `add_appender(metric: :splunk_observability)`, the current name of `metric: :signalfx` (Splunk
+  Observability Cloud, formerly SignalFx), which adds the same appender and keeps working.
+- For code that extends Semantic Logger, such as rails_semantic_logger, so that it no longer reaches
+  into internal classes: `SemanticLogger.normalize_level(level)` returns the Symbol of any level that
+  Semantic Logger accepts, such as `:info` for `"INFO"` or `::Logger::INFO`, and raises
+  `ArgumentError` for nil or an unknown level; `SemanticLogger.call_site?(level)` and
+  `SemanticLogger.backtrace?(level)` say whether an entry at the level records its call site or
+  captures a backtrace; `SemanticLogger.application_backtrace` returns the backtrace of its caller from
+  its first application frame; and `SemanticLogger.set_internal_logger` / `internal_logger` set and return
+  the internal logger, as `SemanticLogger::Processor.logger=` / `.logger` did. `set_internal_logger`
+  takes a destination, as `add_appender` does (`file_name:`, `io:`, or a Ruby `Logger` as `logger:`),
+  rather than an appender, and writes `:warn` and above unless given `level:`, whatever
+  `SemanticLogger.default_level` and `SemanticLogger.silence` say. The default internal logger is
+  named `SemanticLogger`, rather than `SemanticLogger::Processor` or `SemanticLogger::SyncProcessor`. With
+  `file_name:` it takes the options of `add_appender(file_name: ...)`, including `permissions:` and
+  `encoding:`, apart from `append:` and `exclusive_lock:`, reports its own problems, such as a log file that it cannot open,
+  to `$stderr`, and is reopened by
+  `SemanticLogger.reopen` and in a forked child. See
+  [Internal logger](https://logger.reidmorrison.com/config.html#internal-logger).
+- `SemanticLogger.add_appender(..., internal_logger: true)` also reports Semantic Logger's own problems
+  to the destination of that appender, with `file_name:`, `io:`, or `logger:`, through a writer of its
+  own, at `:warn` and above, or the `level:` of a Hash such as `internal_logger: {level: :info}`, and
+  with the appender's formatter or the `formatter:` of that Hash, for as long as the appender is added,
+  so that nothing needs to call `set_internal_logger`. The last one set wins, by `set_internal_logger`
+  or another appender added with it. It raises `ArgumentError` with `appender:` or `metric:`, with
+  `append: false`, with a formatter that is not a Symbol or Hash unless the Hash gives one, and with a
+  logger returned by `SemanticLogger[...]` or an appender as `logger:`. See
+  [Reporting to an appender's destination](https://logger.reidmorrison.com/config.html#reporting-to-an-appenders-destination).
+
+### Changed
+
+- The file appender creates the directory of its log file when it is missing, along with any missing
+  above it, each time it opens the file, once the directives in `file_name:` are replaced, so that
+  `log/%Y/app.log` writes to a new directory each year. Previously a missing directory raised
+  `Errno::ENOENT` (with `permissions:`, `IOError`). New directories get the permissions of the process
+  umask, or with `permissions:`, write access for the owner only, and read access for those who may
+  read the log file (`0o640` creates them with `0o750`).
+- The file appender raises `IOError`, rather than `ArgumentError`, for a `file_name:` that is a
+  directory, whether or not `permissions:` is given, since it is a problem of the file system rather
+  than of the options. With `permissions:` the message now says that it is a directory.
+- `SemanticLogger.set_internal_logger`, which v6 adds in place of `SemanticLogger::Processor.logger=`,
+  takes effect on the running processor and on the appenders already added, rather than only on the
+  appenders added afterwards. An appender given a logger of its own with `appender.logger =` keeps it;
+  `nil` follows the internal logger again.
+- `appender.logger` writes each report through the internal logger as it is then, rather than being a
+  copy of it, so it follows the internal logger once that is replaced, as does the client library of the
+  `:mongodb`, `:elasticsearch`, `:opensearch`, `:kafka`, `:rabbitmq`, and `:sentry_ruby` appenders that is given
+  it, and takes the internal logger's level unless one is set on it. It is no longer an appender, so it
+  answers the logging methods, `level`, and `name`, but not `formatter`, `host`, or `reopen`.
+  `SemanticLogger.internal_logger` returns such a logger too, named `SemanticLogger`.
+- A level given as a negative Integer, such as `logger.level = -1`, raises `ArgumentError`, rather
+  than counting back from the last Ruby `::Logger` level.
+- A call site that a log call or a `measure_*` call supplies with `call_site:` is recorded at any
+  level, even when `call_site_level` is `nil`, rather than only at or above `call_site_level`, which
+  now decides only when Semantic Logger finds a call site itself. See
+  [A supplied call site is recorded at any level](https://logger.reidmorrison.com/upgrading.html#a-supplied-call-site-is-recorded-at-any-level).
+- A log call that passes `call_site: false` has no file name and line number in the text and JSON
+  formatters or the OpenTelemetry `code.file.path` and `code.line.number`, rather than taking them
+  from the entry's backtrace or the logged exception's backtrace, which is still kept. See
+  [`call_site: false` leaves out the file name and line number](https://logger.reidmorrison.com/upgrading.html#callsite-false-leaves-out-the-file-name-and-line-number).
+- The HTTP appender, and every appender built on it, such as `:otlp`, `:loki`, and the `:otlp` metric
+  appender, reports to the internal logger, rather than raising from `add_appender` or a reopen, when
+  it cannot connect, such as while a collector is not listening yet; the next request connects. Any
+  other failure, such as a certificate that does not verify, still raises.
+- A request of the HTTP appenders that starts the connection, such as the first one after the
+  appender could not connect, and fails because the server reset it during the TLS handshake, or the
+  operating system timed out the connect, raises `SemanticLogger::Appender::Http::ConnectError`, and
+  with `async: true` or `batch: true` is written again later rather than discarded.
+- A `measure_*` call with a `metric:` whose block raises adds the dimension `"error.type"`, the
+  exception's class name, to its metric, unless its dimensions have one, as the OpenTelemetry semantic
+  conventions ask. The log entry keeps its own dimensions.
+- Once a metric appender is present, the `metric:` of a log call, a `measure_*` call, or `backtrace`
+  is recorded at every level, and whether or not its `min_duration:` is met: as a histogram of its
+  `duration:` in seconds when it has one, otherwise as a counter of its `metric_amount:` (1 by
+  default), with its `dimensions:`. Below the level, a `measure_*` call with a `metric:` times its
+  block. The log entry itself still follows the log level, and is written as before. Without a metric
+  appender, nothing changes. `SemanticLogger::Test::CaptureLogEvents` captures these metrics too.
+- A negative `metric_amount` with a `metric:` is no longer reported as deprecated: the log entry is
+  still written with it, but its metric is dropped, with a warning on the internal logger once per
+  metric name.
+- `metric: :statsd` sends the metrics of each interval (`interval:`, 60 seconds by default) rather than
+  a packet per log entry, and no longer receives log entries. A counter is sent as one
+  `name:amount|c` packet per interval, rounded to an Integer, with the fraction left over added to its
+  next interval when the name has one. StatsD has no histogram type, so a histogram is sent as one
+  timer packet per non-empty bucket, `name:midpoint|ms|@rate`, with 1 / the bucket's count as the
+  sample rate, so that the server weights it as that many timings; durations are sent in
+  milliseconds. The packets are sent without client-side sampling, as many as fit in each
+  1432-byte datagram. The series of a name that differ only by their dimensions are still sent
+  together under the name. A line break, or a character that is not ASCII (or an invalid byte), in a metric name is
+  sent as `_`, whatever the name's encoding. It takes no log entries, so its `level:`, `filter:`, and `formatter:` options, and a formatter
+  block, raise `ArgumentError`, as does `batch: true`.
+- The `:new_relic` metric subscriber records the metrics of each interval (`interval:`, 60 seconds by
+  default) rather than one call per log entry: a counter with one `increment_metric` by the sum of its
+  amounts, and a histogram with one `record_metric` of its count, total, min, max, and sum of squares
+  (estimated from its buckets), durations in seconds. The series of a metric with dimensions are still
+  merged under its name alone. It takes no log entries, so its `level:`, `filter:`, and `formatter:`
+  options, and a formatter block, raise `ArgumentError`, as does `batch: true`; the `prefix:` rule is
+  unchanged. A counter whose sum, or a histogram whose total, is beyond the range of a Float is left
+  out of its interval, with a warning on the internal logger once per name; a sum of squares beyond it
+  is recorded as the largest Float. Semantic Logger's own metrics are recorded
+  only with `internal_metrics: true`.
+- `metric: :signalfx` is a metric appender: it no longer takes log entries, and once per `interval:`
+  (default 60 seconds) posts the metrics of that interval to `v2/datapoint` in one request, with the
+  end of the interval as the timestamp. Each counter series is sent as a `counter` datapoint of what
+  was added in the interval. Each histogram series is sent as the counters `<name>.count` and
+  `<name>.sum`, and the gauges `<name>` (the mean), `<name>.min`, `<name>.max`, `<name>.p50`,
+  `<name>.p95`, and `<name>.p99`; durations in milliseconds, as before. A name with a `/` and no
+  dimensions is still sent as `Application.counter` and `Application.average` (with
+  `Application.sum`, `Application.min`, and so on), with the `class` and `action` dimensions taken from
+  the name; any other name is sent as it is, with `/` as `.`, so a dotted name such as `users.signup`
+  is no longer sent with the class `Unknown`. A metric's own dimension named `host`, `application`, or
+  `environment` is kept, rather than replaced by the appender's. `internal_metrics: true` adds
+  Semantic Logger's own metrics. The `dimensions:` option, which listed the named tags to send, raises `ArgumentError`, since
+  named tags are never part of a metric's series, as do `level:`, `filter:`, `formatter:`, a formatter
+  block, and `batch: true`. A leading, trailing, or repeated `/` in a name is left out, and a series
+  whose name is then empty is not sent, with a warning. A counter named as one of the names a histogram
+  is sent as, such as `latency.count` for the histogram `latency`, is added to that counter; a gauge
+  with the name and dimensions of a datapoint already sent in the request, such as the gauge
+  `latency.max` and a counter `latency.max`, is left out, with a warning. A value beyond the range of a
+  Float is left out, with a warning. Each warning is made once per metric name. A snapshot that the
+  server asks to send again later (408, 429, 503), or that could not
+  reach it, is sent with the next one.
+- The `:kafka`, `:rabbitmq`, and `:udp` appenders leave out metric-only entries by default, as the
+  other log appenders do and as v5.3 warned: add them with `metrics: true` to keep sending them.
+- `add_appender(appender: instance)` and `add_appender(metric: instance)` raise `ArgumentError` for a
+  formatter block or an appender option given with the instance, such as `level:` or `formatter:`,
+  which v5.3 ignored with a deprecation warning. An option given as `nil` is not refused.
+- `add_appender` raises `ArgumentError` when given more than one of `file_name:`, `io:`, `logger:`,
+  `appender:`, and `metric:`, rather than adding the first with a deprecation warning, as v5.3 did. A
+  destination given as `nil` is not one.
+- The `:loki` appender and formatter write `pid` and `thread` as structured metadata by default, as
+  v5.3 warned, rather than as stream labels. That needs a Loki that accepts structured metadata; for
+  any other, keep them as labels with `formatter: {loki: {structured_metadata: []}}`.
+- The `:tcp` appender, and the `:syslog` appender over TCP, connect with
+  `SemanticLogger::Appender::TcpConnection` instead of `net_tcp_client`. They take `server:`,
+  `servers:`, `policy:` (`:ordered` or `:random`), `connect_timeout:`, `write_timeout:`, `keepalive:`,
+  and `ssl:`, plus `connect_retry_count: 0`, `retry_count: 0`, and `buffered: false`, and raise
+  `ArgumentError` for any other option, as v5.4 warned. They connect to each server once, and write an
+  entry that could not connect again after the appender's back-off, without counting it as failed; a
+  write to a connection that the server reset or closed before any of it was sent is written once
+  more at once, on a new connection, and one that otherwise failed before any of it was sent, such as
+  by timing out, is written again after the back-off. A host name is connected to over IPv4 or IPv6.
+- The `:tcp` appender, and the `:syslog` appender over TCP, report to the internal logger when they
+  cannot connect as they are added, or reopened, rather than raising, so that a server that is down
+  does not stop the application from starting. They keep the connection they have, if any; with none,
+  the next write connects.
+
+### Deprecated
+
+- `appender: :open_telemetry`, which writes through the OpenTelemetry logs SDK, is deprecated and will
+  be removed in v7: use `appender: :otlp`, which needs no OpenTelemetry gems. It warns while
+  deprecation warnings are on, see
+  [Seeing deprecation warnings](https://logger.reidmorrison.com/upgrading.html#seeing-deprecation-warnings).
+
+### Removed
+
+- `SemanticLogger::Formatters::Signalfx`: the `:signalfx` metric appender builds its requests from
+  the snapshot of each interval itself, and takes no formatter.
+- `appender: :sentry` (`SemanticLogger::Appender::Sentry`), deprecated in v5.1: it depended on the
+  end-of-life `sentry-raven` gem. Use `appender: :sentry_ruby`. Adding it raises `ArgumentError`
+  naming its replacement, as do the two below.
+- `appender: :new_relic` (`SemanticLogger::Appender::NewRelic`), deprecated in v5.1: it sent
+  `:error` and `:fatal` entries to New Relic as error events. Use `appender: :new_relic_logs`. The
+  `:new_relic` metric appender, `add_appender(metric: :new_relic)`, is unchanged.
+- `appender: :splunk` (`SemanticLogger::Appender::Splunk`), deprecated in v5.2: its `splunk-sdk-ruby`
+  gem was last released in 2015 and never verifies the server's certificate. Use
+  `appender: :splunk_http`.
+- The `type:` option of the `:elasticsearch`, `:elasticsearch_http`, and `:opensearch` appenders,
+  ignored and deprecated since v5.1: document `_type` has been unused since Elasticsearch 7.
+- `:sentry_ruby` no longer takes the Sentry user or fingerprint from the payload, deprecated in v5.2,
+  since the payload can hold untrusted data: it sends those keys with the rest of the payload, as
+  extras. Set them with named tags.
+- The positional class of the Minitest helper `semantic_logger_events`, deprecated in v5.4: pass it as
+  `klass:`.
+- The `benchmark_*` methods and `benchmark` of a logger, deprecated in v5.4: use `measure_*` and
+  `measure`, which take the same arguments. An application that uses `net_tcp_client` itself needs
+  its version 2.3 or later, which calls `measure_*`.
+
 ## [5.4.0] 2026-11-29
 
 ### Deprecated

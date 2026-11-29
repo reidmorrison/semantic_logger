@@ -10,11 +10,15 @@ end
 #
 #   Writes log entries to Open Telemetry, as log records through its Logs API.
 #
+#   Deprecated: use `appender: :otlp`, which sends log records over OTLP/HTTP without the Open
+#   Telemetry gems. To be removed in v7.
+#
 module SemanticLogger
   module Appender
     class OpenTelemetry < SemanticLogger::Subscriber
       attr_reader :name, :version, :provider
 
+      # Keeps the Open Telemetry context of the thread that logs each entry, which #log emits the record in.
       CAPTURE_CONTEXT = ->(log) { log.capture(:open_telemetry, ::OpenTelemetry::Context.current) }
 
       # Create a Open Telemetry Logger appender instance.
@@ -47,6 +51,11 @@ module SemanticLogger
         # Base#initialize (via Subscriber) overwrites @name with the class name,
         # so call super first and then assign our own attributes.
         super(formatter: formatter, **args, &)
+        # After super, so that options it refuses raise without the warning as well.
+        Deprecation.warn(
+          "SemanticLogger::Appender::OpenTelemetry (appender: :open_telemetry) is deprecated and will be removed " \
+          "in v7. Use appender: :otlp, which sends log records over OTLP/HTTP without the OpenTelemetry gems."
+        )
 
         @name      = name
         @version   = version
@@ -54,10 +63,12 @@ module SemanticLogger
         # Not @logger, which holds the internal logger that this appender reports its own problems
         # to, as every appender does (see Subscriber#logger).
         @open_telemetry_logger = @provider.logger(name: @name, version: @version)
+      end
 
-        # Capture the current Open Telemetry context when a log entry is captured.
-        # Prevents duplicate subscribers as long as it is from a constant.
-        SemanticLogger.on_log(CAPTURE_CONTEXT)
+      # Returns [Array<#call>] the captures of its formatter, and that of the Open Telemetry context of
+      # the thread that logs each entry (see #log).
+      def source_captures
+        [*super, CAPTURE_CONTEXT]
       end
 
       # Emits the log record the formatter returns, in the Open Telemetry context captured when the
@@ -87,6 +98,7 @@ module SemanticLogger
         logger.warn("Shutdown failed", e)
       ensure
         @provider = nil
+        super
       end
 
       private

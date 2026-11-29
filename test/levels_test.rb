@@ -46,6 +46,12 @@ module SemanticLogger
           end
         end
 
+        it "raises ArgumentError for a negative Integer, rather than counting from the end" do
+          [-1, -6, -7].each do |level|
+            assert_raises(ArgumentError) { SemanticLogger::Levels.index(level) }
+          end
+        end
+
         it "raises ArgumentError for an Integer too large to be an index" do
           assert_raises ArgumentError do
             SemanticLogger::Levels.index(2**70)
@@ -64,6 +70,22 @@ module SemanticLogger
           [nil, :bogus, "bogus", 99, 2**70, -(2**70), 1.5, [], {}].each do |value|
             refute SemanticLogger::Levels.valid?(value), "expected #{value.inspect} to be invalid"
           end
+        end
+      end
+
+      describe ".index!" do
+        it "returns the index of a level, as .index does" do
+          assert_equal 2, SemanticLogger::Levels.index!(:info)
+          assert_equal 2, SemanticLogger::Levels.index!(::Logger::INFO)
+        end
+
+        it "raises ArgumentError for nil, which .index returns nil for" do
+          error = assert_raises(ArgumentError) { SemanticLogger::Levels.index!(nil) }
+          assert_includes error.message, "Invalid level:nil"
+        end
+
+        it "raises ArgumentError for a level it does not know" do
+          assert_raises(ArgumentError) { SemanticLogger::Levels.index!(:inf) }
         end
       end
 

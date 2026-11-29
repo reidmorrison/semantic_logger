@@ -16,15 +16,17 @@ class SubscriberTest < Minitest::Test
     let(:appender) { SimpleSubscriber.new }
     let(:hash_value) { {session_id: "HSSKLEU@JDK767", tracking_number: 12_345} }
     let(:hash_str) { Regexp.escape(hash_value.inspect) }
-    let(:file_name_reg_exp) { ' subscriber_test.rb:\d+' }
+    let(:file_name_reg_exp) { ' subscriber_test.rb:\d+(?: [^\]]+)?' }
 
-    # Shared prefix of a formatted log line: "<time> <level> [<pid>:<thread> <file>:<line>] <name>".
-    let :log_prefix do
+    # Shared prefix of a formatted log line:
+    # "<time> <level> [<pid>:<thread> <file>:<line> <method>] <name>", the method when it is known.
+    let :log_prefix_with_file do
       /\d+-\d+-\d+ \d+:\d+:\d+.\d+ \w \[\d+:\w+#{file_name_reg_exp}\] SubscriberTest::SimpleSubscriber/
     end
 
-    # Same prefix but without a captured file name (when the backtrace level is not met).
-    let :log_prefix_no_file do
+    # Same prefix but without where it was logged (when the call site level is not met), as for the
+    # :debug entries below.
+    let :log_prefix do
       /\d+-\d+-\d+ \d+:\d+:\d+.\d+ \w \[\d+:\w+\] SubscriberTest::SimpleSubscriber/
     end
 
@@ -81,7 +83,7 @@ class SubscriberTest < Minitest::Test
         end
 
         assert_match(
-          /#{log_prefix} -- Exception: StandardError: SecondError\n/, appender.message
+          /#{log_prefix_with_file} -- Exception: StandardError: SecondError\n/, appender.message
         )
         if Exception.instance_methods.include?(:cause)
           assert_match(/^Cause: StandardError: FirstError\n/,
@@ -116,21 +118,21 @@ class SubscriberTest < Minitest::Test
       # Ensure that any log level can be logged
       SemanticLogger::LEVELS.each do |level|
         it "log #{level} with file_name" do
-          SemanticLogger.stub(:backtrace_level_index, 0) do
+          SemanticLogger.stub(:call_site_level_index, 0) do
             appender.send(level, "hello world", hash_value)
 
             assert_match(
-              /#{log_prefix} -- hello world -- #{hash_str}\n/, appender.message
+              /#{log_prefix_with_file} -- hello world -- #{hash_str}\n/, appender.message
             )
           end
         end
 
         it "log #{level} without file_name" do
-          SemanticLogger.stub(:backtrace_level_index, 100) do
+          SemanticLogger.stub(:call_site_level_index, 100) do
             appender.send(level, "hello world", hash_value)
 
             assert_match(
-              /#{log_prefix_no_file} -- hello world -- #{hash_str}\n/, appender.message
+              /#{log_prefix} -- hello world -- #{hash_str}\n/, appender.message
             )
           end
         end
@@ -196,6 +198,53 @@ class SubscriberTest < Minitest::Test
     describe "#console_stream" do
       it "is nil by default" do
         assert_nil appender.console_stream
+      end
+    end
+
+    describe "#source_captures" do
+      let(:trace_captures) { SemanticLogger::Otlp::TraceContext::CAPTURES }
+
+      it "are those of its formatter" do
+        appender.formatter = :json
+
+        assert_equal trace_captures, appender.source_captures
+      end
+
+      it "are none for a formatter that reads nothing on the logging thread" do
+        appender.formatter = :default
+
+        assert_empty appender.source_captures
+      end
+
+      it "are none for a formatter that does not answer them, such as a Proc" do
+        appender.formatter = ->(log, _logger) { log.message }
+
+        assert_empty appender.source_captures
+      end
+
+      it "are none for an appender that formats its own entries with #call" do
+        own = Class.new(SemanticLogger::Subscriber) do
+          def call(log, _logger) = log.message
+        end
+
+        assert_empty own.new.source_captures
+      end
+
+      it "has the appenders build them again once given another formatter" do
+        generation = SemanticLogger::SourceCaptures.generation
+        appender.formatter = :json
+
+        refute_equal generation, SemanticLogger::SourceCaptures.generation
+      end
+    end
+
+    describe "#writes_level?" do
+      it "is true for an entry at or above its level, whatever its filter" do
+        appender.level  = :warn
+        appender.filter = ->(_log) { false }
+
+        assert appender.writes_level?(SemanticLogger::Log.new("Test", :warn))
+        refute appender.writes_level?(SemanticLogger::Log.new("Test", :info))
       end
     end
 

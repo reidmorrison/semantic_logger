@@ -6,131 +6,74 @@ require_relative "../tls_server"
 module Appender
   class TcpTest < Minitest::Test
     describe SemanticLogger::Appender::Tcp do
-      let(:appender) do
-        appender =
-          Net::TCPClient.stub_any_instance(:connect, true) do
-            SemanticLogger::Appender::Tcp.new(server: "localhost:8088")
-          end
-        appender.tcp_client.instance_eval do
-          def retry_on_connection_failure
-            yield
-          end
-        end
-        appender
+      # A server that accepts connections, without reading what they send.
+      def listener
+        @listener ||= TCPServer.new("127.0.0.1", 0)
+      end
+
+      def appender
+        @appender ||= SemanticLogger::Appender::Tcp.new(server: "127.0.0.1:#{listener.addr[1]}")
+      end
+
+      after do
+        @appender&.close
+        @listener&.close unless @listener&.closed?
       end
 
       let(:amessage) { "AppenderTcpTest log message" }
 
-      describe "options that v6 does not take" do
-        def appender_with(**options)
-          Net::TCPClient.stub_any_instance(:connect, true) do
-            SemanticLogger::Appender::Tcp.new(server: "localhost:8088", **options)
+      describe "connection options" do
+        it "hands them to its connection" do
+          appender = SemanticLogger::Appender::Tcp.new(servers: ["127.0.0.1:#{listener.addr[1]}"], connect_timeout: 3)
+
+          assert_equal ["127.0.0.1:#{listener.addr[1]}"], appender.tcp_client.servers
+        ensure
+          appender&.close
+        end
+
+        it "raises ArgumentError for an option of Net::TCPClient that it does not take" do
+          error = assert_raises(ArgumentError) do
+            SemanticLogger::Appender::Tcp.new(server: "127.0.0.1:#{listener.addr[1]}", retry_count: 2)
           end
+
+          assert_includes error.message, "retry_count: it does not retry by itself"
         end
 
-        it "warns naming each one, with why" do
-          names  = "The :tcp appender's connect_retry_count:, retry_count:, read_timeout: are deprecated, " \
-                   "and v6 raises ArgumentError for them"
-          reason = "retry_count: v6 does not retry by itself"
-          assert_deprecated(/#{Regexp.escape(names)}.*#{Regexp.escape(reason)}/) do
-            appender_with(connect_retry_count: 1, retry_count: 1, read_timeout: 2)
+        it "reports, rather than raises, that it cannot connect as it is added, and connects at the next write" do
+          port = listener.addr[1]
+          listener.close
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          appender        = SemanticLogger::Processor.stub(:logger, internal_logger) do
+            SemanticLogger::Appender::Tcp.new(server: "127.0.0.1:#{port}")
           end
-        end
+          report = internal_logger.events.last
 
-        it "warns for a Proc policy" do
-          assert_deprecated(/policy: is deprecated.*not a Proc/) { appender_with(policy: ->(servers) { servers }) }
-        end
-
-        it "says to set the retry counts to 0, which v6 takes" do
-          assert_deprecated(/does not retry by itself, so it takes only connect_retry_count: 0 and retry_count: 0/) do
-            appender_with(retry_count: 3)
-          end
-        end
-
-        it "warns for connect_retry_interval: without connect_retry_count: 0" do
-          assert_deprecated(/connect_retry_interval: is deprecated/) { appender_with(connect_retry_interval: 0.1) }
-        end
-
-        it "does not warn for the options that v6 keeps, the values that it takes, or an option given as nil" do
-          refute_deprecated do
-            appender_with(connect_timeout: 3, write_timeout: 4, keepalive: true, policy: :ordered, ssl: nil,
-                          read_timeout: nil, connect_retry_count: 0, connect_retry_interval: 0.1, retry_count: 0,
-                          buffered: false)
-          end
+          assert_equal :warn, report.level
+          assert_equal "Could not connect: the next write connects, if it has no connection", report.message
+          assert_instance_of SemanticLogger::Appender::TcpConnection::ConnectError, report.exception
+          refute_predicate appender.tcp_client, :connected?
+          lost = SemanticLogger::Log.new("TcpTest", :info)
+          lost.message = "lost"
+          assert_raises(SemanticLogger::Appender::TcpConnection::ConnectError) { appender.log(lost) }
+        ensure
+          appender&.close
         end
       end
 
-      describe "net_tcp_client older than 2.3" do
-        let(:options) { SemanticLogger::Appender::TcpClientOptions }
+      describe "#wrote_nothing? and #not_sent?" do
+        it "are true when it could not connect, wrote_nothing? when nothing was sent, and false after part was" do
+          connect_error = SemanticLogger::Appender::TcpConnection::ConnectError.new("refused")
+          write_error   = SemanticLogger::Appender::TcpConnection::WriteError.new("reset")
 
-        it "warns that it calls the deprecated benchmark_* methods, and to update it" do
-          warning = /:tcp appender uses net_tcp_client 2\.2\.1, which calls the deprecated benchmark_\* .*to 2\.3\.0/
-          outdated = assert_deprecated(warning) { options.report_outdated_gem(":tcp", "2.2.1") }
+          assert appender.wrote_nothing?(connect_error)
+          assert appender.not_sent?(connect_error)
+          refute appender.wrote_nothing?(write_error)
+          refute appender.not_sent?(write_error)
 
-          assert outdated
-        end
+          nothing_written = SemanticLogger::Appender::TcpConnection::NothingWritten.new("timed out")
 
-        it "does not warn for 2.3 or later" do
-          refute_deprecated do
-            refute options.report_outdated_gem(":tcp", "2.3.0")
-            refute options.report_outdated_gem(":tcp", "2.10.0")
-          end
-        end
-
-        it "gives benchmark_* methods that do not warn to a logger extended with BenchmarkWithoutWarning" do
-          logger = SemanticLogger::Test::CaptureLogEvents.new.extend(options::BenchmarkWithoutWarning)
-          result = refute_deprecated { logger.benchmark_debug("#write") { "written" } }
-
-          assert_equal "written", result
-          assert_equal "#write", logger.events.last.message
-          assert logger.events.last.duration
-        end
-
-        it "extends the appender's own logger, which it gives net_tcp_client, when it is outdated" do
-          built = options.stub(:report_outdated_gem, ->(name) { name == ":tcp" }) { appender }
-
-          assert_same built.logger, Net::TCPClient.logger
-          assert_kind_of options::BenchmarkWithoutWarning, built.logger
-        ensure
-          Net::TCPClient.logger = nil
-        end
-
-        it "leaves the appender's logger as it is with 2.3 or later" do
-          built = options.stub(:report_outdated_gem, false) { appender }
-
-          refute_kind_of options::BenchmarkWithoutWarning, built.logger
-        ensure
-          Net::TCPClient.logger = nil
-        end
-      end
-
-      describe "ssl:" do
-        # Returns [SemanticLogger::Appender::Tcp] an appender built with the given ssl: option, which connects to
-        # nothing.
-        def appender_with(ssl)
-          Net::TCPClient.stub_any_instance(:connect, true) do
-            SemanticLogger::Appender::Tcp.new(server: "localhost:8088", ssl: ssl)
-          end
-        end
-
-        it "keeps the handshake_timeout after a reopen, and leaves the Hash given as it is" do
-          ssl      = {handshake_timeout: 2, ca_file: "ca.pem"}
-          appender = appender_with(ssl)
-
-          assert_in_delta 2.0, appender.tcp_client.ssl_handshake_timeout
-
-          Net::TCPClient.stub_any_instance(:connect, true) { appender.reopen }
-
-          assert_in_delta 2.0, appender.tcp_client.ssl_handshake_timeout
-          assert_equal({handshake_timeout: 2, ca_file: "ca.pem"}, ssl)
-        end
-
-        it "accepts a frozen Hash" do
-          [{handshake_timeout: 2}.freeze, {ca_file: "ca.pem"}.freeze].each do |ssl|
-            appender = appender_with(ssl)
-
-            assert_in_delta ssl.fetch(:handshake_timeout, 10.0), appender.tcp_client.ssl_handshake_timeout
-          end
+          assert appender.wrote_nothing?(nothing_written)
+          refute appender.not_sent?(nothing_written)
         end
       end
 
@@ -222,17 +165,15 @@ module Appender
         it "connects in the child when a reopen there cannot, rather than writing through the parent's connection" do
           tls_appender.log(log_with("before"))
           output = in_forked_child do
-            error = Net::TCPClient.stub(:new, ->(**) { raise Errno::ECONNREFUSED }) do
-              tls_appender.reopen
-            rescue Errno::ECONNREFUSED => e
-              e
-            end
+            internal_logger     = SemanticLogger::Test::CaptureLogEvents.new
+            tls_appender.logger = internal_logger
+            Socket.stub(:tcp, ->(*, **) { raise Errno::ECONNREFUSED }) { tls_appender.reopen }
             tls_appender.log(log_with("child"))
-            error.class.name
+            internal_logger.events.last.exception.class.name
           end
           tls_appender.log(log_with("after"))
 
-          assert_equal "Errno::ECONNREFUSED", output
+          assert_equal "SemanticLogger::Appender::TcpConnection::ConnectError", output
           assert_equal %w[before after], server.received(1, 2)
           assert_equal ["child", :closed], server.received(2, 2)
         end

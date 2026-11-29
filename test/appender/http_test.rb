@@ -350,6 +350,42 @@ module Appender
         end
       end
 
+      describe "#reserved_header?" do
+        def new_http(**args)
+          stub_http_start { SemanticLogger::Appender::Http.new(url: "http://localhost:8088/path", **args) }
+        end
+
+        it "is true for the headers it sets itself, in any case" do
+          %w[Accept content-type CONNECTION Keep-Alive].each do |name|
+            assert appender.reserved_header?(name), name
+          end
+        end
+
+        it "is true for Content-Encoding, whether it compresses or not" do
+          assert appender.reserved_header?("content-encoding")
+          assert new_http(compress: true).reserved_header?("Content-Encoding")
+        end
+
+        it "is true for Accept-Encoding, which Net::HTTP sets to decode the response" do
+          assert appender.reserved_header?("ACCEPT-ENCODING")
+        end
+
+        it "is true for Authorization only while it sends basic authentication" do
+          refute appender.reserved_header?("Authorization")
+          assert new_http(username: "user", password: "pw").reserved_header?("authorization")
+          assert stub_http_start {
+            SemanticLogger::Appender::Http.new(url: "http://user:pw@localhost:8088/path")
+          }.reserved_header?("Authorization")
+        end
+
+        it "is false for any other header, such as one given" do
+          http = new_http(header: {"X-Team" => "core"})
+
+          refute http.reserved_header?("X-Team")
+          refute http.reserved_header?(:"api-key")
+        end
+      end
+
       describe "credentials" do
         let(:url) { "https://elastic:S3cr3t@logs.example.com:9200/path?dd-api-key=0123456789abcdef" }
         let(:appender) do
@@ -461,6 +497,136 @@ module Appender
         assert_predicate appender.http, :started?
       end
 
+      describe "when it cannot connect as it is added" do
+        let(:internal_logger) { SemanticLogger::Test::CaptureLogEvents.new }
+        let(:refused_port) do
+          server = TCPServer.new("127.0.0.1", 0)
+          port   = server.addr[1]
+          server.close
+          port
+        end
+
+        def build(url)
+          SemanticLogger::Processor.stub(:logger, internal_logger) do
+            SemanticLogger::Appender::Http.new(url: url)
+          end
+        end
+
+        it "reports, rather than raises, that the server refused the connection" do
+          appender = build("http://127.0.0.1:#{refused_port}/path")
+          report   = internal_logger.events.find { |event| event.message.start_with?("Could not connect") }
+
+          assert report, "the failure to connect should be reported"
+          assert_equal :warn, report.level
+          assert_equal "Could not connect to http://127.0.0.1:#{refused_port}: the next request connects",
+                       report.message
+          assert_kind_of Errno::ECONNREFUSED, report.exception
+          refute_predicate appender.http, :started?
+        end
+
+        it "reports the url without its credentials" do
+          refused = -> { raise Errno::ECONNREFUSED }
+          Net::HTTP.stub_any_instance(:start, refused) do
+            build("http://user:S3cr3t@127.0.0.1:8088/path?api_key=0123456789abcdef")
+          end
+          report = internal_logger.events.last
+
+          assert_equal "Could not connect to http://127.0.0.1:8088: the next request connects", report.message
+        end
+
+        [SocketError, Net::OpenTimeout, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::EADDRNOTAVAIL, Errno::ETIMEDOUT,
+         Errno::EHOSTDOWN, Errno::ENETDOWN, Errno::ECONNABORTED, Errno::ECONNRESET, EOFError].each do |error_class|
+          it "reports #{error_class}, raised when it could not connect" do
+            Net::HTTP.stub_any_instance(:start, -> { raise error_class }) { build("http://localhost:8088/path") }
+
+            assert_kind_of error_class, internal_logger.events.last.exception
+          end
+        end
+
+        it "connects at the next request" do
+          appender = Net::HTTP.stub_any_instance(:start, -> { raise Errno::ECONNREFUSED }) do
+            build("http://localhost:8088/path")
+          end
+          request = nil
+          stub_http_start do
+            appender.http.stub(:request, lambda { |r|
+              request = r
+              http_success
+            }) do
+              appender.info(log_message)
+            end
+          end
+
+          assert request, "the entry should be sent"
+          assert_predicate appender.http, :started?, "the next request should start the connection"
+        end
+
+        [Errno::ETIMEDOUT, Errno::ENETDOWN, Errno::ECONNRESET, EOFError].each do |error_class|
+          it "raises a ConnectError, not sent, when a request cannot start its connection for #{error_class}" do
+            appender = Net::HTTP.stub_any_instance(:start, -> { raise error_class }) do
+              build("http://localhost:8088/path")
+            end
+            error = Net::HTTP.stub_any_instance(:start, -> { raise error_class }) do
+              assert_raises(SemanticLogger::Appender::Http::ConnectError) { appender.info(log_message) }
+            end
+
+            assert_kind_of error_class, error.cause
+            assert_includes error.message, "Could not connect to http://localhost:8088: #{error_class}"
+            assert appender.not_sent?(error)
+            assert appender.wrote_nothing?(error)
+          end
+        end
+
+        it "raises the error itself when a request cannot start its connection for one of NOT_SENT_ERRORS" do
+          refused  = -> { raise Errno::ECONNREFUSED }
+          appender = Net::HTTP.stub_any_instance(:start, refused) { build("http://localhost:8088/path") }
+
+          Net::HTTP.stub_any_instance(:start, refused) do
+            assert_raises(Errno::ECONNREFUSED) { appender.info(log_message) }
+          end
+        end
+
+        it "raises when the server closes the connection during the TLS handshake" do
+          server = TCPServer.new("127.0.0.1", 0)
+          thread = Thread.new do
+            client = server.accept
+            # Reads the whole ClientHello first, since closing with data unread resets the connection.
+            client.readpartial(65_536) while client.wait_readable(0.2)
+          rescue EOFError
+            nil
+          ensure
+            client&.close
+          end
+          assert_raises(OpenSSL::SSL::SSLError) { build("https://127.0.0.1:#{server.addr[1]}/path") }
+        ensure
+          thread&.join(1)
+          server&.close
+        end
+
+        it "raises any other failure, such as a certificate that does not verify" do
+          failed = -> { raise OpenSSL::SSL::SSLError, "certificate verify failed" }
+          error  = Net::HTTP.stub_any_instance(:start, failed) do
+            assert_raises(OpenSSL::SSL::SSLError) { build("https://localhost:8088/path") }
+          end
+
+          assert_equal "certificate verify failed", error.message
+          assert_empty internal_logger.events
+        end
+
+        it "is added by add_appender" do
+          refused = -> { raise Errno::ECONNREFUSED }
+          SemanticLogger::Processor.stub(:logger, internal_logger) do
+            appender = Net::HTTP.stub_any_instance(:start, refused) do
+              SemanticLogger.add_appender(appender: :http, url: "http://localhost:8088/path")
+            end
+
+            assert_includes SemanticLogger.appenders, appender
+          ensure
+            SemanticLogger.remove_appender(appender) if appender
+          end
+        end
+      end
+
       describe "over https, after a fork" do
         include ForkedChildHelper
 
@@ -503,13 +669,11 @@ module Appender
         it "starts a connection of its own for the next request in the child when a reopen there cannot" do
           https_appender.log(log_with("before"))
           output = in_forked_child do
-            error = Net::HTTP.stub_any_instance(:start, -> { raise Errno::ECONNREFUSED }) do
-              https_appender.reopen
-            rescue Errno::ECONNREFUSED => e
-              e
-            end
+            internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+            https_appender.logger = internal_logger
+            Net::HTTP.stub_any_instance(:start, -> { raise Errno::ECONNREFUSED }) { https_appender.reopen }
             https_appender.log(log_with("child"))
-            error.class.name
+            internal_logger.events.find { |event| event.message.start_with?("Could not connect") }&.exception.class.name
           end
           https_appender.log(log_with("after"))
 
@@ -738,7 +902,7 @@ module Appender
 
         it "raises the error of a request whose answer timed out, rather than one from connecting again" do
           appender.logger = internal_logger
-          refused         = -> { raise Errno::ECONNREFUSED }
+          refused         = -> { raise OpenSSL::SSL::SSLError, "certificate verify failed" }
           error           = appender.stub(:reopen, refused) do
             appender.http.stub(:request, ->(_request) { raise Net::ReadTimeout }) do
               assert_raises(Net::ReadTimeout) { appender.info(log_message) }
@@ -750,7 +914,7 @@ module Appender
 
           assert report, "the failure to connect again should be reported"
           assert_equal :warn, report.level
-          assert_kind_of Errno::ECONNREFUSED, report.exception
+          assert_kind_of OpenSSL::SSL::SSLError, report.exception
         end
 
         # Connecting again straight away would fail the same way, so that a server that cannot be
@@ -1097,6 +1261,172 @@ module Appender
         end
 
         ENV["http_proxy"] = old_env_proxy if old_env_proxy
+      end
+
+      it "posts without a deadline to a subclass that overrides process_request as before" do
+        subclass = Class.new(SemanticLogger::Appender::Http) do
+          def process_request(request, body = nil)
+            super
+          end
+        end
+        on     = stub_http_start { subclass.new(url: "http://localhost:8088/path") }
+        posted = on.http.stub(:request, ->(_request) { http_success }) { on.send(:post, "body") }
+
+        assert posted
+      end
+
+      describe "a request with a deadline" do
+        # Returns the time on the monotonic clock the given seconds from now.
+        def deadline_in(seconds)
+          Process.clock_gettime(Process::CLOCK_MONOTONIC) + seconds
+        end
+
+        # Posts with the deadline, returning the [open, read, write] timeouts that the request was sent
+        # with, or raising what the request raised. The connection starts within `start`, when given.
+        def post_with(deadline, on: appender, start: nil)
+          sent_with = nil
+          on.http.instance_variable_set(:@started, false) if start
+          request = lambda { |_request|
+            sent_with = [on.http.open_timeout, on.http.read_timeout, on.http.write_timeout]
+            http_success
+          }
+          start ||= -> {}
+          on.http.stub(:start, -> { start.call.tap { on.http.instance_variable_set(:@started, true) } }) do
+            on.http.stub(:request, request) { on.send(:post, "body", deadline: deadline) }
+          end
+          sent_with
+        end
+
+        it "bounds each timeout by the time left, when that is shorter" do
+          open, read, write = post_with(deadline_in(0.5))
+
+          assert_operator open, :<=, 0.5
+          assert_operator read, :<=, 0.5
+          assert_operator write, :<=, 0.5
+          assert_operator read, :>, 0.25
+        end
+
+        it "keeps the timeouts that are shorter than the time left" do
+          open, read, write = post_with(deadline_in(30))
+
+          assert_in_delta 2.0, open
+          assert_in_delta 1.0, read
+          assert_operator write, :<=, 30
+          assert_operator write, :>, 29
+        end
+
+        it "bounds a timeout of no limit by the time left" do
+          no_limit = stub_http_start do
+            SemanticLogger::Appender::Http.new(url: "http://localhost:8088/path", open_timeout: nil, read_timeout: nil)
+          end
+          open, read, = post_with(deadline_in(5), on: no_limit)
+
+          assert_operator open, :<=, 5
+          assert_operator read, :<=, 5
+        end
+
+        it "sets the timeouts of the connection back afterwards" do
+          before = [appender.http.open_timeout, appender.http.read_timeout, appender.http.write_timeout]
+          post_with(deadline_in(0.5))
+
+          assert_equal before, [appender.http.open_timeout, appender.http.read_timeout, appender.http.write_timeout]
+        end
+
+        it "sets the timeouts of the connection back after a request that raised" do
+          before = [appender.http.open_timeout, appender.http.read_timeout, appender.http.write_timeout]
+          appender.http.stub(:request, ->(_request) { raise Net::ReadTimeout }) do
+            appender.stub(:reconnect, nil) do
+              assert_raises(Net::ReadTimeout) { appender.send(:post, "body", deadline: deadline_in(0.5)) }
+            end
+          end
+
+          assert_equal before, [appender.http.open_timeout, appender.http.read_timeout, appender.http.write_timeout]
+        end
+
+        it "connects with the open timeout bounded by the time left" do
+          open_at_start = nil
+          post_with(deadline_in(0.5), start: -> { open_at_start = appender.http.open_timeout })
+
+          assert_operator open_at_start, :<=, 0.5
+        end
+
+        it "raises DeadlinePassed, a request not sent, when the deadline passed before connecting" do
+          sent  = :not_called
+          error = assert_raises(SemanticLogger::Appender::Http::DeadlinePassed) do
+            sent = post_with(deadline_in(-1), start: -> { flunk "should not connect" })
+          end
+
+          assert_equal :not_called, sent
+          assert_kind_of Net::OpenTimeout, error
+          assert appender.not_sent?(error)
+          assert appender.wrote_nothing?(error)
+        end
+
+        it "raises DeadlinePassed, without sending the request, when connecting took the time left" do
+          error = assert_raises(SemanticLogger::Appender::Http::DeadlinePassed) do
+            post_with(deadline_in(0.05), start: -> { sleep 0.1 })
+          end
+
+          assert_match(%r{before the request to http://localhost:8088 was sent}, error.message)
+        end
+
+        it "bounds the continue timeout by the time left too" do
+          on = stub_http_start do
+            SemanticLogger::Appender::Http.new(url: "http://localhost:8088/path", continue_timeout: 60)
+          end
+          limited = nil
+          on.http.stub(:request, lambda { |_request|
+            limited = on.http.continue_timeout
+            http_success
+          }) do
+            on.send(:post, "body", deadline: deadline_in(0.5))
+          end
+
+          assert_operator limited, :<=, 0.5
+          assert_equal 60, on.http.continue_timeout
+        end
+
+        it "keeps a continue timeout of nil, which does not wait for 100 Continue" do
+          on = stub_http_start do
+            SemanticLogger::Appender::Http.new(url: "http://localhost:8088/path", continue_timeout: nil)
+          end
+          kept = :not_called
+          on.http.stub(:request, lambda { |_request|
+            kept = on.http.continue_timeout
+            http_success
+          }) do
+            on.send(:post, "body", deadline: deadline_in(0.5))
+          end
+
+          assert_nil kept
+        end
+
+        it "raises the error of the request when closing its connection fails too" do
+          old_http = appender.http
+          old_http.stub(:finish, -> { raise Errno::ECONNRESET }) do
+            old_http.stub(:request, ->(_request) { raise Net::ReadTimeout }) do
+              assert_raises(Net::ReadTimeout) { appender.send(:post, "body", deadline: deadline_in(0.5)) }
+            end
+          end
+        end
+
+        it "leaves a new connection, not started, after a request sent that failed, rather than connect again" do
+          old_http = appender.http
+          appender.stub(:reconnect, -> { flunk "should not connect again within the deadline" }) do
+            old_http.stub(:request, ->(_request) { raise Net::ReadTimeout }) do
+              assert_raises(Net::ReadTimeout) { appender.send(:post, "body", deadline: deadline_in(0.5)) }
+            end
+          end
+
+          refute_same old_http, appender.http
+          refute_predicate appender.http, :started?
+        end
+
+        it "keeps the connection when the deadline passed before the request was sent" do
+          appender.stub(:reconnect, -> { flunk "should not reconnect" }) do
+            assert_raises(SemanticLogger::Appender::Http::DeadlinePassed) { post_with(deadline_in(-1)) }
+          end
+        end
       end
 
       it "doesn't use the ENV proxy if explicity requested" do

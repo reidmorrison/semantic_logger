@@ -44,8 +44,8 @@ After a fork, that is the child's own thread, which reopens the appender before 
 
 In the child, the appenders that keep a connection open to their server leave the one they inherited
 to the parent, without closing it or writing to it, and connect again: `:http` and the appenders
-built on it (`:elasticsearch_http`, `:splunk_http`, `:loki`, and `metric: :signalfx`), `:tcp`,
-`:syslog` and `:graylog` over TCP, `:kafka`, and `:rabbitmq`. Closing a TLS connection sends the
+built on it (`:elasticsearch_http`, `:splunk_http`, `:loki`, `metric: :otlp`, and
+`metric: :signalfx`), `:tcp`, `:syslog` and `:graylog` over TCP, `:kafka`, and `:rabbitmq`. Closing a TLS connection sends the
 server a `close_notify`, which ends the connection for the parent too, and over TLS the server
 cannot read what the parent writes after the child has written to it. When one of them cannot
 connect in the child, such as while its server cannot be reached, it connects before it writes the
@@ -70,13 +70,14 @@ entries it inherited to the parent, which sends them. Closed in the child, even 
 there, `:mongodb` forgets the client it inherited without closing it, since closing it would end
 the parent's sessions on the server; reopening it then connects a new client.
 
-An appender that cannot be reopened, such as `:udp` once its server's name no longer resolves, or
-`:http` while its server cannot be reached, is reported to the internal logger, as
-`Failed to re-open appender`, or `Async: Failed to reopen the appender` for one added with
-`async: true` or in batches, and carries on with what it had, apart from a connection inherited from
-the parent (see above). The other appenders are still reopened, and the thread that writes the
-entries of an appender added with `async: true` or in batches is still started in the child, so its
-entries are written, or discarded and counted like any other entry it cannot write (see
+An appender that cannot be reopened, such as `:udp` once its server's name no longer resolves, is
+reported to the internal logger, as `Failed to re-open appender`, or
+`Async: Failed to reopen the appender` for one added with `async: true` or in batches, and carries
+on with what it had, apart from a connection inherited from the parent (see above). The HTTP
+appenders, and the TCP ones, report a server they cannot connect to themselves instead, as
+`Could not connect`, and connect at the next write. The other appenders are still reopened, and the
+thread that writes the entries of an appender added with `async: true` or in batches is still
+started in the child, so its entries are written, or discarded and counted like any other entry it cannot write (see
 [Retry a failing appender](#retry-a-failing-appender)), rather than left on its queue.
 
 ### Reopen manually
@@ -356,7 +357,7 @@ batch that the destination fails is discarded, and counted as `failed`, rather t
 after a back-off. So is every message queued after that one, ahead of the flush or close, without
 being written: during an outage, each would take as long to fail as the first, such as up to the
 `open_timeout` (2 seconds by default) of an HTTP based appender whose server does not answer, or
-longer for an appender that retries on its own, such as `:tcp` without `connect_retry_count: 0`. Those
+longer, such as up to the `connect_timeout` (10 seconds by default) of each server of `:tcp`. Those
 failures do not count towards `async_max_retries`. Once the flush or close has run, the messages
 queued after it are written as usual. A flush still waits while the first message is tried, and
 while a destination that takes the messages writes every one of them.
@@ -479,7 +480,9 @@ only those logged in a signal trap that another thread has yet to write.
 
 For a fuller operational picture, including per-appender queues, use `SemanticLogger.stats`. It
 returns a Hash describing the main pipeline and every appender, handy for exporting Semantic Logger's
-own health to a monitoring system such as Prometheus or statsd:
+own health to a monitoring system such as Prometheus or statsd. A metric appender added with
+`internal_metrics: true` sends the counts of the log entries processed, dropped, and failed for you
+(see [Internal metrics](metrics.html#internal-metrics)).
 
 ~~~ruby
 SemanticLogger.stats

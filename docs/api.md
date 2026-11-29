@@ -216,7 +216,7 @@ logger.error(message: "Calling Supplier", metric: "Supplier/inquiry", metric_amo
 # Attach a backtrace of your own, an Array of Strings, instead of the logger's call stack
 logger.warn(message: "Open redirect detected", backtrace: redirect_stack)
 
-# Say where the entry was logged, or that it has no such place (see call_site_level)
+# Say where the entry was logged, recorded at any level, or that it has no such place
 logger.debug(message: "Order Load", duration: 0.4, call_site: query_location)
 logger.info(message: "Started GET /orders", call_site: false)
 ~~~
@@ -228,9 +228,10 @@ merged into it, and win over its values of the same name. Data your code did not
 always goes in `payload:`; see [Logging untrusted hashes](security.html#logging-untrusted-hashes).
 
 A block can return the same keys as a Hash, but it never replaces an argument the entry already has.
-That includes the backtrace that an entry captures when its level is at or above
+That includes the backtrace that an entry captures when its level is at or above the deprecated
 `SemanticLogger.backtrace_level`, so to attach a backtrace of your own, pass `backtrace:` with the
-call rather than returning it from the block. A block that returns data, such as a parsed response
+call rather than returning it from the block. An `exception:` that a block returns is only used when
+it is an Exception; otherwise it is logged as part of the payload. A block that returns data, such as a parsed response
 body, returns it as `payload:`:
 
 ~~~ruby
@@ -282,7 +283,9 @@ end
 
 ### Record a metric
 
-Attach a `metric` name to feed dashboards. See [Metrics](metrics.html):
+Attach a `metric` name to feed dashboards. Once a metric appender is added, the duration is
+recorded as a metric at every level, and whether or not `min_duration` is met, while the log entry
+still follows the log level. See [Metrics](metrics.html):
 
 ~~~ruby
 logger.measure_info("Called external interface", metric: "Supplier/inquiry") do
@@ -290,8 +293,14 @@ logger.measure_info("Called external interface", metric: "Supplier/inquiry") do
 end
 ~~~
 
+To time code for a metric without logging it, use `logger.time` instead:
+
+~~~ruby
+logger.time("supplier.inquiry") { supplier.inquiry }
+~~~
+
 Add `dimensions` to break the metric down, such as by supplier. See
-[Break a metric down with dimensions](metrics.html#step-3-break-a-metric-down-with-dimensions):
+[Dimensions](metrics.html#dimensions):
 
 ~~~ruby
 logger.measure_info("Called external interface",
@@ -319,7 +328,8 @@ A measure call takes these keyword options after the message:
 
 - `:min_duration` [Float]: only log if the block takes longer than this many milliseconds. Default
   `0.0` (always log).
-- `:metric` [String]: notify metric subscribers with this metric name.
+- `:metric` [String]: record the duration as a metric with this name, once a metric appender is
+  added, at every level. It must be in the options before the call to be timed below the level.
 - `:dimensions` [Hash]: key/value labels that break the metric down, such as `{supplier: "acme"}`.
 - `:payload` [Hash]: an optional payload to log with the entry.
 - `:exception` [Exception]: an exception to log along with the duration.
