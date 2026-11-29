@@ -152,8 +152,47 @@ module SemanticLogger
 
     private_class_method :build
 
+    # Returns [Subscriber|nil] a new internal logger, the one that Semantic Logger reports its own problems to (see
+    # SemanticLogger.set_internal_logger), for the one destination given, or nil for none, which restores the
+    # default.
+    #
+    # An internal logger reports problems with logging itself, so it has a level of its own, :warn unless another is
+    # given, rather than following SemanticLogger.default_level. It is never asynchronous: its reports are written as
+    # they are made, often on the worker thread of the appender that reports a problem with its own queue. It is
+    # named "SemanticLogger", as is each report made to it directly, rather than through a copy named after the
+    # appender that reports (see InternalLoggerCopy).
+    #
+    # Raises ArgumentError for more than one destination, or for a SemanticLogger::Logger as `logger:`.
+    def self.build_internal_logger(file_name: nil, io: nil, logger: nil, level: :warn, formatter: nil, &)
+      given = {file_name: file_name, io: io, logger: logger}.filter_map { |name, value| "#{name}:" if value }
+      return if given.empty?
+
+      if given.size > 1
+        raise(ArgumentError,
+              "set_internal_logger takes one destination, but was given #{word_list(given)}.")
+      end
+      refuse_semantic_logger(logger)
+
+      internal, = build(file_name: file_name, io: io, logger: logger, level: level, formatter: formatter, &)
+      internal.name = "SemanticLogger"
+      internal
+    end
+
+    # Raises ArgumentError for a SemanticLogger::Logger: it logs back into the processor, so the report of an
+    # appender that fails would go to that appender, fail again, and be reported again.
+    def self.refuse_semantic_logger(logger)
+      return unless logger.is_a?(SemanticLogger::Logger)
+
+      raise(ArgumentError,
+            "A SemanticLogger::Logger cannot be the internal logger, since its reports of a failing " \
+            "appender would be logged to that appender. Use SemanticLogger.set_internal_logger with " \
+            "file_name:, io:, or a Ruby Logger as logger:.")
+    end
+    private_class_method :refuse_semantic_logger
+
     # Returns [SemanticLogger::Base] the supplied logger, ready to be an internal logger: the one that
-    # Semantic Logger reports its own problems to (see SemanticLogger.internal_logger=).
+    # Semantic Logger reports its own problems to (see SemanticLogger::Processor.logger=, which
+    # SemanticLogger.set_internal_logger supersedes).
     #
     # An internal logger is named after whatever reports to it, logs at :trace, and takes an
     # exception after the message, as every Semantic Logger appender does. So an appender, such as the
@@ -170,12 +209,7 @@ module SemanticLogger
     def self.internal_logger(logger)
       return unless logger
 
-      if logger.is_a?(SemanticLogger::Logger)
-        raise(ArgumentError,
-              "A SemanticLogger::Logger cannot be the internal logger, since its reports of a failing " \
-              "appender would be logged to that appender. Use an appender, such as " \
-              "SemanticLogger::Appender::IO.new($stderr), or a Ruby Logger.")
-      end
+      refuse_semantic_logger(logger)
       return logger if logger.respond_to?(:trace)
 
       SemanticLogger::Appender::Wrapper.new(logger: logger, level: :debug)

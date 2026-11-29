@@ -24,7 +24,7 @@ module SemanticLogger
     #   logger: [Subscriber|nil]
     #     The internal logger to report to, which is named after this class.
     #     nil: Report to a copy of the internal logger of the source, which follows it when it is
-    #     replaced (see SemanticLogger.internal_logger=).
+    #     replaced (see SemanticLogger.set_internal_logger).
     #   source: [#logger]
     #     Answers the internal logger to follow, the processor class.
     #     Default: SemanticLogger::Processor

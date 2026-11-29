@@ -94,7 +94,7 @@ module SemanticLogger
     # For example trace messages sent to services or errors when something fails.
     #
     # Unless one was set with #logger=, it is a copy of the internal logger named after the appender,
-    # which follows the internal logger when it is replaced (see SemanticLogger.internal_logger=).
+    # which follows the internal logger when it is replaced (see SemanticLogger.set_internal_logger).
     def logger
       @logger || (@internal_logger_copy ||= InternalLoggerCopy.new(self.class.name, Processor)).logger
     end

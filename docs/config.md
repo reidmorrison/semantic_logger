@@ -371,15 +371,24 @@ Notes:
 
 Semantic Logger reports its own problems, such as an appender that fails to write, to its internal
 logger rather than raising them in the application. By default it writes `:warn` and above to
-`$stderr`. Give it an appender, or a Ruby or Rails `Logger`, whose own level then decides which
-reports it writes:
+`$stderr`. Send them elsewhere with `SemanticLogger.set_internal_logger`, which takes one
+destination, as `add_appender` does: `file_name:`, `io:`, or a Ruby or Rails `Logger` as `logger:`,
+whose own level also decides which reports it writes:
 
 ~~~ruby
-SemanticLogger.internal_logger = SemanticLogger::Appender::File.new("log/semantic_logger.log")
+SemanticLogger.set_internal_logger(file_name: "log/semantic_logger.log")
+
+# Also write the :info and :trace reports, such as each flush, to $stdout, as JSON
+SemanticLogger.set_internal_logger(io: $stdout, level: :trace, formatter: :json)
 
 # Restore the default
-SemanticLogger.internal_logger = nil
+SemanticLogger.set_internal_logger
 ~~~
+
+Its level is `:warn` unless `level:` says otherwise. It does not follow `SemanticLogger.default_level`
+or `SemanticLogger.silence`, so that turning down the application's logging never hides a problem
+with logging itself. To change it, call `set_internal_logger` again: the appenders hold copies of
+the internal logger, so a level set on `SemanticLogger.internal_logger` would not reach them.
 
 It takes effect at once: the running processor, and the appenders already added, report their next
 problem to it, apart from an appender given a logger of its own with `appender.logger = ...` (set it

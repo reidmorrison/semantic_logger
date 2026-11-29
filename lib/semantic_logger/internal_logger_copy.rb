@@ -1,6 +1,6 @@
 module SemanticLogger
   # A copy of the internal logger, named after whatever reports to it, such as an appender. It
-  # follows the internal logger: once that is replaced (see SemanticLogger.internal_logger=), the next
+  # follows the internal logger: once that is replaced (see SemanticLogger.set_internal_logger), the next
   # report goes to a copy of the new one, so that replacing it takes effect on the running processor
   # and on the appenders already added.
   #
