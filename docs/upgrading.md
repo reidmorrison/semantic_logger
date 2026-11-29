@@ -396,9 +396,23 @@ versions call `benchmark_debug` and `benchmark_error` on their Semantic Logger l
 
 #### The internal logger takes effect at once
 
-Set the internal logger with `SemanticLogger.internal_logger=`, which v6 adds, rather than with
-`SemanticLogger::Processor.logger=` (see [Internal logger](config.html#internal-logger)). Either
-now takes effect at once: the running processor, and the appenders already added, report their next
+Set the internal logger with `SemanticLogger.set_internal_logger`, which v6 adds, rather than with
+`SemanticLogger::Processor.logger=` (see [Internal logger](config.html#internal-logger)). It takes
+a destination, as `add_appender` does, rather than an appender:
+
+~~~ruby
+# v5
+SemanticLogger::Processor.logger = SemanticLogger::Appender::File.new("log/semantic_logger.log")
+
+# v6
+SemanticLogger.set_internal_logger(file_name: "log/semantic_logger.log")
+~~~
+
+It writes `:warn` and above unless given `level:`, whatever the destination. An appender given to
+`Processor.logger=` without a level wrote every report, down to `:trace`, such as each flush; a Ruby
+`Logger` was given the `:debug` reports and above, as far as its own level allowed.
+
+Both it and `Processor.logger=` now take effect at once: the running processor, and the appenders already added, report their next
 problem to it. Before, only the appenders added afterwards did. An appender given a logger of its own
 with `appender.logger = ...` keeps it; set it to `nil` to follow the internal logger again. (Setting
 back the copy read from `appender.logger` follows it too, unless the internal logger was replaced
@@ -406,8 +420,9 @@ meanwhile.) The client library of the `:mongodb`, `:elasticsearch`, `:opensearch
 `:sentry_ruby` appenders keeps the logger it was given as it connected, until the appender reconnects.
 
 `appender.logger` returns a copy of the internal logger, named after the appender, which is replaced
-when the internal logger is. A setting changed on that copy, such as its level, is lost then: set it
-on the internal logger itself.
+when the internal logger is. A setting changed on that copy, such as its level, is lost then. To
+change the level of the internal logger, call `SemanticLogger.set_internal_logger` again with
+the destination and `level:`, which replaces it, so that every copy follows.
 
 #### `:json` writes the trace each entry was logged in
 

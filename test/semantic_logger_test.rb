@@ -1171,29 +1171,96 @@ class SemanticLoggerTest < Minitest::Test
       end
     end
 
-    describe ".internal_logger=" do
+    describe ".set_internal_logger" do
       before do
         @processor_logger      = SemanticLogger::Processor.logger
         @sync_processor_logger = SemanticLogger::SyncProcessor.logger
       end
 
       after do
+        # Closes a log file that a test had it open, before setting back the one the test replaced.
+        SemanticLogger.set_internal_logger
         SemanticLogger::Processor.logger     = @processor_logger
         SemanticLogger::SyncProcessor.logger = @sync_processor_logger
       end
 
       it "is the internal logger of both processors" do
-        appender                       = SemanticLogger::Appender::IO.new(StringIO.new)
-        SemanticLogger.internal_logger = appender
+        SemanticLogger.set_internal_logger(io: StringIO.new)
 
-        assert_same appender, SemanticLogger.internal_logger
-        assert_same appender, SemanticLogger::Processor.logger
-        assert_same appender, SemanticLogger::SyncProcessor.logger
+        assert_kind_of SemanticLogger::Appender::IO, SemanticLogger.internal_logger
+        assert_same SemanticLogger.internal_logger, SemanticLogger::Processor.logger
+        assert_same SemanticLogger.internal_logger, SemanticLogger::SyncProcessor.logger
+      end
+
+      it "is named SemanticLogger" do
+        SemanticLogger.set_internal_logger(io: StringIO.new)
+
+        assert_equal "SemanticLogger", SemanticLogger.internal_logger.name
+      end
+
+      it "writes to a file" do
+        Dir.mktmpdir do |dir|
+          file_name = File.join(dir, "semantic_logger.log")
+          SemanticLogger.set_internal_logger(file_name: file_name)
+
+          SemanticLogger.internal_logger.warn("Could not connect")
+          SemanticLogger.internal_logger.close
+
+          assert_includes File.read(file_name), "Could not connect"
+        end
+      end
+
+      it "writes :warn and above by default, whatever the global default level" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
+
+        SemanticLogger.internal_logger.info("Flushed 200 log messages")
+        SemanticLogger.internal_logger.warn("Could not connect")
+
+        assert_equal :warn, SemanticLogger.internal_logger.level
+        refute_includes output.string, "Flushed 200 log messages"
+        assert_includes output.string, "Could not connect"
+      end
+
+      it "writes at the level given" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output, level: :trace)
+
+        SemanticLogger.internal_logger.trace("Flushing appender")
+
+        assert_includes output.string, "Flushing appender"
+      end
+
+      it "writes its reports within SemanticLogger.silence" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
+
+        SemanticLogger.silence(:fatal) { SemanticLogger.internal_logger.error("Failed to log to appender") }
+
+        assert_includes output.string, "Failed to log to appender"
+      end
+
+      it "formats with the formatter given" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output, formatter: :json)
+
+        SemanticLogger.internal_logger.warn("Could not connect")
+
+        assert_equal "Could not connect", JSON.parse(output.string)["message"]
+      end
+
+      it "formats with the block given" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output) { |log| "report: #{log.message}" }
+
+        SemanticLogger.internal_logger.warn("Could not connect")
+
+        assert_equal "report: Could not connect\n", output.string
       end
 
       it "is what an appender added afterwards reports to" do
-        output                         = StringIO.new
-        SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new(output)
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
 
         SemanticLogger::Appender::IO.new(StringIO.new).logger.warn("Could not connect")
 
@@ -1203,7 +1270,7 @@ class SemanticLoggerTest < Minitest::Test
       it "takes effect on the running processor" do
         processor_logger = SemanticLogger::Logger.processor.logger
         output           = StringIO.new
-        SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new(output)
+        SemanticLogger.set_internal_logger(io: output)
 
         refute_same processor_logger, SemanticLogger::Logger.processor.logger
         SemanticLogger::Logger.processor.logger.warn("Failed to log to appender")
@@ -1214,8 +1281,8 @@ class SemanticLoggerTest < Minitest::Test
       it "takes effect on an appender that has already reported" do
         appender = SemanticLogger::Appender::IO.new(StringIO.new)
         appender.logger.warn("Before")
-        output                         = StringIO.new
-        SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new(output)
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
 
         appender.logger.warn("Could not connect")
 
@@ -1223,11 +1290,24 @@ class SemanticLoggerTest < Minitest::Test
         assert_equal "SemanticLogger::Appender::IO", appender.logger.name
       end
 
+      it "changes the level of an appender that has already reported, when called again" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
+        appender = SemanticLogger::Appender::IO.new(StringIO.new)
+        appender.logger.trace("Before")
+        SemanticLogger.set_internal_logger(io: output, level: :trace)
+
+        appender.logger.trace("Flushing appender")
+
+        refute_includes output.string, "Before"
+        assert_includes output.string, "Flushing appender"
+      end
+
       it "takes effect on the running processor again once its own logger is set to nil" do
         SemanticLogger::Logger.processor.appenders.logger = SemanticLogger::Test::CaptureLogEvents.new
         SemanticLogger::Logger.processor.appenders.logger = nil
-        output                         = StringIO.new
-        SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new(output)
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
 
         SemanticLogger::Logger.processor.logger.warn("Failed to log to appender")
 
@@ -1249,8 +1329,8 @@ class SemanticLoggerTest < Minitest::Test
         saved = SemanticLogger::Logger.processor.appenders.logger
         SemanticLogger::Logger.processor.appenders.logger = SemanticLogger::Test::CaptureLogEvents.new
         SemanticLogger::Logger.processor.appenders.logger = saved
-        output                         = StringIO.new
-        SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new(output)
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
 
         SemanticLogger::Logger.processor.logger.warn("Failed to log to appender")
 
@@ -1262,25 +1342,19 @@ class SemanticLoggerTest < Minitest::Test
         saved           = appender.logger
         appender.logger = SemanticLogger::Test::CaptureLogEvents.new
         appender.logger = saved
-        output                         = StringIO.new
-        SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new(output)
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
 
         appender.logger.warn("Could not connect")
 
         assert_includes output.string, "Could not connect"
       end
 
-      it "wraps a Ruby Logger once, for both processors" do
-        SemanticLogger.internal_logger = ::Logger.new(StringIO.new)
-
-        assert_same SemanticLogger::Processor.logger, SemanticLogger::SyncProcessor.logger
-      end
-
       it "leaves the logger of an appender that was given one of its own" do
-        own      = SemanticLogger::Appender::IO.new(StringIO.new)
-        appender = SemanticLogger::Appender::IO.new(StringIO.new)
+        own             = SemanticLogger::Appender::IO.new(StringIO.new)
+        appender        = SemanticLogger::Appender::IO.new(StringIO.new)
         appender.logger = own
-        SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new(StringIO.new)
+        SemanticLogger.set_internal_logger(io: StringIO.new)
 
         assert_same own, appender.logger
       end
@@ -1288,34 +1362,123 @@ class SemanticLoggerTest < Minitest::Test
       it "takes effect on a synchronous processor started on its own" do
         processor = SemanticLogger::SyncProcessor.new
         output    = StringIO.new
-        SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new(output)
+        SemanticLogger.set_internal_logger(io: output)
 
         processor.logger.warn("Failed to log to appender")
 
         assert_includes output.string, "Failed to log to appender"
       end
 
-      it "wraps a Ruby Logger" do
-        output                         = StringIO.new
-        SemanticLogger.internal_logger = ::Logger.new(output)
+      it "wraps a Ruby Logger, at :warn unless another level is given" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(logger: ::Logger.new(output))
 
         assert_kind_of SemanticLogger::Appender::Wrapper, SemanticLogger.internal_logger
+        SemanticLogger.internal_logger.info("Flushed 200 log messages")
         SemanticLogger.internal_logger.warn("Could not connect")
 
+        refute_includes output.string, "Flushed 200 log messages"
         assert_includes output.string, "Could not connect"
       end
 
-      it "restores the default for nil" do
-        SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new(StringIO.new)
-        SemanticLogger.internal_logger = nil
+      it "restores the default when given no destination" do
+        SemanticLogger.set_internal_logger(io: StringIO.new, level: :trace)
+        SemanticLogger.set_internal_logger
 
         assert_kind_of SemanticLogger::Appender::IO, SemanticLogger.internal_logger
-        assert_equal "SemanticLogger::Processor", SemanticLogger.internal_logger.name
+        assert_equal "SemanticLogger", SemanticLogger.internal_logger.name
         assert_equal :warn, SemanticLogger.internal_logger.level
       end
 
+      it "raises ArgumentError for more than one destination, keeping the internal logger" do
+        internal = SemanticLogger.internal_logger
+
+        error = assert_raises(ArgumentError) do
+          SemanticLogger.set_internal_logger(file_name: "log/semantic_logger.log", io: StringIO.new)
+        end
+
+        assert_includes error.message, "set_internal_logger takes one destination, but was given file_name: and io:"
+        assert_same internal, SemanticLogger.internal_logger
+      end
+
+      it "writes :warn and above for a level of nil" do
+        SemanticLogger.set_internal_logger(io: StringIO.new, level: nil)
+
+        assert_equal :warn, SemanticLogger.internal_logger.level
+      end
+
+      it "closes the log file that it opened, once it is replaced" do
+        Dir.mktmpdir do |dir|
+          SemanticLogger.set_internal_logger(file_name: File.join(dir, "semantic_logger.log"))
+          file = SemanticLogger.internal_logger.instance_variable_get(:@file)
+
+          SemanticLogger.set_internal_logger(io: StringIO.new)
+
+          assert_predicate file, :closed?
+        end
+      end
+
+      it "closes the log file that it opened, once the default is restored" do
+        Dir.mktmpdir do |dir|
+          SemanticLogger.set_internal_logger(file_name: File.join(dir, "semantic_logger.log"))
+          file = SemanticLogger.internal_logger.instance_variable_get(:@file)
+
+          SemanticLogger.set_internal_logger
+
+          assert_predicate file, :closed?
+        end
+      end
+
+      it "leaves open the stream it was given, once it is replaced" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
+
+        SemanticLogger.set_internal_logger(io: StringIO.new)
+
+        refute_predicate output, :closed?
+      end
+
+      it "leaves open the Ruby Logger it was given, once it is replaced" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(logger: ::Logger.new(output))
+
+        SemanticLogger.set_internal_logger(io: StringIO.new)
+
+        refute_predicate output, :closed?
+      end
+
+      [{level: :trace}, {formatter: :json}].each do |options|
+        it "raises ArgumentError for #{options.keys.first}: without a destination, keeping the internal logger" do
+          SemanticLogger.set_internal_logger(io: StringIO.new)
+          internal = SemanticLogger.internal_logger
+
+          error = assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(**options) }
+
+          assert_includes error.message, "without a destination"
+          assert_same internal, SemanticLogger.internal_logger
+        end
+      end
+
+      it "raises ArgumentError for a block without a destination" do
+        assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(&:message) }
+      end
+
       it "raises ArgumentError for a SemanticLogger::Logger" do
-        assert_raises(ArgumentError) { SemanticLogger.internal_logger = SemanticLogger["Test"] }
+        error = assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(logger: SemanticLogger["Test"]) }
+
+        assert_includes error.message, "A SemanticLogger::Logger cannot be the internal logger"
+      end
+
+      it "raises ArgumentError for an appender as logger:, which it would format twice" do
+        error = assert_raises(ArgumentError) do
+          SemanticLogger.set_internal_logger(logger: SemanticLogger::Appender::IO.new(StringIO.new))
+        end
+
+        assert_includes error.message, "not an appender (SemanticLogger::Appender::IO)"
+      end
+
+      it "raises ArgumentError for an appender, which it does not take" do
+        assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(appender: :file) }
       end
     end
 

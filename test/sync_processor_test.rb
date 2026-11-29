@@ -54,10 +54,10 @@ module SemanticLogger
       end
 
       describe ".logger" do
-        it "defaults to a warn level IO appender named after the class" do
+        it "defaults to a warn level IO appender named SemanticLogger" do
           assert_kind_of SemanticLogger::Appender::IO, SemanticLogger::SyncProcessor.logger
           assert_equal :warn, SemanticLogger::SyncProcessor.logger.level
-          assert_equal "SemanticLogger::SyncProcessor", SemanticLogger::SyncProcessor.logger.name
+          assert_equal "SemanticLogger", SemanticLogger::SyncProcessor.logger.name
         end
       end
 

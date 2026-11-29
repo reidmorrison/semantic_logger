@@ -15,7 +15,7 @@ module SemanticLogger
     #
     # A Ruby or Rails logger is wrapped in an appender (see Appender.internal_logger), so .logger
     # returns that appender. The running Processor and every appender follow it, apart from one
-    # given a logger of its own. SemanticLogger.internal_logger= sets it, and SyncProcessor.logger.
+    # given a logger of its own. SemanticLogger.set_internal_logger sets it, and SyncProcessor.logger.
     def self.logger=(logger)
       @logger = Appender.internal_logger(logger)
     end
@@ -27,7 +27,7 @@ module SemanticLogger
       @logger ||=
         begin
           l      = SemanticLogger::Appender::IO.new($stderr, level: :warn)
-          l.name = name
+          l.name = "SemanticLogger"
           l
         end
     end

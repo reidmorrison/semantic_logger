@@ -154,13 +154,17 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `ArgumentError` for nil or an unknown level; `SemanticLogger.call_site?(level)` and
   `SemanticLogger.backtrace?(level)` say whether an entry at the level records its call site or
   captures a backtrace; `SemanticLogger.application_backtrace` returns the backtrace of its caller from
-  its first application frame; and `SemanticLogger.internal_logger=` / `internal_logger` set and return
-  the internal logger, as `SemanticLogger::Processor.logger=` / `.logger` did. See
+  its first application frame; and `SemanticLogger.set_internal_logger` / `internal_logger` set and return
+  the internal logger, as `SemanticLogger::Processor.logger=` / `.logger` did. `set_internal_logger`
+  takes a destination, as `add_appender` does (`file_name:`, `io:`, or a Ruby `Logger` as `logger:`),
+  rather than an appender, and writes `:warn` and above unless given `level:`, whatever
+  `SemanticLogger.default_level` and `SemanticLogger.silence` say. The default internal logger is
+  named `SemanticLogger`, rather than `SemanticLogger::Processor` or `SemanticLogger::SyncProcessor`. See
   [Internal logger](https://logger.reidmorrison.com/config.html#internal-logger).
 
 ### Changed
 
-- `SemanticLogger.internal_logger=`, which v6 adds in place of `SemanticLogger::Processor.logger=`,
+- `SemanticLogger.set_internal_logger`, which v6 adds in place of `SemanticLogger::Processor.logger=`,
   takes effect on the running processor and on the appenders already added, rather than only on the
   appenders added afterwards. An appender given a logger of its own with `appender.logger =` keeps it;
   `nil` follows the internal logger again. The client library of the `:mongodb`, `:elasticsearch`,
