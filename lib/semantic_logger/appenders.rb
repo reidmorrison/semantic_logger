@@ -45,22 +45,23 @@ module SemanticLogger
     # Returns the internal logger that these appenders report to.
     def logger = @logger || (@internal_logger_copy ||= InternalLoggerCopy.new(self.class.name, @source))
 
-    def add(**args, &)
-      appender = SemanticLogger::Appender.factory(**args, &)
+    # Adds the appender for the options of SemanticLogger.add_appender, and returns it, or nil when it
+    # is not added. With `internal_logger:`, Semantic Logger also reports its own problems to the
+    # appender's destination, through a writer of its own (see InternalLogger.declared_options), for
+    # as long as the appender is one of these (see InternalLogger.claim).
+    def add(internal_logger: nil, **args, &)
+      options = InternalLogger.declared_options(internal_logger, **args, &)
+      return add_appender(**args, &) unless options
 
-      stream = appender.respond_to?(:console_stream) && appender.console_stream
-      if stream && console_streams.include?(stream)
-        logger.warn "Ignoring attempt to add a second #{stream} console appender since it " \
-                    "would result in duplicate console output."
-        return
-      end
-
-      self << appender
-      appender
+      added = InternalLogger.claim(self, **options) { add_appender(**args, &) }
+      logger.warn "Ignoring internal_logger: too, since that console appender was not added." unless added
+      added
     end
 
     # The methods of Array that can change which appenders these are. Each builds the source
-    # captures again once it has (see #current_captures).
+    # captures again once it has (see #current_captures), and lets the internal logger know, which
+    # follows an appender added with `internal_logger:` only while it is one of these (see
+    # InternalLogger.members_changed).
     MEMBERSHIP_CHANGES = %i[
       << push append unshift prepend insert concat []= fill replace
       delete delete_at delete_if reject! select! filter! keep_if slice! pop shift clear
@@ -80,6 +81,7 @@ module SemanticLogger
 
         result = super(*args, &block)
         source_captures_changed
+        InternalLogger.members_changed(self)
         result
       end
     end
@@ -288,6 +290,22 @@ module SemanticLogger
     end
 
     private
+
+    # Adds the appender for the options of SemanticLogger.add_appender, other than `internal_logger:`,
+    # and returns it, or nil when it would write to a console stream that another already writes to.
+    def add_appender(**args, &)
+      appender = SemanticLogger::Appender.factory(**args, &)
+
+      stream = appender.respond_to?(:console_stream) && appender.console_stream
+      if stream && console_streams.include?(stream)
+        logger.warn "Ignoring attempt to add a second #{stream} console appender since it " \
+                    "would result in duplicate console output."
+        return
+      end
+
+      self << appender
+      appender
+    end
 
     # Counts the change, then builds the captures at once, so that a Ractor other than the main one
     # captures what the appenders now need before the main Ractor logs again (see

@@ -385,6 +385,20 @@ module SemanticLogger
   #     Proc: Only include log messages where the supplied Proc returns true
   #           The Proc must return true or false.
   #
+  #   internal_logger: [true | Hash]
+  #     Also report Semantic Logger's own problems, such as an appender that fails to write, to this
+  #     appender's destination, with file_name:, io:, or logger: only, for as long as it is added (see
+  #     .set_internal_logger). They are written by a writer of its own, with the appender's file
+  #     options and a formatter built again from the one given, at :warn and above, or the level: of
+  #     a Hash, such as {level: :info}, whatever the appender's level: and filter:. The formatter:
+  #     of that Hash, a Symbol or Hash, is used in place of the appender's, such as {formatter: :default}
+  #     for an appender whose formatter is an object, Proc, or block. The last one set wins:
+  #     .set_internal_logger, or another appender added with it, replaces it.
+  #     Raises ArgumentError with appender: or metric:, with append: false, with a formatter that is
+  #     not a Symbol or Hash unless the Hash gives one, and with a SemanticLogger::Logger or an
+  #     appender as logger:.
+  #     Default: nil
+  #
   # Examples:
   #
   #   # Send all logging output to Standard Out (Screen)
@@ -515,16 +529,6 @@ module SemanticLogger
   # ThreadError there.
   def self.set_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, **file_options, &)
     InternalLogger.set(file_name:, io:, logger:, level:, formatter:, **file_options, &)
-  end
-
-  # Returns [Array<Symbol>] the names of the options that .set_internal_logger takes with file_name:,
-  # apart from level: and formatter:, such as :reopen_period and :permissions. For code that sets the
-  # internal logger from an appender's options, such as rails_semantic_logger, so that it can keep
-  # those that apply:
-  #
-  #   SemanticLogger.set_internal_logger(**options.slice(:file_name, *SemanticLogger.internal_logger_file_options))
-  def self.internal_logger_file_options
-    Appender.internal_file_option_names
   end
 
   # Returns the internal logger (see .set_internal_logger), such as to report a problem in code that

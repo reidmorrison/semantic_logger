@@ -161,11 +161,19 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `SemanticLogger.default_level` and `SemanticLogger.silence` say. The default internal logger is
   named `SemanticLogger`, rather than `SemanticLogger::Processor` or `SemanticLogger::SyncProcessor`. With
   `file_name:` it takes the options of `add_appender(file_name: ...)`, including `permissions:` and
-  `encoding:`, apart from `append:` and `exclusive_lock:` (`SemanticLogger.internal_logger_file_options`
-  returns the names of those it takes), reports its own problems, such as a log file that it cannot open,
+  `encoding:`, apart from `append:` and `exclusive_lock:`, reports its own problems, such as a log file that it cannot open,
   to `$stderr`, and is reopened by
   `SemanticLogger.reopen` and in a forked child. See
   [Internal logger](https://logger.reidmorrison.com/config.html#internal-logger).
+- `SemanticLogger.add_appender(..., internal_logger: true)` also reports Semantic Logger's own problems
+  to the destination of that appender, with `file_name:`, `io:`, or `logger:`, through a writer of its
+  own, at `:warn` and above, or the `level:` of a Hash such as `internal_logger: {level: :info}`, and
+  with the appender's formatter or the `formatter:` of that Hash, for as long as the appender is added,
+  so that nothing needs to call `set_internal_logger`. The last one set wins, by `set_internal_logger`
+  or another appender added with it. It raises `ArgumentError` with `appender:` or `metric:`, with
+  `append: false`, with a formatter that is not a Symbol or Hash unless the Hash gives one, and with a
+  logger returned by `SemanticLogger[...]` or an appender as `logger:`. See
+  [Reporting to an appender's destination](https://logger.reidmorrison.com/config.html#reporting-to-an-appenders-destination).
 
 ### Changed
 
