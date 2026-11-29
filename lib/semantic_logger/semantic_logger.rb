@@ -517,6 +517,16 @@ module SemanticLogger
     InternalLogger.set(file_name:, io:, logger:, level:, formatter:, **file_options, &)
   end
 
+  # Returns [Array<Symbol>] the names of the options that .set_internal_logger takes with file_name:,
+  # apart from level: and formatter:, such as :reopen_period and :permissions. For code that sets the
+  # internal logger from an appender's options, such as rails_semantic_logger, so that it can keep
+  # those that apply:
+  #
+  #   SemanticLogger.set_internal_logger(**options.slice(:file_name, *SemanticLogger.internal_logger_file_options))
+  def self.internal_logger_file_options
+    Appender.internal_file_option_names
+  end
+
   # Returns the internal logger (see .set_internal_logger), such as to report a problem in code that
   # extends Semantic Logger: `SemanticLogger.internal_logger.warn("...")`. In a Ractor other than the
   # main one, the internal logger of that Ractor, which writes to its $stderr. It is a logger named

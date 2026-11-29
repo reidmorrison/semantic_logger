@@ -1577,6 +1577,16 @@ class SemanticLoggerTest < Minitest::Test
           end
         end
 
+        it "names the options it takes, which a file appender's options can be sliced with" do
+          assert_equal %i[retry_count reopen_period reopen_count reopen_size encoding permissions],
+                       SemanticLogger.internal_logger_file_options
+
+          options = {file_name: path, append: false, exclusive_lock: true, level: :info, reopen_count: 5}
+          SemanticLogger.set_internal_logger(**options.slice(:file_name, *SemanticLogger.internal_logger_file_options))
+
+          assert_equal 5, SemanticLogger::Processor.logger.reopen_count
+        end
+
         it "leaves the File defaults for options of nil" do
           SemanticLogger.set_internal_logger(file_name: path, reopen_count: nil, retry_count: nil)
 

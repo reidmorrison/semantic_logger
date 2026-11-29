@@ -161,7 +161,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `SemanticLogger.default_level` and `SemanticLogger.silence` say. The default internal logger is
   named `SemanticLogger`, rather than `SemanticLogger::Processor` or `SemanticLogger::SyncProcessor`. With
   `file_name:` it takes the options of `add_appender(file_name: ...)`, including `permissions:` and
-  `encoding:`, apart from `append:` and `exclusive_lock:`, and is reopened by
+  `encoding:`, apart from `append:` and `exclusive_lock:` (`SemanticLogger.internal_logger_file_options`
+  names them), and is reopened by
   `SemanticLogger.reopen` and in a forked child. See
   [Internal logger](https://logger.reidmorrison.com/config.html#internal-logger).
 

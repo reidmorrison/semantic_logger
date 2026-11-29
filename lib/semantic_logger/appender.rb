@@ -202,6 +202,12 @@ module SemanticLogger
     }.freeze
     private_constant :INTERNAL_FILE_REFUSALS
 
+    # Returns [Array<Symbol>] the names of the options of Appender::File that an internal logger takes with
+    # `file_name:` (see SemanticLogger.internal_logger_file_options): all of them apart from those it refuses.
+    def self.internal_file_option_names
+      SemanticLogger::Appender::File.option_names - INTERNAL_FILE_REFUSALS.keys
+    end
+
     # Raises ArgumentError for an option given with `file_name:` that Appender::File does not take, or that an
     # internal logger refuses (see INTERNAL_FILE_REFUSALS).
     def self.check_internal_file_options(names)
@@ -211,7 +217,7 @@ module SemanticLogger
         raise(ArgumentError, "set_internal_logger does not take #{word_list(reasons)}.")
       end
 
-      accepted = SemanticLogger::Appender::File.option_names - INTERNAL_FILE_REFUSALS.keys
+      accepted = internal_file_option_names
       unknown  = names - accepted
       return if unknown.empty?
 
