@@ -5828,7 +5828,8 @@ rest of Rails.
 The text and JSON formatters use it, including the JSON sent by the HTTP, Elasticsearch HTTP, TCP,
 UDP, Kafka, RabbitMQ, and CloudWatch Logs appenders. Error services, such as Sentry, still receive
 the full backtrace. When none of an exception's frames is your application's, such as one raised
-entirely within a gem, the full backtrace is logged.
+entirely within a gem, every frame is logged, shortened by the same cleaner as in Rails' own log,
+such as `actionpack (8.1.4) lib/action_controller/metal.rb:252`.
 
 A request for a missing route, and the other exceptions that Rails logs without a backtrace when
 none of its frames is your application's (those in `ActionDispatch::ExceptionWrapper.silent_exceptions`),
@@ -6339,6 +6340,38 @@ by default; v6 records every render, query, and job. Turning off the Sidekiq per
 A metric appender, which refuses a formatter in Semantic Logger v6, an appender instance, a logger
 (`logger:`), and an appender named by a Symbol (such as `appender: :syslog`) keep their own default
 formatter, so the last two no longer write colored text.
+
+### Backtraces with no application frames are shortened
+
+An exception with none of your application's frames, such as an
+`ActionController::InvalidAuthenticityToken` raised by Rails' own callbacks, now logs the framework's
+frames shortened by `Rails.backtrace_cleaner`, as in Rails' own log, such as
+`actionpack (8.1.4) lib/...`, rather than every frame with its absolute path. See
+[Cleaning exception backtraces](#cleaning-exception-backtraces).
+
+`SemanticLogger.backtrace_cleaner` is now a `RailsSemanticLogger::BacktraceCleaner` that wraps
+`Rails.backtrace_cleaner`, and has only `#clean`. Add silencers and filters to
+`Rails.backtrace_cleaner`, as `config/initializers/backtrace_silencers.rb` does: a call such as
+`SemanticLogger.backtrace_cleaner.add_silencer { ... }` now raises `NoMethodError`.
+
+### Other log output changes
+
+Each of these makes the text log match Rails' own. Update a log search or alert that matches the old
+text.
+
+* Active Job: a job is performed `from` its queue, as in
+  `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms`, where it said `to`, and the
+  `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming` and step messages no longer
+  name the queue.
+* Active Job's `arguments` and Action Mailer's `args` are JSON on one line, such as `[7]`, rather than
+  pretty-printed across several lines. Active Job's `scheduled_at` is to the nanosecond, as Active Job
+  serializes it.
+* Action Mailer: a field that the event does not have, such as the `subject` of the
+  `processed outbound mail` entry, is left out rather than logged as `nil`.
+* Action Controller: the fragment cache entries name the expanded key, such as
+  `Read fragment views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
+  entry of an action that raised no longer has `exception_object` in its payload: the exception is
+  logged on its own entry when `ActionDispatch::DebugExceptions` renders it.
 
 ---
 
