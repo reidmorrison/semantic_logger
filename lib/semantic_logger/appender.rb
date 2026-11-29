@@ -260,7 +260,7 @@ module SemanticLogger
       if logger.is_a?(Subscriber)
         # A Wrapper would format each report twice: once for the appender it wraps, which formats it again.
         raise(ArgumentError,
-              "set_internal_logger takes a Ruby or Rails Logger as logger:, not an appender (#{logger.class}). " \
+              "The internal logger takes a Ruby or Rails Logger as logger:, not an appender (#{logger.class}). " \
               "Give its destination as file_name: or io: instead.")
       end
       given.first

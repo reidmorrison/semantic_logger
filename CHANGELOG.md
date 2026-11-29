@@ -167,10 +167,12 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   [Internal logger](https://logger.reidmorrison.com/config.html#internal-logger).
 - `SemanticLogger.add_appender(..., internal_logger: true)` also reports Semantic Logger's own problems
   to the destination of that appender, with `file_name:`, `io:`, or `logger:`, through a writer of its
-  own, at `:warn` and above, or the `level:` of a Hash such as `internal_logger: {level: :info}`, for as
-  long as the appender is added, so that nothing needs to call `set_internal_logger`. It raises
-  `ArgumentError` with `appender:` or `metric:`, with a formatter that is not a Symbol or Hash, and for a
-  second appender while the first is added. See
+  own, at `:warn` and above, or the `level:` of a Hash such as `internal_logger: {level: :info}`, and
+  with the appender's formatter or the `formatter:` of that Hash, for as long as the appender is added,
+  so that nothing needs to call `set_internal_logger`. The last one set wins, by `set_internal_logger`
+  or another appender added with it. It raises `ArgumentError` with `appender:` or `metric:`, with
+  `append: false`, with a formatter that is not a Symbol or Hash unless the Hash gives one, and with a
+  logger returned by `SemanticLogger[...]` or an appender as `logger:`. See
   [Reporting to an appender's destination](https://logger.reidmorrison.com/config.html#reporting-to-an-appenders-destination).
 
 ### Changed

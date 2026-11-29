@@ -390,9 +390,13 @@ module SemanticLogger
   #     appender's destination, with file_name:, io:, or logger: only, for as long as it is added (see
   #     .set_internal_logger). They are written by a writer of its own, with the appender's file
   #     options and a formatter built again from the one given, at :warn and above, or the level: of
-  #     a Hash, such as {level: :info}, whatever the appender's level: and filter:.
-  #     Raises ArgumentError with appender: or metric:, with a formatter that is not a Symbol or Hash,
-  #     and when another appender added with it is still added.
+  #     a Hash, such as {level: :info}, whatever the appender's level: and filter:. The formatter:
+  #     of that Hash, a Symbol or Hash, is used in place of the appender's, such as {formatter: :default}
+  #     for an appender whose formatter is an object, Proc, or block. The last one set wins:
+  #     .set_internal_logger, or another appender added with it, replaces it.
+  #     Raises ArgumentError with appender: or metric:, with append: false, with a formatter that is
+  #     not a Symbol or Hash unless the Hash gives one, and with a SemanticLogger::Logger or an
+  #     appender as logger:.
   #     Default: nil
   #
   # Examples:

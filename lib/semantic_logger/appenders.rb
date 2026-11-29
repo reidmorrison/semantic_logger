@@ -53,7 +53,9 @@ module SemanticLogger
       options = InternalLogger.declared_options(internal_logger, **args, &)
       return add_appender(**args, &) unless options
 
-      InternalLogger.claim(self, **options) { add_appender(**args, &) }
+      added = InternalLogger.claim(self, **options) { add_appender(**args, &) }
+      logger.warn "Ignoring internal_logger: too, since that console appender was not added." unless added
+      added
     end
 
     # The methods of Array that can change which appenders these are. Each builds the source
