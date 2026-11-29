@@ -3,8 +3,8 @@ layout: default
 title: Upgrading
 description: >-
   Version-by-version upgrade notes for Semantic Logger, from v4.0 through the
-  v5.4 deprecations of the TCP options that v6 does not take and of the
-  positional class of semantic_logger_events.
+  v5.4 deprecations of the TCP options that v6 does not take, the positional
+  class of semantic_logger_events, and the benchmark_* methods.
 ---
 
 
