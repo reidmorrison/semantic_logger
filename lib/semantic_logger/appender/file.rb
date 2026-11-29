@@ -1,4 +1,5 @@
 require "date"
+require "fileutils"
 # File appender
 #
 #   Writes log messages to a file or open iostream
@@ -37,6 +38,10 @@ module SemanticLogger
       #   file_name [String]
       #     Name of the file to write to.
       #     One that names a directory raises IOError, whether or not permissions: is given.
+      #     The directory of the log file is created when it is missing, each time the file is opened, once the
+      #     format directives below are applied, so that "log/%Y/app.log" writes to log/2026/app.log, and to
+      #     log/2027/app.log once it is reopened in 2027. New directories get the permissions of the process
+      #     umask, even with permissions:, which applies only to the log file itself.
       #
       #     File name format directives:
       #       %p - Process Id
@@ -208,7 +213,7 @@ module SemanticLogger
 
         options = ::File::WRONLY | ::File::CREAT
         options |= ::File::APPEND if append
-        @file = permissions ? open_with_permissions(options) : ::File.open(current_file_name, options)
+        @file = permissions ? open_with_permissions(options) : open_file(options)
         return unless @file
 
         # Force all log entries to write immediately without buffering
@@ -288,6 +293,7 @@ module SemanticLogger
       # reopened, on a rotation, a fork, or a write retry, it stops writing and reports why (see
       # #refused) until the file is fixed (see #refused_retry_due?).
       def open_with_permissions(options)
+        create_directory
         file   = ::File.open(current_file_name, options | SECURE_OPEN_FLAGS, permissions)
         reason = permissions_refusal(file)
         if reason
@@ -301,6 +307,18 @@ module SemanticLogger
       rescue SystemCallError => e
         close_quietly(file)
         refuse(open_refusal(e), e)
+      end
+
+      # Opens the log file, following symbolic links the way Ruby's own Logger does. A file that cannot
+      # be opened, or whose directory cannot be created, raises a SystemCallError.
+      def open_file(options)
+        create_directory
+        ::File.open(current_file_name, options)
+      end
+
+      # Creates the directory of the log file, and any missing above it, when it does not exist.
+      def create_directory
+        FileUtils.mkdir_p(::File.dirname(current_file_name))
       end
 
       # Records why the log file is refused, and returns nil.

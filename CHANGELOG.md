@@ -169,6 +169,11 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Changed
 
+- The file appender creates the directory of its log file when it is missing, along with any missing
+  above it, each time it opens the file, once the directives in `file_name:` are replaced, so that
+  `log/%Y/app.log` writes to a new directory each year. Previously a missing directory raised
+  `Errno::ENOENT` (with `permissions:`, `IOError`). New directories get the permissions of the process
+  umask.
 - The file appender raises `IOError`, rather than `ArgumentError`, for a `file_name:` that is a
   directory, whether or not `permissions:` is given, since it is a problem of the file system rather
   than of the options. With `permissions:` the message now says that it is a directory.

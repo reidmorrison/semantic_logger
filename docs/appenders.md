@@ -154,6 +154,12 @@ SemanticLogger.add_appender(file_name: "development.log", formatter: :json)
 The file is opened when the appender is added, so a bad path or insufficient permissions raise
 immediately from `add_appender` instead of failing later on the logging thread.
 
+A missing directory is created, along with any missing above it, each time the file is opened, once
+the directives in the file name, such as `%Y` for the year or `%p` for the process id, are replaced.
+So `file_name: "log/%Y/app.log"` writes to `log/2026/app.log`, and to `log/2027/app.log` once the
+file is reopened in 2027, for example with `reopen_period: "1d"`. New directories get the permissions of the process umask, even with
+`permissions:`, which applies only to the log file.
+
 For performance the log file is not re-opened on every call, so rotate it with a copy-truncate
 operation rather than deleting the file. See [Log rotation](operations.html#log-rotation).
 

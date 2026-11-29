@@ -529,8 +529,20 @@ directory is a problem of the file system, not of the options given, so it now r
 that cannot be opened with `permissions:` raises. `ArgumentError` is still raised for options that
 are wrong, such as a `file_name:` that is not a non-empty String. Rescue `IOError` rather than
 `ArgumentError` where you handle a log file name that is a directory. Other log files that cannot be
-opened still raise as before: without `permissions:` a `SystemCallError`, such as `Errno::ENOENT` for
-a missing directory, and with it an `IOError`.
+opened still raise as before: without `permissions:` a `SystemCallError`, such as `Errno::EACCES` for
+a directory it may not write to, and with it an `IOError`.
+
+#### The file appender creates a missing log directory
+
+`add_appender(file_name: ...)`, and `SemanticLogger.set_internal_logger(file_name: ...)`, create the
+directory of the log file when it is missing, along with any missing above it, rather than raising
+`Errno::ENOENT` (with `permissions:`, `IOError`). It is created each time the file is opened, once the
+directives in the name are replaced, so a name such as `log/%Y/app.log` writes to a new directory
+each year, and a directory removed while the application runs is created again when the file is
+next reopened. New directories get the permissions of the process umask. If you relied on a missing
+directory raising, for example to catch a mistyped path, check that the directory exists before
+adding the appender. A directory that cannot be created, such as one whose name a file already has,
+raises as a file that cannot be opened does.
 
 #### Rails Semantic Logger
 
