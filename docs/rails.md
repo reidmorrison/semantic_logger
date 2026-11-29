@@ -1183,8 +1183,9 @@ existing application:
 * In each environment file that declares no appenders, unless `config/application.rb` declares them,
   it writes an appenders block with today's defaults, the log file at
   `RailsSemanticLogger.default_log_file_name(config)`: `config.paths["log"].first`, with each `%` of
-  `config.root` doubled, since Semantic Logger reads a `%` in a file name as a format directive, so
-  that an application under a directory such as `my%20app` still finds its log file.
+  `config.root` doubled, so that an application under a directory such as `my%20app` boots and logs
+  to that file, since Semantic Logger reads a `%` in a file name as a format directive. A directive
+  in the log path itself, such as `config.paths["log"] = "log/app-%p.log"`, still expands.
   The deployed environments also get commented-out alternatives: JSON on standard out for a
   container, or text on standard out with the logs and metrics over OTLP to a Collector. Since
   declarations from every file add up, it writes no environment blocks at all when `config/application.rb` declares appenders.
