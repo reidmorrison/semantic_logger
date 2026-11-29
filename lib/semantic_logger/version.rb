@@ -1,3 +1,3 @@
 module SemanticLogger
-  VERSION = "5.4.0".freeze
+  VERSION = "6.0.0".freeze
 end

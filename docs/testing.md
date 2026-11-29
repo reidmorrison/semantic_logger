@@ -43,6 +43,11 @@ messages = semantic_logger_events do
 end
 ~~~
 
+The events are captured in place of the appenders, so the captures of the appenders (see
+[Capturing what the logging thread knows](config.html#capturing-what-the-logging-thread-knows)), such
+as the current trace, or the Sentry scope, are not taken. Each event at `:error` and above has the
+backtrace of the code that logged it.
+
 By default it captures events from every class. To capture only the events from one class, pass that
 class as `klass:`:
 
@@ -117,8 +122,8 @@ test. The available checks are:
 | `context` | Named contexts captured with the entry. |
 | `time` | When the entry was created. |
 | `duration` | Duration of a measure call, in milliseconds. |
-| `backtrace` | The captured backtrace, if any. |
-| `call_site` | Where the entry was logged, a `SemanticLogger::CallSite`, when `SemanticLogger.call_site_level` is set. |
+| `backtrace` | The backtrace, if any: the one the log call supplied, or the one captured for each entry at `:error` and above. |
+| `call_site` | Where the entry was logged, a `SemanticLogger::CallSite`, when the level is at or above `SemanticLogger.call_site_level`, or the log call supplied one. |
 | `thread_name` | Name of the thread that logged the entry, or its object id when the thread has no name. |
 
 ### Match part of a message or payload
@@ -277,6 +282,31 @@ expect { ApiClient.new.call }.to(
 )
 ~~~
 
+## Metrics
+
+The same helpers capture the metric calls (`increment`, `time`, `record`, and the `metric:` of log
+and `measure_*` calls) as they are made, whether or not a metric appender is present, and whatever
+the log level. While they capture, `collecting_metrics?` answers `true` on the logger they capture
+from: every logger, or the one of the class given as `klass:`.
+`semantic_logger_metrics` and `assert_metric` for Minitest:
+
+~~~ruby
+metrics = semantic_logger_metrics { Signup.new.call(user) }
+assert_metric(metrics, name: "users.signup", kind: :counter, value: 1)
+assert_metric(metrics, name: "supplier.add_user", kind: :histogram, unit: "s", value: Float)
+~~~
+
+`capture_semantic_logger_metrics`, `a_semantic_logger_metric`, `be_a_semantic_logger_metric`, and
+`record_semantic_logger_metric` for RSpec:
+
+~~~ruby
+expect { Signup.new.call(user) }.to(
+  record_semantic_logger_metric(name: "users.signup", kind: :counter, value: 1)
+)
+~~~
+
+See [Test metrics](metrics.html#test-metrics) for the details.
+
 ## Other test frameworks
 
 The same approach works anywhere: replace the logger with a
@@ -304,7 +334,8 @@ SemanticLogger::Logger.stub(:processor, logger) do
 end
 ~~~
 
-Either way, the captured events are available as `logger.events`.
+Either way, the captured events are available as `logger.events`, and the metric calls as
+`logger.metric_events`.
 
 If you add helper methods for another framework like the Minitest ones, a pull request would be
 welcome.

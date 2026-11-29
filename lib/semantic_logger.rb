@@ -14,6 +14,8 @@ require "semantic_logger/backtrace_cleaning"
 require "semantic_logger/redactor"
 require "semantic_logger/call_site"
 require "semantic_logger/log"
+require "semantic_logger/internal_logger_copy"
+require "semantic_logger/source_captures"
 require "semantic_logger/subscriber"
 require "semantic_logger/loggable"
 require "semantic_logger/concerns/compatibility"
@@ -22,9 +24,11 @@ require "semantic_logger/appenders"
 require "semantic_logger/queue_processor"
 require "semantic_logger/processor"
 require "semantic_logger/sync_processor"
+require "semantic_logger/internal_logger"
 require "semantic_logger/logger"
 require "semantic_logger/debug_as_trace_logger"
 require "semantic_logger/semantic_logger"
+require "semantic_logger/metric/collector"
 
 # Logging from Ractors other than the main one (experimental), on Ruby 4.0 and later.
 if SemanticLogger::RactorSupport.enabled?
@@ -36,10 +40,10 @@ end
 # Automatically reopen appenders in the child process after a fork.
 # Enabled by default; opt out with `SemanticLogger.reopen_on_fork = false`.
 # Skipped on platforms without `Process._fork` (e.g. JRuby), which cannot fork.
-if Process.respond_to?(:_fork)
-  require "semantic_logger/core_ext/process"
-  Process.singleton_class.prepend(SemanticLogger::CoreExt::Process)
-end
+# Loaded on every platform, since it also answers whether this process is a daemon (see
+# SemanticLogger::CoreExt::Process.daemon?).
+require "semantic_logger/core_ext/process"
+Process.singleton_class.prepend(SemanticLogger::CoreExt::Process) if Process.respond_to?(:_fork)
 
 # json 2.8.0 through 3.0.x warn about each binary String they write as UTF-8. Drop that warning
 # when it comes from Semantic Logger serializing log data, which it writes the same way with

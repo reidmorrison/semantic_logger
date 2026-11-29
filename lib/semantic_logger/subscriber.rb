@@ -2,24 +2,67 @@
 # logger that the processor builds on first use, which can be in a signal trap, where Ruby does not
 # allow a require.
 require "semantic_logger/formatters/default"
+# Loaded now too, since the formatters that write the trace return its capture (see #source_captures),
+# which the appenders build again once one is added, which can be in a signal trap too.
+require "semantic_logger/otlp/trace_context"
 
 # Abstract Subscriber
 #
 #   Abstract base class for all appenders.
 module SemanticLogger
   class Subscriber < SemanticLogger::Base
+    # No source capture (see #source_captures).
+    NO_SOURCE_CAPTURES = [].freeze
+    private_constant :NO_SOURCE_CAPTURES
+
     # Every appender has its own formatter
     attr_reader :formatter
-    attr_writer :application, :environment, :host, :logger, :metrics
+    attr_writer :application, :environment, :host, :metrics
 
     # A subscriber should implement flush if it can.
     def flush
       # NOOP
     end
 
-    # A subscriber should implement close if it can.
+    # A subscriber should implement close if it can, and call super.
     def close
-      # NOOP
+      nil
+    end
+
+    # Returns [Array<#call>] the objects to call with each log entry that this appender writes, on the
+    # thread that logged it, before it is handed to the thread that writes it: to keep on the entry
+    # what only that thread can read, such as the current span or a client's scope, with
+    # `log.capture(key, value)`, for this appender to read with `log.captured(key)` (see
+    # Log#capture), or a backtrace with `log.capture_backtrace!`. By default those of the formatter,
+    # when it answers #source_captures (see Formatters::Base#source_captures), other than this
+    # appender itself, when it formats its own entries with #call.
+    #
+    # The appenders that are added run them (see Appenders#capture): each capture once for each entry,
+    # however many appenders return it, so return the same object each time, such as a constant, and
+    # only for an entry that one of them writes at its level (see #writes_level?). The capture decides
+    # anything more, such as to take a backtrace only for an entry without an exception. Keep them
+    # fast, since they run in every log call of the application.
+    #
+    # An appender whose captures can change after it was added, other than by #formatter=, calls
+    # SourceCaptures.changed afterwards.
+    #
+    # Example:
+    #   CAPTURE = ->(log) { log.capture(:my_service, MyService.current_context) }
+    #
+    #   def source_captures = [*super, CAPTURE]
+    def source_captures
+      current = formatter
+      return NO_SOURCE_CAPTURES if current.equal?(self) || !current.respond_to?(:source_captures)
+
+      current.source_captures
+    end
+
+    # Returns [true|false] whether this appender's level lets it write the log entry, and, for a
+    # metric-only entry, whether it writes those, as #should_log? decides, its filter aside, which
+    # runs on the thread that writes it. Its source captures run for such an entry (see
+    # #source_captures).
+    def writes_level?(log)
+      meets_log_level?(log) && (!log.metric_only? || metrics?)
     end
 
     # Method called to log an event
@@ -49,16 +92,25 @@ module SemanticLogger
 
     # Give each appender its own logger for logging.
     # For example trace messages sent to services or errors when something fails.
+    #
+    # Unless one was set with #logger=, it is a copy of the internal logger named after the appender,
+    # which writes through the internal logger, following it when it is replaced (see
+    # SemanticLogger.set_internal_logger).
     def logger
-      @logger ||=
-        begin
-          logger      = SemanticLogger::Processor.logger.clone
-          logger.name = self.class.name
-          logger
-        end
+      @logger || (@internal_logger_copy ||= InternalLoggerCopy.new(self.class.name, Processor))
+    end
+
+    # Sets the logger of this appender, in place of the copy of the internal logger, or nil to follow
+    # the internal logger again. So does the copy that #logger returns, such as one saved to be set
+    # back.
+    def logger=(logger)
+      @logger = logger.nil? || logger.equal?(@internal_logger_copy) ? nil : logger
     end
 
     # Set the formatter from Symbol|Hash|Block
+    #
+    # The appenders then build their source captures again, since this appender's are by default
+    # those of its formatter (see #source_captures).
     def formatter=(formatter)
       @formatter =
         if formatter.nil?
@@ -66,11 +118,34 @@ module SemanticLogger
         else
           Formatters.factory(formatter)
         end
+      SourceCaptures.changed
     end
 
     # Whether this log entry meets the criteria to be logged by this appender.
     def should_log?(log)
       super && (log.metric_only? ? metrics? : true)
+    end
+
+    # Returns [Numeric|nil] the seconds between the snapshots of metrics that this appender writes, for
+    # a metric appender (see Metric::Snapshots), which is given them (see Appenders#log_metrics).
+    # Nil for any other appender, which is never given one.
+    def metrics_interval
+      nil
+    end
+
+    # Returns [true|false] whether this appender writes Semantic Logger's own metrics (see
+    # Metric::InternalMetrics), which only a metric appender added with `internal_metrics: true` does
+    # (see Metric::Snapshots).
+    def internal_metrics?
+      false
+    end
+
+    # Returns [Hash|nil] the cumulative counts of the log entries that this appender's own queue has
+    # finished with (see Appender::Async#queue_log_counts), or nil for an appender without a queue of its own,
+    # which the main queue writes to. Read for Semantic Logger's own metrics (see
+    # Metric::InternalMetrics).
+    def queue_log_counts
+      nil
     end
 
     # The console stream this appender writes to, if any.
@@ -302,10 +377,10 @@ module SemanticLogger
     end
 
     # Returns [Hash] a copy of the supplied options, with a copy of each Hash among them, such as ssl:, for an
-    # appender to add its own settings to, or to give to a client it builds, which may change them:
-    # Net::TCPClient takes handshake_timeout: out of the ssl: Hash it is given. An appender never changes
-    # the Hashes it is given, which belong to the application: they can be frozen, or shared with another
-    # appender, and the next client the appender builds, such as after a reopen, needs them as they were.
+    # appender to add its own settings to, or to give to a client it builds, which may change them. An
+    # appender never changes the Hashes it is given, which belong to the application: they can be frozen, or
+    # shared with another appender, and the next client the appender builds, such as after a reopen, needs
+    # them as they were.
     def copy_options(options)
       options.transform_values { |value| value.is_a?(Hash) ? value.dup : value }
     end
@@ -365,25 +440,6 @@ module SemanticLogger
     # Whether to log metric only entries with this subscriber
     def metrics?
       @metrics
-    end
-
-    # The default of the `metrics` option of the appenders that call #deprecated_metrics_default, so that it can tell
-    # an option that is not supplied from an explicit nil, which keeps meaning false. Remove in v6, with that method.
-    METRICS_NOT_SUPPLIED = Utils.make_shareable(Object.new.freeze)
-    private_constant :METRICS_NOT_SUPPLIED
-
-    # Returns [true|false|nil] the `metrics` option of an appender that sends metric-only entries unless told
-    # otherwise: true when it is not supplied, see METRICS_NOT_SUPPLIED, with a deprecation warning, since v6 leaves
-    # them out by default, as the other log appenders do, otherwise the option as it was supplied. Remove in v6, with
-    # the METRICS_NOT_SUPPLIED default of the appenders that call it.
-    def deprecated_metrics_default(metrics, appender)
-      return metrics unless METRICS_NOT_SUPPLIED.equal?(metrics)
-
-      Deprecation.warn(
-        "The #{appender.inspect} appender sends metric-only entries by default, which changes in v6. " \
-        "Add it with metrics: true to keep sending them, or metrics: false to leave them out."
-      )
-      true
     end
   end
 end

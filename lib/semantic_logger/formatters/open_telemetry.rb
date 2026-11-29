@@ -105,16 +105,26 @@ module SemanticLogger
       # the entry's own attributes with its source.
       def add_logged(attributes, prefix, hash)
         hash.each_pair do |key, value|
-          name = Utils.encode_utf8_string(key.to_s)
-          name = prefix + name if ENTRY_ATTRIBUTES.key?(name) || name.start_with?(DIMENSIONS_PREFIX)
-          add(attributes, name, value)
+          add(attributes, logged_name(prefix, Utils.encode_utf8_string(key.to_s)), value)
         end
       end
 
+      # Returns [String] the attribute name of a named tags or payload key, prefixed with its source when it
+      # is named like one of the entry's own attributes, so that it never replaces one.
+      def logged_name(prefix, name)
+        entry_attribute?(name) || name.start_with?(DIMENSIONS_PREFIX) ? prefix + name : name
+      end
+
+      # Whether the formatter writes an attribute of the entry itself of that name (see ENTRY_ATTRIBUTES),
+      # so that a payload or named tag key of that name is prefixed with its source.
+      def entry_attribute?(name)
+        ENTRY_ATTRIBUTES.key?(name)
+      end
+
       def add_entry(attributes)
-        add(attributes, NAME, log.name)
+        add(attributes, NAME, log.name) if entry_attribute?(NAME)
         add(attributes, THREAD_NAME, log.thread_name)
-        add(attributes, PROCESS_PID, pid)
+        add(attributes, PROCESS_PID, pid) if entry_attribute?(PROCESS_PID)
 
         add_code(attributes)
 
@@ -134,16 +144,15 @@ module SemanticLogger
         end
       end
 
-      # Where the entry was logged: its call site, or else the first line of the backtrace it captured.
-      # Not the logged exception's backtrace, whose location is in its stacktrace.
+      # Where the entry was logged (see Log#file_name_and_line). Not the logged exception's backtrace,
+      # whose location is in its stacktrace.
       def add_code(attributes)
-        call_site  = log.call_site
-        file, line = call_site ? call_site.file_name_and_line : log.extract_file_and_line(log.backtrace)
+        file, line = log.file_name_and_line(from_exception: false)
         return unless file
 
         add(attributes, CODE_FILE_PATH, file)
         add(attributes, CODE_LINE_NUMBER, line)
-        add(attributes, CODE_FUNCTION_NAME, call_site&.label)
+        add(attributes, CODE_FUNCTION_NAME, log.call_site&.label)
       end
 
       # The logged exception, with the backtrace of each exception that caused it in its stacktrace.

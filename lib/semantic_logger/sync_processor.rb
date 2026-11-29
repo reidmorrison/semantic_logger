@@ -1,3 +1,5 @@
+require "semantic_logger/metric/processor_methods"
+
 module SemanticLogger
   # The SyncProcessor performs logging in the current thread.
   #
@@ -11,6 +13,8 @@ module SemanticLogger
   # TRAP_WAIT_SECONDS (see #outside_trap). Neither ever runs on the trap's thread, so that an appender
   # can lock a Mutex of its own as it writes, flushes, closes, or reopens, as a Ruby Logger does.
   class SyncProcessor
+    include Metric::ProcessorMethods
+
     # Seconds that a call other than a log call, such as a flush or a reopen, waits in a signal trap
     # for the thread that runs it. It may need a lock that the thread the trap interrupted holds.
     TRAP_WAIT_SECONDS = 1
@@ -22,15 +26,39 @@ module SemanticLogger
     # Add an appender. In a signal trap, as for #flush, which returns nil instead of the appender when
     # it is not added in time. SemanticLogger.add_appender adds to the appenders directly instead.
     def add(**args, &block)
-      synchronize { @appenders.add(**args, &block) }
+      appender = synchronize { @appenders.add(**args, &block) }
+      Metric.collector.start if appender&.metrics_interval
+      appender
     end
 
-    # Logs on the calling thread, which belongs to the application, so a stack overflow while
-    # writing (see Appenders#log) is reported rather than raised from the log call.
+    # Gives the snapshot of metrics to the metric appenders on the calling thread (see
+    # Appenders#log_metrics), or, in a signal trap, as for #log, just after, on another thread.
+    def log_metrics(snapshot)
+      logged = exclusively { @appenders.log_metrics(snapshot) }
+      return logged unless logged.equal?(TRAPPED)
+
+      defer { @appenders.log_metrics(snapshot) }
+      true
+    rescue SystemStackError => e
+      @appenders.logger.error("Failed to write metrics: the stack overflowed", e)
+      false
+    end
+
+    # Runs the source captures of the appenders on the calling thread, which logged the entry (see
+    # Appenders#current_captures), then writes it (see #log_captured).
+    def log(log)
+      @captures.capture(log)
+      log_captured(log)
+    end
+
+    # Logs an entry whose source captures already ran on the thread that logged it, such as one
+    # logged in a Ractor other than the main one (see RactorReceiver), on the calling thread, which
+    # belongs to the application, so a stack overflow while writing (see Appenders#log) is reported
+    # rather than raised from the log call.
     #
     # In a signal trap, the entry is written just after, by another thread, before any entry logged
     # after the trap, and the trap returns without waiting for it (see #defer).
-    def log(log)
+    def log_captured(log)
       logged = exclusively { write(log) }
       return logged unless logged.equal?(TRAPPED)
 
@@ -39,6 +67,28 @@ module SemanticLogger
     rescue SystemStackError => e
       @appenders.logger.error("Failed to log a message: the stack overflowed", e)
       false
+    end
+
+    # Log the entries, in order, without waiting for another thread to leave this processor, for an
+    # appender that logs as it writes, or as it is flushed, such as Metric::Summary. On the thread
+    # inside this processor, such as one writing to or flushing that appender, it logs them at once, as
+    # #log does, since the monitor lets it in again. Any other thread, such as the worker thread of that
+    # appender added with async: true, does not wait for the monitor, whose holder may be waiting for
+    # that thread, to flush it: the entries are left with the pending calls, which are written in order
+    # by whoever next enters the monitor, by a flush under way (see #flush), or by the thread holding it
+    # as it leaves (see #defer). Either way, it counts them as logged aside, inside the monitor, so
+    # that a flush under way flushes the appenders again (see #flush). Returns true.
+    def log_aside(logs)
+      if @monitor.mon_owned?
+        @aside_count += 1
+        logs.each { |log| log(log) }
+      else
+        defer do
+          @aside_count += 1
+          logs.each { |log| write(log) }
+        end
+      end
+      true
     end
 
     # Returns [Hash] operational statistics for the logging pipeline.
@@ -51,13 +101,27 @@ module SemanticLogger
       stats.equal?(TRAPPED) ? statistics : stats
     end
 
+    # Returns [Hash] the cumulative counts of the log entries written since startup: processed:, and
+    # dropped:, always 0, as for #stats. Never enters the monitor. Read for Semantic Logger's own
+    # metrics (see Metric::InternalMetrics).
+    def queue_log_counts
+      {processed: @processed_count, dropped: 0}
+    end
+
     # Flush the appenders. In a signal trap, a thread that the trap starts flushes them, after the
     # entries logged in the trap before, and the trap waits for it, at most TRAP_WAIT_SECONDS, then
     # returns its result, or raises what it raised. When it has not finished by then, such as when the
     # trap interrupted a call inside this processor, which cannot return before the trap does, it
     # returns nil and the flush runs just after.
+    #
+    # Once the appenders are flushed, when log entries were logged aside meanwhile, such as those that
+    # an appender logs as it is flushed (see #log_aside), they are flushed again, up to
+    # QueueProcessor::Aside::FLUSHES times, as the worker thread of a queue processor does, so that a
+    # flush, such as the flush at exit, flushes those too. Any other entry written meanwhile, such as
+    # one that an appender logs as it is flushed with a logger, does not flush them again. Returns the
+    # result of the last flush of the appenders.
     def flush
-      synchronize { @appenders.flush }
+      synchronize { flush_appenders }
     end
 
     # Close the appenders, as for #flush in a signal trap.
@@ -122,12 +186,7 @@ module SemanticLogger
     #   For example when an appender is not working etc..
     #   By default logs to $stderr
     def self.logger
-      @logger ||=
-        begin
-          l      = SemanticLogger::Appender::IO.new($stderr, level: :warn)
-          l.name = name
-          l
-        end
+      @logger ||= Appender.default_internal_logger
     end
 
     attr_reader :appenders
@@ -140,8 +199,10 @@ module SemanticLogger
 
     def initialize(appenders = nil)
       @monitor         = Monitor.new
-      @appenders       = appenders || Appenders.new(self.class.logger.dup)
+      @appenders       = appenders || Appenders.new(source: self.class)
+      @captures        = @appenders.current_captures
       @processed_count = 0
+      @aside_count     = 0
       @pending         = Thread::Queue.new
       @runner          = nil
       @pid             = Process.pid
@@ -267,6 +328,22 @@ module SemanticLogger
     def write(log)
       @processed_count += 1
       @appenders.log(log)
+    end
+
+    # Flush the appenders, then, while log entries were logged aside as they were flushed, or left
+    # pending meanwhile by another thread (see #log_aside), which are written first, flush them again,
+    # up to QueueProcessor::Aside::FLUSHES times. Called inside the monitor.
+    def flush_appenders
+      aside   = @aside_count
+      flushed = @appenders.flush
+      QueueProcessor::Aside::FLUSHES.times do
+        run_pending
+        break if @aside_count == aside
+
+        aside   = @aside_count
+        flushed = @appenders.flush
+      end
+      flushed
     end
 
     # Returns [Integer] the number of calls left pending by signal traps in this process. In a forked

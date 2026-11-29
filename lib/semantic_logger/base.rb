@@ -52,8 +52,7 @@ module SemanticLogger
     end
 
     # Implement the log level calls
-    #   logger.debug(message, exception=nil, &block)
-    #   logger.debug(message, field: value, ..., &block)
+    #   logger.debug(message, hash|exception=nil, &block)
     #
     # Implement the log level query
     #   logger.debug?
@@ -67,13 +66,11 @@ module SemanticLogger
     #
     #   payload
     #     [Hash|Exception] Optional hash payload or an exception to be logged
-    #     Its keys can also be log arguments (duration, metric, exception, ...), so a Hash
-    #     the caller did not write out itself belongs in `payload:` (see docs/security.md).
     #     Default: nil
     #
     #   exception
     #     [Exception] Optional exception to be logged
-    #     Kept for compatibility: to log an exception with a payload, pass it as `exception:`
+    #     Allows both an exception and a payload to be logged
     #     Default: nil
     #
     # Examples:
@@ -104,6 +101,8 @@ module SemanticLogger
             log_internal(:#{level}, #{index}, message, payload, exception, &block)
             true
           else
+            # Records its metric, when it has one (see #record_metric_below_level).
+            record_metric_below_level(message, payload, exception)
             false
           end
         end
@@ -112,20 +111,20 @@ module SemanticLogger
           level_index <= #{index}
         end
 
-        def measure_#{level}(message, params = {}, &block)
+        # no_params: whether params was left out, so that below the level, a call without params
+        # checks only whether its message is a Hash of options that could carry a metric.
+        #
+        # Below the level, the metric is recorded only when the options have a metric: value before
+        # the call; one that the block adds to them is not, so that a call without one never times
+        # its block.
+        def measure_#{level}(message, params = (no_params = true; {}), &block)
           if level_index <= #{index}
             measure_internal(:#{level}, #{index}, message, params, &block)
-          else
-            block.call(params) if block
+          elsif no_params ? message.is_a?(Hash) : params.is_a?(Hash) && (params.key?(:metric) || message.is_a?(Hash))
+            measure_below_level(message, params, &block)
+          elsif block
+            block.call(params)
           end
-        end
-
-        # Deprecated: use measure_#{level}, which takes the same arguments. Removed in v6.
-        def benchmark_#{level}(message, params = {}, &block)
-          SemanticLogger::Deprecation.warn(
-            "benchmark_#{level} is deprecated and removed in v6. Use measure_#{level}, which takes the same arguments."
-          )
-          measure_#{level}(message, params, &block)
         end
       METHODS
     end
@@ -135,17 +134,149 @@ module SemanticLogger
       index = Levels.index(level)
       if level_index <= index
         measure_internal(level, index, message, params, &block)
+      elsif message.is_a?(Hash) || (params.is_a?(Hash) && params.key?(:metric))
+        measure_below_level(message, params, &block)
       elsif block
         yield(params)
       end
     end
 
-    # Deprecated: use measure, which takes the same arguments. Removed in v6.
-    def benchmark(level, message, params = {}, &)
-      SemanticLogger::Deprecation.warn(
-        "benchmark is deprecated and removed in v6. Use measure, which takes the same arguments."
-      )
-      measure(level, message, params, &)
+    # Metrics: increment, time, and record.
+    #
+    # They do not depend on the log level, and log nothing. Once a metric appender is present, such as
+    # `SemanticLogger.add_appender(metric: :statsd)`, each call is aggregated on the calling thread, and
+    # the metric appenders are given what was recorded in each interval. Without one, they return at
+    # once.
+    #
+    # Their dimensions are only the ones given: the tags and named tags, those of a child logger
+    # returned by `#tagged` included, are never added to them, since each new value of a dimension
+    # starts another series.
+    #
+    # Like log calls, they never raise. A metric with a name that is not a non-empty String or Symbol,
+    # a value that is not a real Numeric finite as a Float, a negative counter amount, or dimensions
+    # that are not a Hash, is dropped, with a warning on the internal logger once per metric name and
+    # problem, as is one that fails as it is recorded. A Symbol name is recorded as a String.
+    #
+    # The `metric:` of a log call, a `measure_*` call, or `#backtrace` is recorded the same way, once a
+    # metric appender is present, at every level and whether or not its `min_duration:` is met: as a
+    # histogram of its `duration:` in seconds when it has one, as a measure call does, otherwise as a
+    # counter of its `metric_amount:`, 1 by default, with its `dimensions:`. Its log entry still follows
+    # the log level. Below the level, a measure call times its block only when its options have a
+    # `metric:` before the call, so a metric that the block adds to them is recorded only when the level
+    # passes; likewise a logging block is not called, so the metric of a Hash it returns is recorded
+    # only when the level passes.
+
+    # Adds `amount` to the counter `name`.
+    #
+    #   logger.increment("users.signup")
+    #   logger.increment("cart.items_added", 3, dimensions: {department: "clothing"})
+    #   logger.increment("messaging.client.sent.messages", unit: "{message}")
+    #
+    # Parameters:
+    #   name [String|Symbol]
+    #     Name of the counter.
+    #   amount [Integer|Float]
+    #     Amount to add, zero or more. A negative amount is dropped.
+    #     Default: 1
+    #   unit [String]
+    #     Unit of what it counts, in the notation of OpenTelemetry (UCUM), such as "{message}", or "By"
+    #     for bytes. Part of the identity of the series, as for #record.
+    #   dimensions [Hash]
+    #     Dimensions of the series to add it to.
+    #
+    # Returns [true|false] whether it was recorded: false without a metric appender, or when dropped.
+    def increment(name, amount = 1, unit: nil, dimensions: nil)
+      record_metric(:counter, name, amount, unit: unit, dimensions: dimensions)
+    end
+
+    # Records how long the block takes, in seconds, in the histogram `name`, with the unit "s", and
+    # returns the block's result. The time is recorded however the block ends: when it raises, which
+    # is then raised again, and when it returns or breaks out early. When the block raises, the
+    # dimensions get an "error.type", the class name of the exception, as for a measure call, unless
+    # they already have one.
+    #
+    #   logger.time("supplier.add_user") { supplier.add_user(user) }
+    #
+    # Or, without a block, records a duration measured elsewhere, given in milliseconds like the
+    # `duration:` of a log call:
+    #
+    #   logger.time("sidekiq.queue.latency", duration: latency_ms)
+    #
+    # With a block, `duration:` is ignored. Without either, nothing is recorded, as for any duration
+    # that is not a Numeric.
+    #
+    # The dimensions can be given as a callable, such as a lambda, which is called only while metrics
+    # are collected (see #collecting_metrics?), once the block has ended, with the block's result and
+    # the exception it raised, either one nil. Without a block, both are nil. It returns the dimensions,
+    # a Hash or nil:
+    #
+    #   logger.time("sidekiq.job.duration", dimensions: ->(result, error) { {queue: queue} }) { run(job) }
+    #   logger.time("db.client.operation.duration", duration: ms, dimensions: ->(*) { dimensions_of(sql) })
+    #
+    # It is always called with these two arguments, so it takes `(result, error)`, or `(*)` when it
+    # needs neither. A callable that raises a StandardError, or returns neither a Hash nor nil, is
+    # reported once for the metric name, and the time is not recorded; the block's result, or its
+    # exception, is unchanged. Any other exception that it raises, such as Interrupt, is raised, from
+    # the end of the block, as from any code there. Without a Numeric `duration:` and without a block,
+    # it is not called.
+    #
+    # Parameters:
+    #   name [String|Symbol]
+    #     Name of the histogram.
+    #   duration [Numeric]
+    #     Milliseconds to record, without a block.
+    #   dimensions [Hash|#call]
+    #     Dimensions of the series to record it in, or a callable that returns them.
+    #
+    # Returns the block's result. Without a block, [true|false] whether it was recorded.
+    def time(name, duration: nil, dimensions: nil)
+      unless block_given?
+        return false unless collecting_metrics?
+        # Dropped, and reported, as any value that is not a Numeric, without building its dimensions.
+        return record_metric(:histogram, name, duration, unit: "s", dimensions: nil) unless duration.is_a?(Numeric)
+
+        begin
+          seconds = Log.duration_seconds(duration)
+        rescue StandardError => e
+          return report_metric_failure(:histogram, name, e)
+        end
+        return record_time(name, seconds, dimensions, nil, nil)
+      end
+      # Without a metric appender the block is only called: no clock reads, and no dimensions built.
+      return yield unless collecting_metrics?
+
+      start  = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
+      result = raised = nil
+      begin
+        result = yield
+      rescue Exception => e
+        raised = e
+        raise
+      ensure
+        record_time(name, ::Process.clock_gettime(::Process::CLOCK_MONOTONIC) - start, dimensions, result, raised)
+      end
+    end
+
+    # Records `value` in the histogram `name`, such as a size or a count of items, whose distribution
+    # (count, sum, minimum, maximum, and percentiles) the metric appenders write.
+    #
+    #   logger.record("order.items", order.items.size)
+    #   logger.record("upload.size", file.size, unit: "By")
+    #
+    # Parameters:
+    #   name [String|Symbol]
+    #     Name of the histogram.
+    #   value [Numeric]
+    #     Value to record. May be negative.
+    #   unit [String]
+    #     Unit of the values, in the notation of OpenTelemetry (UCUM), such as "By" for bytes or "s" for
+    #     seconds. Part of the identity of the series, so that values in two units are never combined.
+    #   dimensions [Hash]
+    #     Dimensions of the series to record it in.
+    #
+    # Returns [true|false] whether it was recorded: false without a metric appender, or when dropped.
+    def record(name, value, unit: nil, dimensions: nil)
+      record_metric(:histogram, name, value, unit: unit, dimensions: dimensions)
     end
 
     # Log a thread backtrace
@@ -157,7 +288,10 @@ module SemanticLogger
                   metric_amount: nil)
       # The entry has the name, tags, and named tags of the thread whose backtrace it logs.
       log = new_log(level, nil, thread)
-      return false unless meets_log_level?(log)
+      unless meets_log_level?(log)
+        record_log_metric(metric, metric_amount, nil, nil) if metric && collecting_metrics?
+        return false
+      end
 
       backtrace = thread == Thread.current ? Utils.extract_backtrace(caller) : thread.backtrace
       if backtrace
@@ -165,15 +299,13 @@ module SemanticLogger
         message << backtrace.join("\n")
       end
 
-      if log.assign(message:       message,
-                    backtrace:     backtrace,
-                    payload:       payload,
-                    metric:        metric,
-                    metric_amount: metric_amount) && !filtered?(log)
-        self.log(log)
-      else
-        false
-      end
+      should_log = log.assign(message:       message,
+                              backtrace:     backtrace,
+                              payload:       payload,
+                              metric:        metric,
+                              metric_amount: metric_amount)
+      record_metric_of(log)
+      should_log && !filtered?(log) ? self.log(log) : false
     end
 
     # Add the tags or named tags to the list of tags to log for this thread whilst the supplied block is active.
@@ -337,6 +469,171 @@ module SemanticLogger
       end
     end
 
+    # Every metric call (see #increment) ends here: asks the processor to record it, which drops it at
+    # once without a metric appender (see Metric::Collector#record).
+    #
+    # Never raises, so that a metric call, like a log call, never fails the application, and #time never
+    # replaces the exception of its block: when the processor raises, such as a stand-in for it in a
+    # test, the failure is reported once for the metric name (see Metric::Collector#report_failure).
+    #
+    # kind: :counter or :histogram.
+    #
+    # Returns [true|false] whether it was recorded.
+    def record_metric(kind, name, value, unit:, dimensions:)
+      Logger.processor.record_metric(kind, name, value, unit: unit, dimensions: dimensions, scope: self.name)
+    rescue StandardError => e
+      report_metric_failure(kind, name, e)
+    end
+
+    # Reports, once for the metric name, that the metric call failed with `exception` (see
+    # Metric::Collector#report_failure), and returns false, the result of the metric call. Never raises.
+    def report_metric_failure(kind, name, exception)
+      Metric.collector.report_failure(kind, name, exception)
+    rescue StandardError
+      # Such as outside the main Ractor, which has no collector: reporting it is best effort.
+      false
+    end
+
+    # Returns [true|false] whether the metric calls are collected: true once a metric appender is present
+    # (see Processor#collecting_metrics?), in the main Ractor only. Asked before the metric of a log call
+    # is read, so that a log call without a metric appender costs what it did before metrics were
+    # collected. Public on a Logger (see Logger#collecting_metrics?), but not on an appender, which a test
+    # can stand in for the processor with.
+    #
+    # A processor without the method, such as a stand-in for it in a test written for 5.x that answers
+    # only #log, collects nothing.
+    def collecting_metrics?
+      processor = Logger.processor
+      processor.respond_to?(:collecting_metrics?) && processor.collecting_metrics?
+    end
+
+    # Records the metric of the log entry, when it has one, whether or not the entry is logged: also
+    # when its min_duration is not met, or a filter rejects it. `raised` is what the block of a measure
+    # call raised, if anything (see #measure_dimensions).
+    def record_metric_of(log, raised = nil)
+      return unless log.metric && collecting_metrics?
+
+      record_log_metric(log.metric, log.metric_amount, log.duration, measure_dimensions(log.dimensions, raised))
+    end
+
+    # Name of the dimension that holds the class of the exception that failed a measured operation, as
+    # the semantic conventions of OpenTelemetry name it.
+    ERROR_TYPE = "error.type".freeze
+    private_constant :ERROR_TYPE
+
+    # Returns [Hash|nil] the dimensions of the metric of a measure call, with ERROR_TYPE added, as the
+    # class name of the exception that its block raised, so that the failed calls are a series of their
+    # own, unless the dimensions already have one. As they are when its block did not raise, such as for
+    # an exception given as `exception:`. The log entry keeps its own dimensions.
+    #
+    # An exception class without a constant name, such as an anonymous one, or one with a temporary
+    # name, is named after its nearest superclass that has one, so that a class made for each call does
+    # not add a series each time.
+    def measure_dimensions(dimensions, raised)
+      return dimensions unless raised
+      return dimensions if dimensions && (dimensions.key?(ERROR_TYPE) || dimensions.key?(ERROR_TYPE.to_sym))
+
+      (dimensions || {}).merge(ERROR_TYPE => error_type(raised.class))
+    end
+
+    # A constant path, such as "Net::ReadTimeout", which a temporary name (Module#set_temporary_name)
+    # never is.
+    CONSTANT_PATH = /\A\p{Lu}[\p{Word}]*(?:::\p{Lu}[\p{Word}]*)*\z/
+    private_constant :CONSTANT_PATH
+
+    # Returns [String] the constant name of the exception class, or of its nearest superclass that has
+    # one. Reads it with Module#name itself, never a `name` that the class defines, which could raise.
+    def error_type(klass)
+      while klass
+        name = Module.instance_method(:name).bind_call(klass)
+        return name if name&.match?(CONSTANT_PATH)
+
+        klass = klass.superclass
+      end
+      "Exception"
+    end
+
+    # Records the metric of a log call, whose kind, value, and unit the Log knows (see
+    # Log.metric_measurement).
+    def record_log_metric(metric, metric_amount, duration, dimensions)
+      kind, value, unit = Log.metric_measurement(duration, metric_amount)
+      record_metric(kind, metric, value, unit: unit, dimensions: dimensions)
+    end
+
+    # Records the metric of a log call below the log level, which logs nothing, while metrics are
+    # collected. The one check made below the level, by the level methods and Compatibility#add: only
+    # the Hash that #log_internal would extract the arguments from can carry a metric, when it has a
+    # :metric key (see Log.metric?), read as #log_internal would (see Log.metric_arguments). A call
+    # without one costs a few type checks. A logging block is not called, so a metric it returns is
+    # not recorded.
+    def record_metric_below_level(message, payload, exception)
+      return unless exception.nil?
+
+      arguments = payload.nil? ? message : (payload if message)
+      return unless arguments.is_a?(Hash) && Log.metric?(arguments) && collecting_metrics?
+
+      metric, metric_amount, duration, dimensions = Log.metric_arguments(arguments)
+      record_log_metric(metric, metric_amount, duration, dimensions) if metric
+    end
+
+    # A measure call below the log level, given a Hash that can carry a metric: returns the result of
+    # the block, as when no metric is given. While metrics are collected, and when a metric is
+    # given, it times the block, or takes the duration given without one, and records the metric,
+    # as #measure_internal would. The time is recorded however the block ends, and what it raises is
+    # raised again.
+    def measure_below_level(message, params, &block)
+      return block&.call(params) unless collecting_metrics?
+
+      options = message.is_a?(Hash) && params.respond_to?(:empty?) && params.empty? ? message : params
+      return block&.call(params) unless options.is_a?(Hash) && measure_option(options, :metric)
+
+      unless block
+        duration = measure_option(options, :duration)
+        record_measure_metric(options, duration) if duration
+        return
+      end
+
+      start  = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      raised = nil
+      begin
+        block.call(params)
+      rescue Exception => e
+        raised = e
+        raise
+      ensure
+        record_measure_metric(options, 1_000.0 * (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start), raised)
+      end
+    end
+
+    # Records the metric of a measure call that took the duration, in milliseconds, whose block raised
+    # `raised`, if anything (see #measure_dimensions). Its options are read once the block has returned,
+    # since the block can change them, as #measure_internal does.
+    def record_measure_metric(options, duration, raised = nil)
+      metric = measure_option(options, :metric)
+      return unless metric
+
+      record_log_metric(metric, measure_option(options, :metric_amount), duration,
+                        measure_dimensions(measure_option(options, :dimensions), raised))
+    end
+
+    # Records the seconds that #time measured, or was given, in the histogram `name`, with its
+    # dimensions: those given, or those that a callable given returns once called with the block's
+    # result and what it raised, either one nil. Adds the "error.type" of `raised`, if anything, to
+    # dimensions that are a Hash or nil (see #measure_dimensions). A callable that raises a
+    # StandardError is reported once for the name, and nothing is recorded; any other dimensions are
+    # checked as for every metric call, which drops, and reports, those that are not a Hash (see
+    # Metric::Validator).
+    #
+    # Returns [true|false] whether it was recorded. Raises only what the callable raises that is not a
+    # StandardError.
+    def record_time(name, seconds, dimensions, result, raised)
+      dimensions = dimensions.call(result, raised) if dimensions.respond_to?(:call)
+      dimensions = measure_dimensions(dimensions, raised) if dimensions.nil? || dimensions.is_a?(Hash)
+      record_metric(:histogram, name, seconds, unit: "s", dimensions: dimensions)
+    rescue StandardError => e
+      report_metric_failure(:histogram, name, e)
+    end
+
     # Return the level index for fast comparisons, resolved in the same order as `#level`.
     def level_index
       (@with_level_used && with_level_index) || @level_index || fallback_level_index
@@ -474,6 +771,7 @@ module SemanticLogger
 
       # Add result of block to message or payload if not nil
       apply_block_result(log, &block) if block
+      record_metric_of(log)
 
       # Log level may change during assign due to :on_exception_level
       self.log(log) if should_log && should_log?(log)
@@ -504,6 +802,7 @@ module SemanticLogger
     # ignored (see Log.argument?) and its default is used instead.
     def measure_internal(level, index, message, params)
       exception = nil
+      raised    = nil
       # Single parameter is a hash
       if params.empty? && message.is_a?(Hash)
         params  = message
@@ -520,6 +819,7 @@ module SemanticLogger
         end
       rescue Exception => e
         exception = e
+        raised    = e
       ensure
         # Must use ensure block otherwise a `return` in the yield above will skip the log entry
         log = new_log(level, index)
@@ -551,6 +851,7 @@ module SemanticLogger
           on_exception_level: measure_option(params, :on_exception_level),
           call_site:          measure_option(params, :call_site)
         )
+        record_metric_of(log, raised)
 
         # Log level may change during assign due to :on_exception_level
         self.log(log) if should_log && should_log?(log)

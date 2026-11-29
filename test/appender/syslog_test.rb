@@ -1,5 +1,4 @@
 require_relative "../test_helper"
-require "net/tcp_client"
 require_relative "../forked_child_helper"
 require_relative "../tls_server"
 require "syslog"
@@ -32,15 +31,15 @@ module Appender
       end
 
       it "handle remote syslog over TCP" do
-        message = nil
-        Net::TCPClient.stub_any_instance(:closed?, false) do
-          Net::TCPClient.stub_any_instance(:connect, nil) do
-            syslog_appender = SemanticLogger::Appender::Syslog.new(url: "tcp://localhost:88888", level: :debug)
-            syslog_appender.remote_syslog.stub(:write, proc { |data| message = data }) do
-              syslog_appender.debug "AppenderSyslogTest log message"
-            end
-          end
+        message  = nil
+        listener = TCPServer.new("127.0.0.1", 0)
+        syslog_appender = SemanticLogger::Appender::Syslog.new(url:   "tcp://127.0.0.1:#{listener.addr[1]}",
+                                                               level: :debug)
+        syslog_appender.remote_syslog.stub(:write, proc { |data| message = data }) do
+          syslog_appender.debug "AppenderSyslogTest log message"
         end
+        syslog_appender.close
+        listener.close
 
         # Facility user (1) and severity info (6): 1 * 8 + 6
         assert_match(/<14>(.*?)SemanticLogger::Appender::Syslog -- AppenderSyslogTest log message\r\n/, message)
@@ -58,81 +57,39 @@ module Appender
 
       describe "tcp_client:" do
         # Returns [SemanticLogger::Appender::Syslog] an appender over TCP built with the given tcp_client: option,
-        # which connects to nothing.
+        # connected to a local server.
         def appender_with(tcp_client)
-          Net::TCPClient.stub_any_instance(:connect, nil) do
-            SemanticLogger::Appender::Syslog.new(url: "tcp://localhost:8514", tcp_client: tcp_client)
-          end
+          @listener = TCPServer.new("127.0.0.1", 0)
+          @appender = SemanticLogger::Appender::Syslog.new(url:        "tcp://127.0.0.1:#{@listener.addr[1]}",
+                                                           tcp_client: tcp_client)
         end
 
-        it "gives net_tcp_client its own logger, with benchmark_* methods that do not warn, when it is outdated" do
-          options  = SemanticLogger::Appender::TcpClientOptions
-          appender = options.stub(:report_outdated_gem, ->(name) { name == ":syslog" }) { appender_with({}) }
-
-          assert_same appender.logger, appender.remote_syslog.logger
-          assert_kind_of options::BenchmarkWithoutWarning, appender.remote_syslog.logger
-          refute_kind_of options::BenchmarkWithoutWarning, Net::TCPClient.logger
+        after do
+          @appender&.close
+          @listener&.close
         end
 
-        it "keeps the ssl: handshake_timeout after a reopen, and leaves the Hashes given as they are" do
-          ssl        = {handshake_timeout: 2}
-          tcp_client = {connect_timeout: 3, ssl: ssl}
-          appender   = appender_with(tcp_client)
+        it "hands the options to its connection, with the server in the url, and leaves the Hashes given as they are" do
+          ssl        = {handshake_timeout: 2, verify_mode: OpenSSL::SSL::VERIFY_NONE}.freeze
+          tcp_client = {connect_timeout: 3, keepalive: false, policy: :random, ssl: ssl}.freeze
+          # Not connected, since the local server does not speak TLS.
+          appender   = SemanticLogger::Appender::TcpConnection.stub_any_instance(:reopen, nil) { appender_with(tcp_client) }
 
-          assert_in_delta 2.0, appender.remote_syslog.ssl_handshake_timeout
-
-          Net::TCPClient.stub_any_instance(:connect, nil) { appender.reopen }
-
-          assert_in_delta 2.0, appender.remote_syslog.ssl_handshake_timeout
-          assert_equal ["localhost:8514"], appender.remote_syslog.servers
-          assert_equal({connect_timeout: 3, ssl: {handshake_timeout: 2}}, tcp_client)
+          assert_equal ["127.0.0.1:#{@listener.addr[1]}"], appender.remote_syslog.servers
+          assert_equal({handshake_timeout: 2, verify_mode: OpenSSL::SSL::VERIFY_NONE}, ssl)
+          assert_equal({connect_timeout: 3, keepalive: false, policy: :random, ssl: ssl}, tcp_client)
         end
 
-        it "accepts frozen Hashes" do
-          appender = appender_with({connect_timeout: 3, ssl: {handshake_timeout: 2}.freeze}.freeze)
+        it "raises ArgumentError for a server in tcp_client:, since the url gives the server" do
+          error = assert_raises(ArgumentError) { appender_with({server: "otherhost:514"}) }
 
-          assert_in_delta 2.0, appender.remote_syslog.ssl_handshake_timeout
-          assert_equal ["localhost:8514"], appender.remote_syslog.servers
+          assert_includes error.message, "takes no server: or servers:"
         end
 
-        it "connects to the server in the url, rather than one given in tcp_client:, which is deprecated" do
-          appender = assert_deprecated(/:syslog appender's server: is deprecated.*server: it is ignored/) do
-            appender_with({server: "otherhost:514"})
-          end
+        it "raises ArgumentError for an option of Net::TCPClient that it does not take" do
+          error = assert_raises(ArgumentError) { appender_with({connect_retry_count: 3}) }
 
-          assert_equal ["localhost:8514"], appender.remote_syslog.servers
-        end
-
-        it "warns that servers: in tcp_client: is deprecated, since it replaces the server of the url" do
-          appender = assert_deprecated(/servers: it replaces the server of the url, which v6 always connects to/) do
-            appender_with({servers: ["otherhost:514"]})
-          end
-
-          assert_equal ["otherhost:514"], appender.remote_syslog.servers
-        end
-
-        it "takes tcp_client: nil as no options" do
-          appender = refute_deprecated { appender_with(nil) }
-
-          assert_equal ["localhost:8514"], appender.remote_syslog.servers
-        end
-
-        it "warns, at the line that added it, that the retry options of tcp_client: are deprecated" do
-          line     = __LINE__ + 4
-          warning  = /syslog_test\.rb:#{line}: warning: SemanticLogger: The :syslog appender's retry_count: /
-          appender = assert_deprecated(warning) do
-            Net::TCPClient.stub_any_instance(:connect, nil) do
-              SemanticLogger.add_appender(appender: :syslog, url: "tcp://localhost:8514", tcp_client: {retry_count: 1})
-            end
-          end
-        ensure
-          SemanticLogger.remove_appender(appender) if appender
-        end
-
-        it "does not warn for the options that v6 keeps" do
-          refute_deprecated do
-            appender_with({connect_timeout: 3, write_timeout: 4, keepalive: true, policy: :random, ssl: nil})
-          end
+          assert_includes error.message, "connect_retry_count:"
         end
       end
 
@@ -149,7 +106,7 @@ module Appender
         end
 
         after do
-          tls_appender.remote_syslog&.close
+          tls_appender.close
           server.close
         end
 
@@ -175,17 +132,15 @@ module Appender
         it "connects in the child when a reopen there cannot, rather than writing through the parent's connection" do
           tls_appender.log(log_with("before"))
           output = in_forked_child do
-            error = Net::TCPClient.stub(:new, ->(**) { raise Errno::ECONNREFUSED }) do
-              tls_appender.reopen
-            rescue Errno::ECONNREFUSED => e
-              e
-            end
+            internal_logger     = SemanticLogger::Test::CaptureLogEvents.new
+            tls_appender.logger = internal_logger
+            Socket.stub(:tcp, ->(*, **) { raise Errno::ECONNREFUSED }) { tls_appender.reopen }
             tls_appender.log(log_with("child"))
-            error.class.name
+            internal_logger.events.last.exception.class.name
           end
           tls_appender.log(log_with("after"))
 
-          assert_equal "Errno::ECONNREFUSED", output
+          assert_equal "SemanticLogger::Appender::TcpConnection::ConnectError", output
           assert_equal %w[before after], server.received(1, 2)
           assert_equal ["child", :closed], server.received(2, 2)
         end
@@ -273,11 +228,15 @@ module Appender
 
         it "keeps the connection it has when a reopen cannot connect" do
           tcp_appender
-          connection = server.accept
+          connection          = server.accept
+          internal_logger     = SemanticLogger::Test::CaptureLogEvents.new
+          tcp_appender.logger = internal_logger
 
-          Net::TCPClient.stub(:new, ->(**) { raise Errno::ECONNREFUSED }) do
-            assert_raises(Errno::ECONNREFUSED) { tcp_appender.reopen }
-          end
+          Socket.stub(:tcp, ->(*, **) { raise Errno::ECONNREFUSED }) { tcp_appender.reopen }
+          report = internal_logger.events.last
+
+          assert_equal :warn, report.level
+          assert_instance_of SemanticLogger::Appender::TcpConnection::ConnectError, report.exception
           tcp_appender.log(log_with("after"))
 
           assert_equal "after\r\n", record(connection)
@@ -285,18 +244,35 @@ module Appender
           connection&.close
         end
 
+        it "reports, rather than raises, that it cannot connect as it is added, and connects at the next write" do
+          stopped = TCPServer.new("127.0.0.1", 0)
+          port    = stopped.addr[1]
+          stopped.close
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          appender        = SemanticLogger::Processor.stub(:logger, internal_logger) do
+            SemanticLogger::Appender::Syslog.new(url: "tcp://127.0.0.1:#{port}")
+          end
+          report = internal_logger.events.last
+
+          assert_equal :warn, report.level
+          assert_equal "Could not connect to the syslog server: the next write connects, if it has no connection",
+                       report.message
+          assert_instance_of SemanticLogger::Appender::TcpConnection::ConnectError, report.exception
+          refute_predicate appender.remote_syslog, :connected?
+          assert_raises(SemanticLogger::Appender::TcpConnection::ConnectError) { appender.log(log_with("lost")) }
+        ensure
+          appender&.close
+        end
+
         it "reports an error closing the connection that a reopen replaced, rather than raising it" do
-          internal_logger       = SemanticLogger::Test::CaptureLogEvents.new
-          tcp_appender.logger   = internal_logger
-          replaced              = tcp_appender.remote_syslog
-          replaced.stub(:close, -> { raise Errno::ECONNRESET }) { tcp_appender.reopen }
+          internal_logger     = SemanticLogger::Test::CaptureLogEvents.new
+          tcp_appender.logger = internal_logger
+          Socket.stub_any_instance(:close, -> { raise Errno::ECONNRESET }) { tcp_appender.reopen }
           report = internal_logger.events.last
 
           assert_equal :warn, report.level
           assert_equal "Could not close the connection to the syslog server that a reopen replaced", report.message
           assert_instance_of Errno::ECONNRESET, report.exception
-        ensure
-          replaced&.close
         end
 
         it "closes its connection, and connects again for the next write" do
@@ -350,6 +326,36 @@ module Appender
         end
       end
 
+      describe "#wrote_nothing? and #not_sent?" do
+        it "over TCP, are true when it could not connect, and wrote_nothing? when nothing was sent" do
+          listener        = TCPServer.new("127.0.0.1", 0)
+          appender        = SemanticLogger::Appender::Syslog.new(url: "tcp://127.0.0.1:#{listener.addr[1]}")
+          connect_error   = SemanticLogger::Appender::TcpConnection::ConnectError.new("refused")
+          nothing_written = SemanticLogger::Appender::TcpConnection::NothingWritten.new("timed out")
+          write_error     = SemanticLogger::Appender::TcpConnection::WriteError.new("reset")
+
+          assert appender.wrote_nothing?(connect_error)
+          assert appender.not_sent?(connect_error)
+          assert appender.wrote_nothing?(nothing_written)
+          refute appender.not_sent?(nothing_written)
+          refute appender.wrote_nothing?(write_error)
+          refute appender.not_sent?(write_error)
+        ensure
+          appender&.close
+          listener&.close
+        end
+
+        it "over UDP, are false" do
+          appender = SemanticLogger::Appender::Syslog.new(url: "udp://127.0.0.1:514")
+          error    = Errno::ECONNREFUSED.new
+
+          refute appender.wrote_nothing?(error)
+          refute appender.not_sent?(error)
+        ensure
+          appender&.close
+        end
+      end
+
       describe "#message_error?" do
         it "is true over UDP for a log message too large to send as a datagram" do
           appender = SemanticLogger::Appender::Syslog.new(url: "udp://localhost:88888")
@@ -359,11 +365,13 @@ module Appender
         end
 
         it "is false over TCP, where the message is not sent as one datagram" do
-          Net::TCPClient.stub_any_instance(:connect, nil) do
-            appender = SemanticLogger::Appender::Syslog.new(url: "tcp://localhost:88888")
+          listener = TCPServer.new("127.0.0.1", 0)
+          appender = SemanticLogger::Appender::Syslog.new(url: "tcp://127.0.0.1:#{listener.addr[1]}")
 
-            refute appender.message_error?(Errno::EMSGSIZE.new)
-          end
+          refute appender.message_error?(Errno::EMSGSIZE.new)
+        ensure
+          appender&.close
+          listener&.close
         end
       end
 

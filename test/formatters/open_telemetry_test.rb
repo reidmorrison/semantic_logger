@@ -164,6 +164,19 @@ module SemanticLogger
             refute attributes.key?("code.line.number")
           end
 
+          it "omits the file and line for call_site: false" do
+            original = SemanticLogger.call_site_level
+            begin
+              SemanticLogger.call_site_level = :trace
+              log.assign(message: "Failed", call_site: false, backtrace: backtrace)
+            ensure
+              SemanticLogger.call_site_level = original
+            end
+
+            refute attributes.key?("code.file.path")
+            refute attributes.key?("code.line.number")
+          end
+
           # Regression: the SDK reports any other value as an error, which, logged back to this
           # appender in the same named tags, repeated until the stack overflowed.
           it "are all values the OpenTelemetry SDK accepts" do

@@ -31,16 +31,12 @@ module SemanticLogger
   end
 
   # Returns whether logger caching is enabled.
-  def self.cache_loggers?
-    @cache_loggers
-  end
+  def self.cache_loggers? = @cache_loggers
 
   # Discard all cached loggers so that subsequent `SemanticLogger[Class]` calls
   # build fresh instances. Primarily useful in tests, or after redefining a
   # class that was previously cached.
-  def self.clear_logger_cache
-    @logger_cache&.clear
-  end
+  def self.clear_logger_cache = @logger_cache&.clear
 
   # Sets the global default log level
   def self.default_level=(level)
@@ -50,21 +46,35 @@ module SemanticLogger
   end
 
   # Returns the global default log level
-  def self.default_level
-    @default_level
-  end
+  def self.default_level = @default_level
 
-  # Sets the level at which backtraces should be captured
-  # for every log message.
+  # Returns [Symbol] the level as Semantic Logger names it, such as :info, for any level that it
+  # accepts: a Symbol, a String in any case, such as "info" or "INFO", or a Ruby ::Logger level, such
+  # as ::Logger::INFO. Use it to check a level once, as it is configured, rather than when it is used.
   #
-  # By enabling backtrace capture the filename and line number of where
-  # message was logged can be written to the log file. Additionally, the backtrace
-  # can be forwarded to error management services such as Bugsnag.
+  # Raises ArgumentError for nil or a level that Semantic Logger does not know.
   #
-  # Warning:
-  #   Capturing backtraces is very expensive and should not be done all
-  #   the time. It is recommended to run it at :error level in production.
+  # Example:
+  #   SemanticLogger.normalize_level("WARN")        # => :warn
+  #   SemanticLogger.normalize_level(::Logger::INFO) # => :info
+  def self.normalize_level(level) = Levels.level(Levels.index!(level))
+
+  # Deprecated: captures a backtrace for every log entry at this level or above, whichever appender
+  # writes it.
+  #
+  # As of v6 no backtrace is captured by default. An appender that sends a backtrace, such as
+  # `:sentry_ruby`, `:bugsnag` or `:honeybadger`, captures one itself for the entries it sends (see
+  # Log#capture_backtrace!), and the file name and line number of the entries logged at
+  # `call_site_level`, :error by default, come from their call site, which is cheaper.
+  #
+  # Parameters
+  #   level: [Symbol|nil]
+  #     :trace, :debug, :info, :warn, :error, or :fatal.
+  #     nil: Capture no backtrace for every entry.
+  #     Default: nil
   def self.backtrace_level=(level)
+    deprecated = "SemanticLogger.backtrace_level= is deprecated: each appender captures the backtraces it sends"
+    Deprecation.warn(deprecated) unless level.nil?
     @backtrace_level = level
     # For performance reasons pre-calculate the level index
     @backtrace_level_index = level.nil? ? 65_535 : Levels.index(level)
@@ -77,9 +87,35 @@ module SemanticLogger
   # For internal use only
   def self.backtrace_level_index = @backtrace_level_index
 
+  # Returns [true|false] whether an entry logged at the level captures a backtrace for every
+  # appender: the level is at or above the deprecated backtrace_level, which is nil by default. For
+  # code that logs an entry with a backtrace of its own (see .application_backtrace), so that it
+  # builds one only when Semantic Logger would have captured one.
+  # The level is any that .normalize_level accepts.
+  #
+  # Raises ArgumentError for nil or a level that Semantic Logger does not know.
+  #
+  # Example:
+  #   if logger.debug? && SemanticLogger.backtrace?(:debug)
+  #     logger.debug(message: "Query", backtrace: SemanticLogger.application_backtrace)
+  #   end
+  def self.backtrace?(level) = Levels.index!(level) >= @backtrace_level_index
+
+  # Returns [Array<String>] the backtrace of the code that calls it, from its first frame in the
+  # application: the frames of gems, of Ruby's own libraries, and of Semantic Logger and Rails
+  # Semantic Logger, at the top of the stack, are left out. For an entry about the application code
+  # that a library was running, such as the query that it ran, rather than about the library.
+  # nil when no application code is on the stack, so that an entry given it as its backtrace captures
+  # its own instead, as at backtrace_level.
+  def self.application_backtrace
+    backtrace = Utils.strip_backtrace(caller)
+    backtrace unless backtrace.empty?
+  end
+
   # Sets the level at and above which each log entry records where it was logged: the file, line,
   # and method of the code that made the log call (see Log#call_site). The JSON and text formatters
-  # then write the method next to the file name and line number.
+  # then write the method next to the file name and line number. A call site that a log call
+  # supplies as `call_site:` is recorded at any level (see .call_site?).
   #
   # Unlike backtrace_level, it reads only the frames of the stack up to the code that made the log
   # call, which costs about 1.5 µs per entry however deep the stack is, instead of building
@@ -89,7 +125,7 @@ module SemanticLogger
   #   level: [Symbol|nil]
   #     :trace, :debug, :info, :warn, :error, or :fatal.
   #     nil: Do not record where entries were logged.
-  #     Default: nil
+  #     Default: :error
   #
   # Example:
   #   SemanticLogger.call_site_level = :info
@@ -107,6 +143,14 @@ module SemanticLogger
   # Returns the call site level index
   # For internal use only
   def self.call_site_level_index = @call_site_level_index
+
+  # Returns [true|false] whether an entry logged at the level records where it was logged: the level
+  # is at or above call_site_level. For code that supplies the call site of an entry itself, which is
+  # recorded at any level, so that it looks for one, and supplies it, only when the application asked
+  # for call sites at that level. The level is any that .normalize_level accepts.
+  #
+  # Raises ArgumentError for nil or a level that Semantic Logger does not know.
+  def self.call_site?(level) = Levels.index!(level) >= @call_site_level_index
 
   # Sets the paths, or parts of paths, of code that logs on behalf of its caller, such as an
   # application's own logging helper. A frame in a file whose path includes one of them is skipped
@@ -163,9 +207,7 @@ module SemanticLogger
   end
 
   # Returns the application's backtrace cleaner, or nil when there is none.
-  def self.backtrace_cleaner
-    @backtrace_cleaner
-  end
+  def self.backtrace_cleaner = @backtrace_cleaner
 
   # Sets the keys whose values are replaced with "[FILTERED]" in every log entry, such as
   # passwords and access tokens, before any appender writes it.
@@ -186,6 +228,15 @@ module SemanticLogger
   # The keys of the payload, named tags, context, and metric dimensions of each entry are matched,
   # at any depth, both as written and in snake_case, so that "X-Api-Key" and "apiKey" are also
   # matched as "x_api_key" and "api_key". The message, tags, and exception are not changed.
+  #
+  # The dimensions of the metrics given to the metric appenders are redacted too, once per interval
+  # as each snapshot is collected, so that it costs once per series rather than per metric call:
+  # series that differed only by the value of a sensitive dimension become one series. Only values are
+  # replaced, never keys. A dimension value that is a structure, such as a Hash, is redacted at any
+  # depth as it is recorded, before it becomes text. A series whose dimensions cannot be redacted is
+  # never delivered, and how many were left out is reported once per interval to the internal logger.
+  # Until collected, sensitive values are held in memory, and count toward the limit of series per
+  # metric: never use them as dimensions.
   #
   # Each entry is redacted once, on the thread that writes it to the appenders, before any of them
   # writes it, so the keys must be thread safe. `on_log` subscribers and logger filters run before,
@@ -212,22 +263,39 @@ module SemanticLogger
   end
 
   # Returns the sensitive keys, as supplied to .sensitive_keys=, or nil when there are none.
-  def self.sensitive_keys
-    @redactor&.sensitive_keys
-  end
+  def self.sensitive_keys = @redactor&.sensitive_keys
 
   # Internal: Returns [SemanticLogger::Redactor] the redactor for the sensitive keys, which each
   # entry is asked to redact itself with before it is written (see Appenders#log), or nil when
   # there are no sensitive keys.
-  def self.redactor
-    @redactor
+  def self.redactor = @redactor
+
+  # Sets the metric dimension keys that are never redacted, however the sensitive keys match them (see
+  # .sensitive_keys=), such as the attribute names of the OpenTelemetry semantic conventions, which a
+  # sensitive key of :name or :type would otherwise match, as in "messaging.destination.name" or
+  # "error.type", merging every series of a metric into one. Each key is matched exactly, as the
+  # String it is in the dimensions, so a key that is not declared, such as "url.query", is still
+  # redacted when it is sensitive. They apply to metric dimensions only, including those of a log entry
+  # with a metric, never to a log entry's payload or named tags. "error.type", the attribute of the
+  # OpenTelemetry semantic conventions that names the error of a failed operation, is always safe.
+  # Declare them before adding metric appenders, since a snapshot that an appender already holds keeps
+  # the redaction it was collected with.
+  #
+  # A library declares the keys of the metrics it records, once, adding to those already declared:
+  #   SemanticLogger.safe_dimension_keys |= %w[http.request.method http.route http.response.status_code]
+  #
+  # keys: [Array<String|Symbol>]
+  #   Default: ["error.type"]
+  def self.safe_dimension_keys=(keys)
+    Metric::DimensionRedactor.safe_keys = keys
   end
+
+  # Returns [Array<String>] the metric dimension keys that are never redacted (see .safe_dimension_keys=).
+  def self.safe_dimension_keys = Metric::DimensionRedactor.safe_keys
 
   # Returns [String] name of this host for logging purposes
   # Note: Not all appenders use `host`
-  def self.host
-    @host
-  end
+  def self.host = @host
 
   # Override the default host name, which is this machine's host name. Set it to nil to go back to
   # the default.
@@ -240,9 +308,7 @@ module SemanticLogger
 
   # Returns [String] name of this application for logging purposes
   # Note: Not all appenders use `application`
-  def self.application
-    @application
-  end
+  def self.application = @application
 
   # Override the default application
   def self.application=(application)
@@ -251,9 +317,7 @@ module SemanticLogger
 
   # Returns [String] name of this environment for logging purposes
   # Note: Not all appenders use `environment`
-  def self.environment
-    @environment
-  end
+  def self.environment = @environment
 
   # Override the default environment
   def self.environment=(environment)
@@ -273,9 +337,8 @@ module SemanticLogger
   # of the messages sent to that appender. See "Formatter as a block or Proc" in
   # docs/config.md for more information on custom formatters
   #
-  # Give it one destination: file_name:, io:, logger:, appender:, or metric:. Given more than one, it adds
-  # only the first, in that order, and reports a deprecation warning that names the others, which it
-  # ignores; v6 raises ArgumentError. A destination given as nil is not one.
+  # Give it one destination: file_name:, io:, logger:, appender:, or metric:. Given more than one, it
+  # raises ArgumentError. A destination given as nil is not one.
   #
   # Parameters
   #   file_name: [String]
@@ -290,7 +353,7 @@ module SemanticLogger
   #   appender: [Symbol|SemanticLogger::Subscriber]
   #     A symbol identifying the appender to create.
   #     For example:
-  #       :bugsnag, :elasticsearch, :graylog, :http, :mongodb, :new_relic, :splunk_http, :syslog
+  #       :bugsnag, :elasticsearch, :graylog, :http, :mongodb, :new_relic_logs, :splunk_http, :syslog
   #          Or,
   #     An instance of an appender derived from SemanticLogger::Subscriber
   #     For example:
@@ -321,6 +384,20 @@ module SemanticLogger
   #     regular expression. All other messages will be ignored.
   #     Proc: Only include log messages where the supplied Proc returns true
   #           The Proc must return true or false.
+  #
+  #   internal_logger: [true | Hash]
+  #     Also report Semantic Logger's own problems, such as an appender that fails to write, to this
+  #     appender's destination, with file_name:, io:, or logger: only, for as long as it is added (see
+  #     .set_internal_logger). They are written by a writer of its own, with the appender's file
+  #     options and a formatter built again from the one given, at :warn and above, or the level: of
+  #     a Hash, such as {level: :info}, whatever the appender's level: and filter:. The formatter:
+  #     of that Hash, a Symbol or Hash, is used in place of the appender's, such as {formatter: :default}
+  #     for an appender whose formatter is an object, Proc, or block. The last one set wins:
+  #     .set_internal_logger, or another appender added with it, replaces it.
+  #     Raises ArgumentError with appender: or metric:, with append: false, with a formatter that is
+  #     not a Symbol or Hash unless the Hash gives one, and with a SemanticLogger::Logger or an
+  #     appender as logger:.
+  #     Default: nil
   #
   # Examples:
   #
@@ -356,6 +433,8 @@ module SemanticLogger
     Logger.processor.start
     # And the thread that receives the entries logged in other Ractors (Ruby 4.0 and later).
     RactorReceiver.start if RactorSupport.enabled?
+    # And the collection of metrics, for a metric appender.
+    Metric.collector.start if appender&.metrics_interval
     appender
   end
 
@@ -382,27 +461,84 @@ module SemanticLogger
   # nil when it is not closed within SyncProcessor::TRAP_WAIT_SECONDS, such as when the trap
   # interrupted a log call, which must return first: it is then removed and closed just after (see
   # SyncProcessor#remove).
+  #
+  # A metric appender (see Metric::Snapshots) first writes the metrics recorded so far, and once the
+  # last one is removed, metrics are no longer collected (see Metric::Collector#removing).
   def self.remove_appender(appender)
     return unless appender
 
-    Logger.processor.remove(appender)
+    Metric.collector.removing(appender) { Logger.processor.remove(appender) }
   end
 
   # Clear out all previously registered appenders
   #
   # Like .close, returns false at once, without closing them, on the thread of an appender added with
   # async: true or in batches.
-  def self.clear_appenders!
-    Logger.processor.close
-  end
+  def self.clear_appenders! = close
 
   # Returns [SemanticLogger::Subscriber] a copy of the list of active
   # appenders for debugging etc.
   # Use SemanticLogger.add_appender and SemanticLogger.remove_appender
   # to manipulate the active appenders list
-  def self.appenders
-    Logger.processor.appenders
+  def self.appenders = Logger.processor.appenders
+
+  # Sets the internal logger, to which Semantic Logger reports its own problems, such as an appender
+  # that fails to write, rather than raising them in the application. By default it writes :warn and
+  # above to $stderr.
+  #
+  # Takes one destination, as add_appender does, or none to restore the default:
+  #   file_name: [String]
+  #     Write the reports to this file.
+  #   io: [IO]
+  #     Write the reports to this stream, such as $stdout.
+  #   logger: [::Logger]
+  #     Write the reports to this Ruby or Rails Logger, whose own level also decides which it writes.
+  #
+  # Parameters
+  #   level: [:trace | :debug | :info | :warn | :error | :fatal]
+  #     The lowest level of the reports to write. It does not follow SemanticLogger.default_level, nor
+  #     SemanticLogger.silence, so that turning down the application's logging never hides a problem
+  #     with logging itself.
+  #     Default: :warn (also for nil)
+  #
+  #   formatter: [Symbol|Hash|Object|Proc]
+  #     The formatter of the reports, as add_appender takes it, or a block. A Symbol or Hash builds a
+  #     formatter of its own; a formatter object must not be one that an appender already uses, since
+  #     each writes from its own thread and a formatter keeps the entry it formats.
+  #     Default: that of the destination
+  #
+  #   reopen_period:, reopen_count:, reopen_size:, retry_count:, permissions:, encoding:
+  #     With file_name: only, the options of add_appender(file_name:). Since another appender may write
+  #     to the same file, it takes neither append:, as it always appends, nor exclusive_lock:, since a
+  #     second lock on a file that this process holds locked would wait for good. SemanticLogger.reopen,
+  #     and the reopen in a forked child, reopen it too.
+  #
+  # Takes effect at once: the running processor, and the appenders already added, report their next
+  # problem to it, apart from an appender given a logger of its own with #logger=, and so does a
+  # client library that an appender gave its logger as it connected, such as MongoDB's, since that
+  # logger writes through the internal logger. To change the level, call it again with the
+  # destination. A log file that it opened is closed once it is replaced; a stream or Ruby Logger
+  # given is left open.
+  #
+  # Raises ArgumentError for more than one destination, for a level, formatter, or block without a
+  # destination, for an option that it does not take, for a SemanticLogger::Logger, which would log
+  # a report of a failing appender back to that appender, and for an appender as logger:, whose
+  # destination goes in file_name: or io:.
+  #
+  # Cannot be called from a signal trap, where Ruby does not allow a Mutex to be locked: it raises
+  # ThreadError there.
+  def self.set_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, **file_options, &)
+    InternalLogger.set(file_name:, io:, logger:, level:, formatter:, **file_options, &)
   end
+
+  # Returns the internal logger (see .set_internal_logger), such as to report a problem in code that
+  # extends Semantic Logger: `SemanticLogger.internal_logger.warn("...")`. In a Ractor other than the
+  # main one, the internal logger of that Ractor, which writes to its $stderr. It is a logger named
+  # SemanticLogger that writes each report through the internal logger as it is then, rather than the
+  # internal logger itself, an appender. Change the internal logger's level with .set_internal_logger: a
+  # level set on the logger returned, which every caller shares, applies to every report made through
+  # it, but not to those of the appenders.
+  def self.internal_logger = RactorSupport.other_ractor? ? Logger.processor.logger : InternalLogger.reporter
 
   # Flush all queued log entries disk, database, etc.
   #  All queued log messages are written and then each appender is flushed in turn.
@@ -418,18 +554,29 @@ module SemanticLogger
   #  Returns false at once, without flushing, on the thread of an appender added with async: true or
   #  in batches, such as by that appender as it writes, since the processor's thread waits for that
   #  thread to flush the appender. The first such call is reported to the internal logger.
+  #
+  #  First the metrics recorded since the last interval are given to the metric appenders, which then
+  #  write what they hold as they are flushed, so that the flush at exit writes the last partial
+  #  interval, and the appenders are flushed again for the log entries written then, such as by the
+  #  :summary metric appender (see Metric::Collector#flushing). Not in a signal trap, where they cannot
+  #  be collected: the next flush or interval delivers them.
   def self.flush
-    return Logger.processor.flush if !RactorSupport.enabled? || RactorSupport.other_ractor?
+    return Logger.processor.flush if RactorSupport.other_ractor?
 
-    RactorReceiver.flush
+    Metric.collector.flushing { RactorSupport.enabled? ? RactorReceiver.flush : Logger.processor.flush }
   end
 
   # Close all appenders and flush any outstanding messages.
   #
   # Like .flush, returns false at once, without closing them, on the thread of an appender added with
   # async: true or in batches.
+  #
+  # The metric appenders first write the metrics recorded so far, and metrics are no longer collected
+  # once they are closed (see Metric::Collector#closing).
   def self.close
-    Logger.processor.close
+    return Logger.processor.close if RactorSupport.other_ractor?
+
+    Metric.collector.closing { Logger.processor.close }
   end
 
   # Re-open any open file handles etc. to resources.
@@ -451,13 +598,19 @@ module SemanticLogger
   # on the calling thread instead, or, in a signal trap, on a thread that the trap starts and waits
   # for, at most SyncProcessor::TRAP_WAIT_SECONDS (see SyncProcessor#flush).
   #
+  # The log file of the internal logger is reopened too, when SemanticLogger.set_internal_logger
+  # opened it (file_name:); in a signal trap, by a thread that the trap starts.
+  #
   # Note:
   #   Not all appender's implement reopen.
   #   Check the code for each appender you are using before relying on this behavior.
   def self.reopen(force: false)
     return if !force && @reopened_pid == ::Process.pid
 
+    # First, so that a report in a forked child, such as by an appender as it reopens, goes to its own file.
+    InternalLogger.reopen
     Logger.processor.reopen
+    Metric.collector.reopen
     RactorReceiver.reopen if RactorSupport.enabled?
     @reopened_pid = ::Process.pid
   end
@@ -468,9 +621,7 @@ module SemanticLogger
   # in the child after `fork`, `Process.fork`, `Process.daemon`, and `IO.popen("-")`,
   # so framework specific `after_fork` hooks (Puma, Unicorn, Resque, Spring, etc.)
   # are no longer required.
-  def self.reopen_on_fork?
-    @reopen_on_fork != false
-  end
+  def self.reopen_on_fork? = @reopen_on_fork != false
 
   # Enable or disable automatic reopening of appenders after a fork.
   #
@@ -817,16 +968,17 @@ module SemanticLogger
   # Initial default Level for all new instances of SemanticLogger::Logger
   @default_level         = :info
   @default_level_index   = Levels.index(@default_level)
-  @backtrace_level       = :error
-  @backtrace_level_index = Levels.index(@backtrace_level)
+  @backtrace_level       = nil
+  @backtrace_level_index = 65_535
   @backtrace_cleaner     = nil
   @redactor              = nil
   @sync                  = false
   @cache_loggers         = false
   @logger_cache          = nil
 
-  # Do not record where entries were logged, and skip only Semantic Logger's own frames.
-  self.call_site_level      = nil
+  # Record where the entries at :error and above were logged, and skip only Semantic Logger's own
+  # frames.
+  self.call_site_level      = :error
   self.call_site_skip_paths = nil
 
   # Lazily initialized thread-safe cache of one Logger per Class/Module.
@@ -857,9 +1009,30 @@ module SemanticLogger
 
   # @formatter:off
   module Metric
-    autoload :NewRelic,          "semantic_logger/metric/new_relic"
-    autoload :Signalfx,          "semantic_logger/metric/signalfx"
-    autoload :Statsd,            "semantic_logger/metric/statsd"
+    autoload :Aggregator,           "semantic_logger/metric/aggregator"
+    autoload :DimensionRedactor,    "semantic_logger/metric/dimension_redactor"
+    autoload :ExponentialHistogram, "semantic_logger/metric/exponential_histogram"
+    autoload :NewRelic,             "semantic_logger/metric/new_relic"
+    autoload :Otlp,                 "semantic_logger/metric/otlp"
+    autoload :Signalfx,             "semantic_logger/metric/signalfx"
+    autoload :Snapshot,             "semantic_logger/metric/snapshot"
+    autoload :Snapshots,            "semantic_logger/metric/snapshots"
+    autoload :SplunkObservability,  "semantic_logger/metric/splunk_observability"
+    autoload :Statsd,               "semantic_logger/metric/statsd"
+    autoload :Summary,              "semantic_logger/metric/summary"
+  end
+
+  module Otlp
+    autoload :Environment,          "semantic_logger/otlp/environment"
+    autoload :Exporter,             "semantic_logger/otlp/exporter"
+    autoload :LogsData,             "semantic_logger/otlp/logs_data"
+    autoload :Protobuf,             "semantic_logger/otlp/protobuf"
+    autoload :Protocol,             "semantic_logger/otlp/protocol"
+    autoload :Resource,             "semantic_logger/otlp/resource"
+    autoload :Schema,               "semantic_logger/otlp/schema"
+    autoload :Signal,               "semantic_logger/otlp/signal"
+    autoload :TraceContext,         "semantic_logger/otlp/trace_context"
+    autoload :Values,               "semantic_logger/otlp/values"
   end
 
   module Reporters
@@ -868,6 +1041,7 @@ module SemanticLogger
 
   module Test
     autoload :CaptureLogEvents,  "semantic_logger/test/capture_log_events"
+    autoload :MetricEvent,       "semantic_logger/test/metric_event"
     autoload :Minitest,          "semantic_logger/test/minitest"
     autoload :RSpec,             "semantic_logger/test/rspec"
   end

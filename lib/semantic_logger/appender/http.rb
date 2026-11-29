@@ -48,6 +48,21 @@ module SemanticLogger
       # Maximum number of bytes of an error response body to write to the internal logger.
       MAX_LOGGED_RESPONSE_BODY = 512
 
+      # Raised by a request when the appender could not start its connection, for one of the
+      # CONNECT_ERRORS that is not one of NOT_SENT_ERRORS, such as a TLS handshake that a load balancer
+      # with no server behind it reset, which is its cause. Since no request was sent on it, it is a
+      # SocketError, one of NOT_SENT_ERRORS, so that #not_sent? and #wrote_nothing? say so from its
+      # class alone, and the entries are written again rather than discarded.
+      class ConnectError < SocketError
+      end
+
+      # Raised by a request given a deadline (see #post) when the deadline passed before the request
+      # was sent, such as while connecting took most of the time. Since nothing was sent, it is a
+      # Net::OpenTimeout, one of NOT_SENT_ERRORS, so that #not_sent? and #wrote_nothing? say so from
+      # its class alone.
+      class DeadlinePassed < Net::OpenTimeout
+      end
+
       # Raised when the server answers a request with a status other than 2xx. Its message holds
       # the status code, the redacted url, and the start of the response body, for the internal
       # logger.
@@ -98,6 +113,26 @@ module SemanticLogger
         end
       end
 
+      # The headers that the appender sends with each request, before those given with `header:`, which
+      # replace them, compared in any case (see #replace_header). On Ruby v2.0 and greater, Net::HTTP.new
+      # already uses a persistent connection if the server allows it.
+      DEFAULT_HEADERS = {
+        "Accept"       => "application/json",
+        "Content-Type" => "application/json",
+        "Connection"   => "keep-alive",
+        "Keep-Alive"   => "300"
+      }.freeze
+
+      # The headers that the appender, or Net::HTTP for it, sets or relies on itself, besides
+      # DEFAULT_HEADERS, whatever its options (see #reserved_header?): Content-Encoding, which it sets
+      # when it compresses the body (see `compress:`) and which describes the body otherwise too; and
+      # Accept-Encoding, which Net::HTTP sets itself, and decodes a compressed response only when it
+      # did.
+      RESERVED_HEADERS = %w[Content-Encoding Accept-Encoding].freeze
+
+      # The header that the appender sets itself while it sends basic authentication (see `username:`).
+      BASIC_AUTH_HEADER = "Authorization".freeze
+
       # Describes a valid url in the error raised for an invalid one.
       URL_FORMAT_HINT = "Should be similar to: 'http://hostname:port/path'".freeze
 
@@ -108,6 +143,19 @@ module SemanticLogger
       NOT_SENT_ERRORS = [
         SocketError, Net::OpenTimeout, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH,
         Errno::EADDRNOTAVAIL
+      ].freeze
+
+      # Errors raised by starting a connection when it could not connect, which #reopen reports rather
+      # than raises: NOT_SENT_ERRORS, plus those that, raised while sending a request, could mean that
+      # the server received it (see #not_sent?), but raised while starting a connection, before any
+      # request was sent, only mean that the server cannot be reached yet: a connect that the operating
+      # system timed out (with no open_timeout), a host or network that is down, a connection that was
+      # aborted, or one that a load balancer with no server behind it reset during the TLS handshake. A
+      # TLS failure, an OpenSSL::SSL::SSLError, is not one of them, whether a certificate that does not
+      # verify or a server that closed the connection during the handshake.
+      CONNECT_ERRORS = [
+        *NOT_SENT_ERRORS, Errno::ETIMEDOUT, Errno::EHOSTDOWN, Errno::ENETDOWN, Errno::ECONNABORTED, Errno::ECONNRESET,
+        EOFError
       ].freeze
 
       # Create HTTP(S) log appender
@@ -211,13 +259,7 @@ module SemanticLogger
         @read_timeout     = read_timeout
         @continue_timeout = continue_timeout
 
-        # On Ruby v2.0 and greater, Net::HTTP.new already uses a persistent connection if the server allows it
-        @header = {
-          "Accept"       => "application/json",
-          "Content-Type" => "application/json",
-          "Connection"   => "keep-alive",
-          "Keep-Alive"   => "300"
-        }
+        @header = DEFAULT_HEADERS.dup
         header&.each { |name, value| replace_header(name, value) }
         replace_header("Content-Encoding", "gzip") if @compress
 
@@ -254,9 +296,11 @@ module SemanticLogger
         reopen
       end
 
-      # Closes the connection, if it is open, and starts a new one, such as after a log rotation, or a
-      # fork. When starting it fails, such as while the server cannot be reached, it raises, and the
-      # next request starts it (see #process_request).
+      # Closes the connection, if it is open, and starts a new one, such as when the appender is added,
+      # after a log rotation, or after a fork. When it cannot connect, such as while the server is not
+      # listening yet as the application starts (see CONNECT_ERRORS), it reports that to the internal
+      # logger rather than raising, so that add_appender still adds it, and the next request connects
+      # (see #process_request). Any other failure, such as a certificate that does not verify, raises.
       #
       # After a fork, the child first forgets the connection it inherited, without finishing it: it
       # belongs to the parent. Finishing an https connection sends the server a TLS close_notify, which
@@ -266,7 +310,12 @@ module SemanticLogger
       # when the parent closes it.
       def reopen
         finish_connection
-        build_http.start
+        http = build_http
+        begin
+          http.start
+        rescue *CONNECT_ERRORS => e
+          logger.warn("Could not connect to #{redacted_url}: the next request connects", e)
+        end
       end
 
       # Closes the connection, if it is open, such as when the appender is removed, or add_appender
@@ -277,6 +326,8 @@ module SemanticLogger
       # belongs to the parent (see #reopen), and the next request starts a new one.
       def close
         finish_connection
+      ensure
+        super
       end
 
       # Forward log messages to HTTP Server
@@ -314,7 +365,7 @@ module SemanticLogger
       # Subscriber#batch_refusal.
       #
       # Answers only while that #batch is the one in use (see Subscriber#batch_defined_by?). A
-      # subclass that replaces it answers for its own, as Loki and Signalfx do, and is otherwise
+      # subclass that replaces it answers for its own, as Loki does, and is otherwise
       # batched with any formatter, as before, such as one whose #batch formats each log message with
       # #format_log. One whose #batch calls super, or that a prepended module wraps, still formats the
       # whole batch with #format_batch, so it defines its own #batch_refusal, which returns
@@ -366,6 +417,22 @@ module SemanticLogger
       # exception alone, as for #wrote_nothing?.
       def not_sent?(exception)
         NOT_SENT_ERRORS.any? { |error_class| exception.is_a?(error_class) }
+      end
+
+      # Whether the header of that name, compared in any case, since HTTP header names are
+      # case-insensitive, is one that the appender sets or relies on itself, so that a header added
+      # from elsewhere, such as from the environment, must not replace it: one of DEFAULT_HEADERS
+      # (Accept, Content-Type, Connection, and Keep-Alive), of RESERVED_HEADERS (Content-Encoding and
+      # Accept-Encoding), or Authorization while it sends basic authentication, which replaces that
+      # header (see `username:`). A header given with `header:` still replaces any of them, as before.
+      def reserved_header?(name)
+        name = name.to_s
+        return true if DEFAULT_HEADERS.each_key.any? { |reserved| reserved.casecmp?(name) }
+        return true if RESERVED_HEADERS.any? { |reserved| reserved.casecmp?(name) }
+
+        return false unless username
+
+        BASIC_AUTH_HEADER.casecmp?(name)
       end
 
       # Returns [String] the scheme, host, and any non-default port of the url. Safe to log.
@@ -451,9 +518,15 @@ module SemanticLogger
       end
 
       # HTTP Post
-      def post(body, request_uri = path)
+      #
+      # deadline: [Float|nil]
+      #   The time, on Process::CLOCK_MONOTONIC, by which the request must be done, as an exporter
+      #   whose whole export has a timeout gives it; nil for none. See #process_request.
+      def post(body, request_uri = path, deadline: nil)
         request = Net::HTTP::Post.new(uri_with_query(request_uri), @header)
-        process_request(request, body)
+        # Without a deadline, as #process_request was called before it took one, for a subclass that
+        # overrides it.
+        deadline ? process_request(request, body, deadline: deadline) : process_request(request, body)
       end
 
       # HTTP Put
@@ -508,7 +581,18 @@ module SemanticLogger
       # could not send (see #not_sent?), such as a Net::OpenTimeout: connecting again straight away
       # would fail the same way, so that a server that cannot be reached would hold up each request
       # for twice its open_timeout.
-      def process_request(request, body = nil)
+      #
+      # With a deadline (see #post), each wait on the server is bounded by the time left before it
+      # too: each step of connecting (the TCP connection, then any TLS handshake), by the
+      # open_timeout, set to the time left before connecting; then sending the request, any wait for
+      # "100 Continue", and each read of the response, by the write, continue, and read timeouts, set
+      # to the time left once connected; each kept at its own when that is shorter (see
+      # #limit_timeouts). Net::HTTP has no deadline of its own, so the steps of connecting, or a
+      # server that answers a byte at a time, can still take longer in all. Raises DeadlinePassed when
+      # it passed before the request was sent. The timeouts of the connection are set back afterwards,
+      # and a request that failed once sent leaves a new connection for the next request to start
+      # under its own deadline, rather than connecting again at once (see #replace_connection).
+      def process_request(request, body = nil, deadline: nil)
         if body
           request.body = compress ? compress_data(body) : body
         end
@@ -518,10 +602,18 @@ module SemanticLogger
         # connection for the requests that follow, such as once a removed appender is added again.
         # A new one is built first when the appender has none, since #close forgot the one it
         # inherited in a forked child.
-        http = @http || build_http
-        http.start unless http.started?
+        http     = @http || build_http
+        timeouts = deadline && saved_timeouts(http)
+        unless http.started?
+          limit_timeouts(http, deadline, timeouts) if deadline
+          start_connection(http)
+        end
+        # Once more after connecting, so that sending the request and reading the response get only
+        # what is left. Net::HTTP also connects again within the request when the server closed an idle
+        # connection, under the open_timeout set here.
+        limit_timeouts(http, deadline, timeouts) if deadline
         response = http.request(request)
-        return true if response.is_a?(Net::HTTPSuccess)
+        return accepted(response) if response.is_a?(Net::HTTPSuccess)
 
         raise ResponseError.new(
           "Bad HTTP response from: #{redacted_url} code: #{response.code}, " \
@@ -530,12 +622,80 @@ module SemanticLogger
           body: response.body
         )
       rescue RuntimeError => e
-        reconnect unless not_sent?(e)
+        if not_sent?(e)
+          # Nothing to do: the connection, if any, was not used.
+        elsif deadline
+          replace_connection
+        else
+          reconnect
+        end
         raise e
+      ensure
+        restore_timeouts(http, timeouts) if timeouts
+      end
+
+      # Returns [Array] the open, read, write, and continue timeouts of the connection, to set back
+      # after a request with a deadline (see #restore_timeouts).
+      def saved_timeouts(http)
+        [http.open_timeout, http.read_timeout, http.write_timeout, http.continue_timeout]
+      end
+
+      # Sets the open, read, write, and continue timeouts of the connection to the seconds left before
+      # the deadline, or to its own (timeouts, see #saved_timeouts), when that is shorter; nil, no
+      # limit, is never shorter, except for the continue timeout, where nil means no wait. Raises
+      # DeadlinePassed once none are left.
+      def limit_timeouts(http, deadline, timeouts)
+        left = deadline - ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
+        raise DeadlinePassed, "Deadline passed before the request to #{redacted_url} was sent" unless left.positive?
+
+        open, read, write, continue = timeouts
+        http.open_timeout     = open.nil? || open > left ? left : open
+        http.read_timeout     = read.nil? || read > left ? left : read
+        http.write_timeout    = write.nil? || write > left ? left : write
+        # A nil continue_timeout does not wait for "100 Continue" at all: it is kept.
+        http.continue_timeout = continue && [continue, left].min
+      end
+
+      # Sets back the timeouts of the connection that #saved_timeouts returned. The connection may no
+      # longer be the appender's, after a reconnect, which built a new one with the appender's own.
+      def restore_timeouts(http, timeouts)
+        http.open_timeout, http.read_timeout, http.write_timeout, http.continue_timeout = timeouts
+      end
+
+      # Starts the connection for a request, when it is not started, such as the first request after
+      # the appender could not connect. A failure to connect that #not_sent? could not tell from one
+      # raised once a request was sent, such as Errno::ECONNRESET, raises a ConnectError instead. Not
+      # when Net::HTTP itself connects again within the request, such as after its keep_alive_timeout,
+      # which raises the error as it is.
+      def start_connection(http)
+        http.start
+      rescue *CONNECT_ERRORS => e
+        raise if not_sent?(e)
+
+        raise ConnectError, "Could not connect to #{redacted_url}: #{e.class}: #{e.message}"
+      end
+
+      # Returns true, for a request that the server accepted, answering with a 2xx status. A subclass
+      # whose server reports in the body of such a response that it stored only part of the request
+      # reads it here, as Metric::Otlp does for an OTLP partial success.
+      def accepted(_response)
+        true
+      end
+
+      # Closes the connection after a request with a deadline failed, and builds a new one, not yet
+      # started, which the next request starts under its own deadline: connecting now would wait for
+      # the open_timeout after the deadline (see #process_request). A failure is reported to the
+      # internal logger, so that the request raises its own error, as for #reconnect.
+      def replace_connection
+        finish_connection
+        build_http
+      rescue StandardError => e
+        logger.warn("Could not close the connection to #{redacted_url}", e)
       end
 
       # Connects again after a request failed. A failure to connect is reported to the internal
-      # logger, and left to the next request, which connects again when the connection is not open.
+      # logger, by #reopen itself when it could not connect, and left to the next request, which
+      # connects again when the connection is not open.
       def reconnect
         reopen
       rescue StandardError => e

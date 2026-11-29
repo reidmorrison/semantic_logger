@@ -30,8 +30,8 @@ module SemanticLogger
           assert_equal :warn, SemanticLogger::Processor.logger.level
         end
 
-        it "names the internal logger after the Processor" do
-          assert_equal "SemanticLogger::Processor", SemanticLogger::Processor.logger.name
+        it "names the internal logger SemanticLogger" do
+          assert_equal "SemanticLogger", SemanticLogger::Processor.logger.name
         end
       end
 

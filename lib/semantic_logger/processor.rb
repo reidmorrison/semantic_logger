@@ -1,17 +1,21 @@
 # Loaded now rather than autoloaded, since .logger builds one on first use, which can be the first log
 # call of the process, made in a signal trap, where Ruby does not allow a require.
 require "semantic_logger/appender/io"
+require "semantic_logger/metric/processor_methods"
 
 module SemanticLogger
   # Thread that submits and processes log requests
   class Processor < Appender::Async
+    include Metric::ProcessorMethods
+
     # Allow the internal logger to be overridden from its default of $stderr
     #   Can be replaced with another Ruby logger or Rails logger, but never to
     #   SemanticLogger::Logger itself since it is for reporting problems
     #   while trying to log to the various appenders (raises ArgumentError)
     #
     # A Ruby or Rails logger is wrapped in an appender (see Appender.internal_logger), so .logger
-    # returns that appender. The appenders added from then on report to it.
+    # returns that appender. The running Processor and every appender follow it, apart from one
+    # given a logger of its own. SemanticLogger.set_internal_logger sets it, and SyncProcessor.logger.
     def self.logger=(logger)
       @logger = Appender.internal_logger(logger)
     end
@@ -20,23 +24,32 @@ module SemanticLogger
     #   For example when an appender is not working etc..
     #   By default logs to $stderr
     def self.logger
-      @logger ||=
-        begin
-          l      = SemanticLogger::Appender::IO.new($stderr, level: :warn)
-          l.name = name
-          l
-        end
+      @logger ||= Appender.default_internal_logger
     end
 
     attr_reader :appenders
 
     def initialize(max_queue_size: 10_000)
-      @appenders        = Appenders.new(self.class.logger.dup)
+      @appenders        = Appenders.new
+      @captures         = @appenders.current_captures
       # The appenders whose removal was handed over to the worker thread, and not yet done (see #remove),
       # kept here rather than only on the queue, which a forked child replaces. Takes no lock to change.
       @pending_removals = Concurrent::Array.new
       @pid              = ::Process.pid
       super(appender: @appenders, max_queue_size: max_queue_size)
+    end
+
+    # Runs the source captures of the appenders on the calling thread, which logged the entry (see
+    # Appenders#current_captures), then queues it for the worker thread.
+    def log(log)
+      @captures.capture(log)
+      log_captured(log)
+    end
+
+    # Queues an entry whose source captures already ran on the thread that logged it, such as one
+    # logged in a Ractor other than the main one (see RactorReceiver).
+    def log_captured(log)
+      processor.log(log)
     end
 
     # Reopen the appenders, after a fork or within the same process, each on the thread that writes
@@ -157,6 +170,27 @@ module SemanticLogger
       true
     end
 
+    # Give the snapshot of metrics to the metric appenders, on the worker thread, between writes,
+    # without waiting for it (see Appender::Async#log_metrics).
+    #
+    # Called on the worker thread itself, such as by an appender that removes a metric appender as it
+    # writes (see Metric::Collector#removing), it gives them the snapshot at once, since nothing else
+    # writes to them then, so that one being removed is given it before it is closed.
+    def log_metrics(snapshot)
+      return super unless processor.worker_thread?
+
+      appenders.log_metrics(snapshot)
+    end
+
+    # Log the entries, in order, without waiting for room on the full queue (see
+    # QueueProcessor#log_aside), for an appender that logs as it writes, or as it is flushed, such as
+    # Metric::Summary: it may run on the worker thread itself, or on a thread that the worker thread
+    # waits for, so that waiting for room would wait for ever. Those logged as the appenders are
+    # flushed are written, and flushed, before the flush returns (see #flush).
+    def log_aside(logs)
+      processor.log_aside(logs)
+    end
+
     # Returns [Integer] the number of log messages waiting on the main pipeline queue.
     def queue_size
       queue.size
@@ -211,7 +245,8 @@ module SemanticLogger
 
     # Close the appender, then remove it from the list, on the worker thread, unless it is no longer
     # listed: a close of every appender (see #close), or another removal, already closed it. Its
-    # removal is then no longer pending.
+    # removal is then no longer pending. Once a metric appender is removed, the collector is told, so
+    # that it stops collecting when that was the last one (see Metric::Collector#check).
     #
     # Reports an error rather than raise it to the worker thread, as Appenders#close does, whatever
     # its class, since one that is not a StandardError would stop the worker thread for good. Except
@@ -230,6 +265,7 @@ module SemanticLogger
       ensure
         appenders.delete(appender)
         @pending_removals.delete(appender)
+        Metric.collector.check if appender.metrics_interval
       end
     end
 

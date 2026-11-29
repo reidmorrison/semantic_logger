@@ -6,6 +6,15 @@ require "semantic_logger/appender/open_telemetry"
 module Appender
   class OpenTelemetryTest < Minitest::Test
     describe SemanticLogger::Appender::OpenTelemetry do
+      allow_deprecation(/appender: :open_telemetry\) is deprecated/)
+
+      it "is deprecated, naming appender: :otlp" do
+        ::OpenTelemetry.logger_provider = provider
+        assert_deprecated(/deprecated and will be removed in v7\. Use appender: :otlp/) do
+          SemanticLogger::Appender::OpenTelemetry.new
+        end
+      end
+
       let(:exporter) do
         ::OpenTelemetry::SDK::Logs::Export::InMemoryLogRecordExporter.new
       end
@@ -22,12 +31,8 @@ module Appender
         SemanticLogger::Appender::OpenTelemetry.new
       end
 
-      # The appender registers a global on_log subscriber to capture the Open
-      # Telemetry context. Remove it afterwards so it does not pollute other tests.
-      after do
-        SemanticLogger::Logger.subscribers&.delete(
-          SemanticLogger::Appender::OpenTelemetry::CAPTURE_CONTEXT
-        )
+      it "captures the Open Telemetry context of the thread that logs each entry" do
+        assert_includes appender.source_captures, SemanticLogger::Appender::OpenTelemetry::CAPTURE_CONTEXT
       end
 
       # Emit a log through the appender and return the single exported record.
@@ -188,7 +193,7 @@ module Appender
 
       describe "logger" do
         it "is the internal logger every appender reports its own problems to" do
-          assert_kind_of SemanticLogger::Subscriber, appender.logger
+          assert_kind_of SemanticLogger::InternalLoggerCopy, appender.logger
           assert_equal "SemanticLogger::Appender::OpenTelemetry", appender.logger.name
         end
 

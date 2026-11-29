@@ -101,26 +101,31 @@ formatter such as `:json`.
 
 ### Capturing backtraces
 
-Semantic Logger can capture the backtrace of the code that created each log entry, include its file
-name and line number in the output, and forward it to error services such as Bugsnag. To record only
-where each entry was logged, at a fraction of the cost, see
-[Recording where each entry was logged](#recording-where-each-entry-was-logged) below.
+As of v6 Semantic Logger captures no backtrace for every log entry. Where each entry was logged comes
+from its call site instead, recorded for the entries at `:error` and above by default, at a fraction of
+the cost (see [Recording where each entry was logged](#recording-where-each-entry-was-logged) below).
 
-Capturing a backtrace is expensive, so it is controlled by its own level, which defaults to
-`:error`. Only entries at this level or higher capture a backtrace:
+An appender that sends a backtrace captures one itself, on the thread that logged the entry, for the
+entries it sends: `:sentry_ruby`, `:bugsnag`, and `:honeybadger` capture one for each entry without an
+exception, at their level, `:error` by default (`:bugsnag` also for an exception that was never raised,
+which has none). Each entry captures one backtrace however many appenders ask for it. A custom appender
+does the same with a source capture that calls `log.capture_backtrace!` (see
+[Capturing what the logging thread knows](#capturing-what-the-logging-thread-knows)), and so can an
+`on_log` subscriber that needs one.
+
+`SemanticLogger.backtrace_level` still captures a backtrace for every entry at that level and above,
+whichever appender writes it, but it is deprecated, will be removed in v7, and is off (`nil`) by
+default:
 
 ~~~ruby
-# Capture backtraces for :error and :fatal entries (the default)
+# Deprecated: a backtrace for every :error and :fatal entry, as v5 captured by default
 SemanticLogger.backtrace_level = :error
 ~~~
-
-To capture a backtrace for every entry, set it to `:trace`. To turn backtrace capture off entirely,
-set it to `nil`. It is strongly recommended to leave this at `:error` or higher in production.
 
 ### Recording where each entry was logged
 
 To record the file, line, and method of the code that made each log call, set `call_site_level`.
-Entries at this level or higher record their call site. It is off (`nil`) by default:
+Entries at this level or higher record their call site. It is `:error` by default:
 
 ~~~ruby
 # Record where :info and higher entries were logged
@@ -129,7 +134,7 @@ SemanticLogger.call_site_level = :info
 # Every entry
 SemanticLogger.call_site_level = :trace
 
-# Off (the default)
+# Off
 SemanticLogger.call_site_level = nil
 ~~~
 
@@ -155,7 +160,7 @@ depth of the stack:
 | Records | The whole stack, as an Array of Strings | The file, line, and method of the log call |
 | Time added to a `logger.info` call, 100 frames deep | About 16 µs (Ruby 3.2) to 26 µs (Ruby 4.0) | About 1.5 µs |
 | On a deeper stack | Grows with the depth | The same |
-| Default | `:error` | `nil` (off) |
+| Default | `nil` (off), deprecated | `:error` |
 
 (Measured on an Apple M5; a `logger.info` call without either takes about 1.3 µs. Reading the stack
 costs much more on JRuby: about 25 µs for the call site, and 180 µs for a backtrace.) The call site is
@@ -183,7 +188,7 @@ Where each formatter writes the call site:
 | `:json`, `:raw`, `:syslog_cee`, `:fluentd` (with `need_process_info: true`), and the appenders that use them | `file`, `line` | `method` |
 | `:ecs` | `log.origin.file.name`, `log.origin.file.line` | `log.origin.function` |
 | `:new_relic_logs` | `file.name`, `line.number` | `method.name` |
-| `:open_telemetry` | `code.file.path`, `code.line.number` | `code.function.name` |
+| `:otlp`, `:otlp_json_lines` | `code.file.path`, `code.line.number` | `code.function.name` |
 
 The `:logfmt` and `:loki` formatters write neither. A custom formatter reads the call site from
 [`log.call_site`](log.html#attributes).
@@ -195,21 +200,26 @@ Which code counts as the call site:
   `Thread::Backtrace::Location` (for example from `Thread.each_caller_location`) or a
   `SemanticLogger::CallSite`, or that it has no such code with `false`, which records no call site
   without reading the stack for one. `nil` means none was supplied, so the call site is found as
-  usual. A supplied call site is only recorded when the entry is at or above `call_site_level`, so
-  that it never adds a call site to the output of an application that has not turned call sites on:
+  usual. A supplied call site is recorded at any level, even when `call_site_level` is `nil`, since
+  the code that supplies it decides when an entry needs one, such as for a query slower than a
+  threshold. To supply one only when the application asked for call sites at the entry's level,
+  and to skip the work of finding it otherwise, ask `SemanticLogger.call_site?(level)` first:
 
   ~~~ruby
   # The application code that ran the query, or none when no frame is the application's
-  logger.debug(message: "Order Load", duration: 0.4,
-               call_site: backtrace_cleaner.first_clean_location || false)
+  if SemanticLogger.call_site?(:debug)
+    call_site = backtrace_cleaner.first_clean_location || false
+  end
+  logger.debug(message: "Order Load", duration: 0.4, call_site: call_site)
   logger.info(message: "Started GET /orders", call_site: false)
   ~~~
 
   A String, or any other value that parsed data can hold, is not accepted as a call site, nor is a
   `CallSite` without a String path, an Integer line, and a String or `nil` label: a log call logs it
   as part of the payload, and a `measure_*` call ignores it. An entry
-  with `call_site: false` that captures a backtrace (see `backtrace_level`), or logs an exception,
-  still has a file name and line number from that backtrace, as the last point below says.
+  with `call_site: false` has no file name and line number either, even when it has a backtrace (see
+  [Capturing backtraces](#capturing-backtraces)) or logs an exception, since the log call said that no
+  code is where it was logged. The backtrace is still kept.
 * The first frame outside Semantic Logger, `rails_semantic_logger`, and Ruby's internal files (paths
   that start with `<internal:`). So an entry logged by a `measure_*` call, or by a logging block,
   records the code that called the logger. When the logger is called through `public_send`,
@@ -219,14 +229,14 @@ Which code counts as the call site:
   delegates, is recorded as the call site: add its path to `call_site_skip_paths` (see below).
 * When the log call supplies a `backtrace:`, the first line of that backtrace. For example
   `logger.backtrace` passes the backtrace of the thread it logs, and `rails_semantic_logger` passes
-  the application code that ran a SQL query when it captures a backtrace for the entry (see
-  `backtrace_level` above). A backtrace returned by a logging block does not change the call site.
+  the application code that ran a SQL query when `SemanticLogger.backtrace?` says to (see the
+  deprecated `backtrace_level` above). A backtrace returned by a logging block does not change the call site.
 * Entries that `rails_semantic_logger` logs for Rails' own events, such as `Processing`,
   `Completed`, `Rendered`, and SQL entries without a backtrace, are logged from Active Support's
   notifications, so their call site is an Active Support frame rather than the application's code.
 * With a call site, an entry's file name and line number are the call site's, also for an entry that
   logs an exception. Without one, they still come from a captured backtrace, or else the first line
-  of the exception's backtrace.
+  of the exception's backtrace, unless the log call passed `call_site: false`.
 
 Code that logs on behalf of its caller, such as an application's own logging helper, would always be
 recorded as the call site. Skip its frames with `call_site_skip_paths`, so that entries record the
@@ -271,7 +281,7 @@ give it `formatter: {json: {backtrace_cleaner: false}}`.
 The exception itself is never changed, so appenders that send the exception to an error service,
 such as Sentry, Bugsnag, or Honeybadger, still send its full backtrace. The other formatters,
 including `:raw` and the formatters written for a particular service, such as `:ecs`, `:loki`,
-`:new_relic_logs`, and `:open_telemetry`, write the full backtrace. So do the `:elasticsearch`,
+`:new_relic_logs`, `:otlp`, and `:otlp_json_lines`, write the full backtrace. So do the `:elasticsearch`,
 `:opensearch`, `:mongodb`, `:graylog`, `:splunk_http`, and `:honeybadger_insights` appenders, which
 build their entries with formatters of their own: giving one of them a `formatter` replaces how it
 builds its entries.
@@ -308,8 +318,9 @@ Notes:
 * The application's cleaner is looked up as each entry is written, so it can be set before or after
   the appenders are added.
 * The file name and line number of an entry are not cleaned. They are where the entry was logged when
-  it has a call site (see `call_site_level` above) or captured a backtrace (see `backtrace_level`
-  above), and otherwise the first line of the exception's backtrace.
+  it has a call site (see `call_site_level` above) or a backtrace (see
+  [Capturing backtraces](#capturing-backtraces) above), and otherwise the first line of the
+  exception's backtrace.
 
 ### Redacting sensitive keys
 
@@ -356,6 +367,132 @@ Notes:
 - Setting `SemanticLogger.cache_loggers = false` clears the cache. It can also be cleared explicitly
   with `SemanticLogger.clear_logger_cache`, for example after redefining a class.
 
+### Internal logger
+
+Semantic Logger reports its own problems, such as an appender that fails to write, to its internal
+logger rather than raising them in the application. By default it writes `:warn` and above to
+`$stderr`. Send them elsewhere with `SemanticLogger.set_internal_logger`, which takes one
+destination, as `add_appender` does: `file_name:`, `io:`, or a Ruby or Rails `Logger` as `logger:`,
+whose own level also decides which reports it writes:
+
+~~~ruby
+SemanticLogger.set_internal_logger(file_name: "log/semantic_logger.log")
+
+# Also write the :info and :trace reports, such as each flush, to $stdout, as JSON
+SemanticLogger.set_internal_logger(io: $stdout, level: :trace, formatter: :json)
+
+# Restore the default
+SemanticLogger.set_internal_logger
+~~~
+
+Its level is `:warn` unless `level:` says otherwise. It does not follow `SemanticLogger.default_level`
+or `SemanticLogger.silence`, so that turning down the application's logging never hides a problem
+with logging itself. To change it, call `set_internal_logger` again with the destination.
+
+With `file_name:` it also takes the options of `add_appender(file_name: ...)`: `reopen_period:`,
+`reopen_count:`, `reopen_size:`, `retry_count:`, `permissions:`, and `encoding:`. Give it the same
+`permissions:` as the appender that writes to the same file: after a fork, or for a file name with
+`%p` or a date in it, the internal logger may be the first to create the file. Since another appender
+may write to the same file, it takes neither `append:`, as it always appends, nor `exclusive_lock:`,
+since a second lock on a file that the process already holds locked would wait for good. Any other
+option raises `ArgumentError`. The internal logger reports its own problems, such as a log file that
+it cannot open, to `$stderr` at `:warn` and above, whatever its `level:`, since it cannot report them
+to itself. To report to the file of an appender, with that appender's options, add the appender
+with `internal_logger: true` instead (see [Reporting to an appender's destination](#reporting-to-an-appenders-destination)).
+
+`SemanticLogger.reopen`, such as after a log rotation, and the reopen in a forked child reopen that
+file too. It is closed once the internal logger is replaced; a stream or Ruby `Logger` given to it
+is neither reopened nor closed.
+
+~~~ruby
+SemanticLogger.set_internal_logger(file_name: "log/production.log", reopen_period: "1d", permissions: 0o640)
+~~~
+
+A formatter given as a Symbol or Hash, such as `formatter: :json`, is built for the internal logger
+alone. Do not give it a formatter object that an appender already uses: the two write from different
+threads, and a formatter keeps the entry it is formatting.
+
+Each report is named after what made it, such as the appender that failed, or
+`SemanticLogger::Appenders` for the processor that writes to the appenders; a report made with
+`SemanticLogger.internal_logger.warn(...)` in the main Ractor is named `SemanticLogger`.
+`set_internal_logger` cannot be called from a signal trap, where it raises `ThreadError`.
+
+It takes effect at once: the running processor, and the appenders already added, report their next
+problem to it, apart from an appender given a logger of its own with `appender.logger = ...` (set it
+to `nil` to follow the internal logger again). `appender.logger` writes each report through the
+internal logger as it is then, so the client library of the `:mongodb`, `:elasticsearch`,
+`:opensearch`, `:kafka`, `:rabbitmq`, and `:sentry_ruby` appenders, which is given it as the appender
+connects, follows the internal logger too.
+
+It cannot be a logger returned by `SemanticLogger[...]`, which would log the report of a failing
+appender back to that appender, nor an appender given as `logger:`: give its destination as
+`file_name:` or `io:` instead. Code that extends Semantic Logger can report its own problems there
+too, with `SemanticLogger.internal_logger.warn("...")`.
+
+#### Reporting to an appender's destination
+
+To have Semantic Logger report its problems to the destination of one of the appenders, such as the
+application's log file, give that appender `internal_logger: true` as it is added, rather than call
+`set_internal_logger`:
+
+~~~ruby
+SemanticLogger.add_appender(file_name: "log/production.log", formatter: :json, internal_logger: true)
+SemanticLogger.add_appender(appender: :elasticsearch, url: "http://localhost:9200")
+
+# Also write the :info reports, such as each reopen
+SemanticLogger.add_appender(io: $stdout, formatter: :json, internal_logger: {level: :info})
+
+# A formatter of its own, for an appender whose formatter is an object, a Proc, or a block
+SemanticLogger.add_appender(file_name: "log/app.log", formatter: MyFormatter.new, internal_logger: {formatter: :default})
+~~~
+
+Pick the destination least likely to fail along with what it reports on: a local file, else a stream.
+The internal logger writes to it with a writer of its own, since it is written from many threads and an
+appender from one at a time. It takes the appender's destination, its formatter, which it builds again,
+and with `file_name:` its file options, as `set_internal_logger` takes them, but not the appender's
+`level:`, `filter:`, or `async:`: it writes `:warn` and above, or the `level:` of a Hash given as
+`internal_logger:`, and is never asynchronous. A `formatter:` in that Hash, a Symbol or Hash, is the
+internal logger's in place of the appender's.
+
+It stays the internal logger while that appender is added: once it is removed, such as with
+`SemanticLogger.remove_appender` or `SemanticLogger.close`, the default comes back. The last one set
+wins: `set_internal_logger`, or another appender added with `internal_logger:`, replaces it, and the
+appender it replaced can then be removed without bringing back the default. Each of these raises
+`ArgumentError`, and adds no appender:
+
+- `internal_logger:` with `appender:` or `metric:`, which may be the very destination that fails.
+- `append: false`, since the appender would then write over the internal logger's reports, which
+  always appends: give the internal logger a file of its own with `set_internal_logger` instead.
+- A formatter that is not a Symbol or Hash, such as a formatter object, a Proc, or a block, which the
+  appender and the internal logger would share, unless `internal_logger:` gives a `formatter:` of its
+  own; and a `formatter:` of its own that is not a Symbol or Hash.
+- A logger returned by `SemanticLogger[...]`, or an appender, as `logger:`.
+- A value other than true, false, nil, or a Hash of `level:` and `formatter:`.
+
+### Levels and settings in code that extends Semantic Logger
+
+A library that builds on Semantic Logger, such as rails_semantic_logger, can ask about levels and the
+settings above without depending on how Semantic Logger keeps them:
+
+~~~ruby
+# The level as Semantic Logger names it, for any level it accepts.
+# Raises ArgumentError for nil or a level it does not know, so check a level once, as it is configured.
+SemanticLogger.normalize_level("WARN")         # => :warn
+SemanticLogger.normalize_level(::Logger::INFO) # => :info
+
+# Whether an entry at the level records where it was logged (see call_site_level),
+# such as before looking for the call site of an entry yourself, which is recorded at any level.
+SemanticLogger.call_site?(:info)
+
+# Whether an entry at the level captures a backtrace for every appender (see the deprecated
+# backtrace_level, which is off by default). An entry about the
+# application code that a library ran can then log the backtrace from that code, leaving out the
+# frames of gems, of Ruby's own libraries, and of Semantic Logger, at the top of the stack.
+if logger.debug? && SemanticLogger.backtrace?(:debug)
+  logger.debug(message: "Query", backtrace: SemanticLogger.application_backtrace)
+end
+~~~
+
 ---
 
 ## Per-appender settings
@@ -363,9 +500,8 @@ Notes:
 Each destination is added with `SemanticLogger.add_appender`. The full catalogue of destinations,
 and the options specific to each, is in [Appenders](appenders.html). Each call adds one destination,
 given as one of `file_name:`, `io:`, `logger:`, `appender:`, or `metric:`; to write to several, call
-it once for each. Given more than one of them, `add_appender` adds only the first, in that order, and
-reports a [deprecation warning](upgrading.html#seeing-deprecation-warnings) that names the others,
-which it ignores; v6 raises an `ArgumentError`. A destination given as `nil` is not one, so that
+it once for each. Given more than one of them, `add_appender` raises an `ArgumentError` that names
+them. A destination given as `nil` is not one, so that
 settings of which only one is set can be passed on, such as
 `file_name: options[:log_file], io: options[:log_io]`.
 
@@ -638,7 +774,7 @@ The block returns what the appender writes. For `io:`, `file_name:`, and `logger
 as a String: `io:` and `file_name:` write it followed by a newline, and `logger:` passes it to the
 wrapped logger.
 
-A block works the same way for an appender or metric subscriber named by a Symbol. It takes the
+A block works the same way for an appender named by a Symbol. It takes the
 place of the formatter the appender uses by default, so it returns what that formatter returns: a
 String for the text and JSON destinations, such as `:tcp`, `:udp`, `:http`, and `:syslog` with its
 default local url, and a Hash for those that store a document, such as `:elasticsearch` and
@@ -646,16 +782,17 @@ default local url, and a Hash for those that store a document, such as `:elastic
 builds the whole request body or syslog packet, so a block would have to build it too: use a
 formatter class instead, such as a subclass of `SemanticLogger::Formatters::Loki` or
 `SemanticLogger::Formatters::Syslog` (see [Formatter as a class](#formatter-as-a-class)). A metric
-subscriber formats a metric: `metric: :new_relic` expects the metric name, `metric: :signalfx` the
-JSON body it posts, and `metric: :statsd` does not use a formatter, so it never calls the block.
+appender, such as `metric: :statsd` or `metric: :signalfx`, takes no log entries, so it takes no
+formatter: a block, or `formatter:`, given to one raises an `ArgumentError` (see
+[Metrics](metrics.html#add-a-metric-appender)).
 
 ~~~ruby
 SemanticLogger.add_appender(file_name: "development.log") { |log| "#{log.name} -- #{log.message}" }
 SemanticLogger.add_appender(appender: :tcp, server: "localhost:514") { |log| "#{log.level} #{log.message}" }
 ~~~
 
-A block formats one entry at a time, so it cannot format the single request that `:http`, `:loki`,
-and `metric: :signalfx` send for a whole batch when added with `batch: true`: those need a formatter
+A block formats one entry at a time, so it cannot format the single request that `:http` and
+`:loki` send for a whole batch when added with `batch: true`: those need a formatter
 that implements `#batch(logs, logger)`, such as the one each uses by default. `add_appender` raises
 an `ArgumentError` for a block, or any other formatter that cannot format a batch, given to one of
 them with `batch: true`. Add it without `batch: true` to send one request for each entry, formatted
@@ -677,9 +814,8 @@ SemanticLogger.add_appender(file_name: "development.log", formatter: formatter)
 ~~~
 
 An appender created with `new` and added as `appender:` or `metric:` already has its formatter, so
-`add_appender` ignores a block given with it, as it does `formatter:`, and reports a
-[deprecation warning](upgrading.html#seeing-deprecation-warnings); v6 raises an `ArgumentError`.
-Give the block, or `formatter:`, to `new` instead:
+`add_appender` raises an `ArgumentError` for a block given with it, as it does for `formatter:` and
+the other appender options. Give the block, or `formatter:`, to `new` instead:
 
 ~~~ruby
 appender = SemanticLogger::Appender::Tcp.new(server: "localhost:514") { |log| "#{log.level} #{log.message}" }
@@ -734,6 +870,12 @@ See
 and
 [SemanticLogger::Formatters::Color](https://github.com/reidmorrison/semantic_logger/blob/main/lib/semantic_logger/formatters/color.rb)
 for all the methods that can be overridden.
+
+A formatter that writes something that only the thread that logged the entry can read, such as the
+trace each entry was logged in, from `SemanticLogger::Otlp::TraceContext.of(log)`, returns its capture
+from `#source_captures`, which its appender returns as its own (see
+[Capturing what the logging thread knows](#capturing-what-the-logging-thread-knows)). A subclass of
+`:json` or `:otlp` already returns `SemanticLogger::Otlp::TraceContext::CAPTURES`.
 
 To replace the formatter on an appender that is already installed, for example in a Rails app:
 
@@ -889,9 +1031,48 @@ class SimpleAppender < SemanticLogger::Subscriber
   # Optional
   def close
     puts "Closing :)"
+  ensure
+    super
   end
 end
 ~~~
+
+Call `super` from `#close`, as above.
+
+#### Capturing what the logging thread knows
+
+The appender writes on a thread of its own, so it cannot read what only the thread that logged the
+entry knows, such as a client's current scope, or the current trace. Return the objects that keep it
+on the entry from `#source_captures`: Semantic Logger calls each with the entry on the thread that
+logged it, after the `on_log` subscribers, while the appender is added. A capture keeps an object for
+the appender with `log.capture(key, value)`, which formatters do not write, and the appender reads it
+with `log.captured(key)`. A capture can also take a backtrace with `log.capture_backtrace!`, which
+keeps one that the entry already has:
+
+~~~ruby
+class SimpleAppender < SemanticLogger::Subscriber
+  # Constants, so that each runs once per entry however many of these appenders are added.
+  CAPTURE_SCOPE     = ->(log) { log.capture(:my_service, MyService.current_scope) }
+  CAPTURE_BACKTRACE = ->(log) { log.capture_backtrace! unless log.exception }
+
+  # Those of the formatter, such as the capture of the current trace for :json, and its own.
+  def source_captures = [*super, CAPTURE_SCOPE, CAPTURE_BACKTRACE]
+
+  def log(log)
+    MyService.deliver(format_log(log), scope: log.captured(:my_service), backtrace: log.backtrace)
+  end
+end
+~~~
+
+Each capture runs only for an entry that an appender returning it writes at its level, as its
+`#writes_level?(log)` answers, and once per entry, however many appenders return it. An appender
+whose `#should_log?` accepts entries below its level also overrides `#writes_level?` to accept them.
+The capture decides anything more, such as to take a backtrace only for an entry without an
+exception. The appender's `filter` runs later, on its own thread. A capture that raises is reported
+to the internal logger. Keep captures fast: they run in every log call of the application. An appender whose captures change after it was added, other than
+by `formatter=`, calls `SemanticLogger::SourceCaptures.changed` afterwards. In a Ractor other than the
+main one, only the captures that are shareable run, such as a module with a `call` method, for every
+entry logged there.
 
 Do not give the appender an option of the same name as one that `super` already accepts, such as
 `host` or `level`: the appender's own keyword would take the value, so `super` would never receive
@@ -1210,7 +1391,8 @@ end
 
 Because these callbacks run on the application's own thread, keep them fast. The captured context is
 available to appenders and formatters as `log.context`, and formatters that write the context, such
-as `:loki`, write it too. To hand an appender of your own an object it needs from the logging thread
-that is not log data, such as a client's current scope, use `log.capture(key, value)` instead, and
-read it in the appender with `log.captured(key)`: formatters do not write it, unless one is built
-for that appender and reads its key.
+as `:loki`, write it too. An appender of your own that needs something from the logging thread that
+is not log data, such as a client's current scope, captures it itself instead (see
+[Capturing what the logging thread knows](#capturing-what-the-logging-thread-knows)). The `on_log`
+subscribers run before those captures, so a subscriber that needs a backtrace takes one with
+`log.capture_backtrace!`.
