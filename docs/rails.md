@@ -1171,6 +1171,38 @@ A metric appender, which refuses a formatter in Semantic Logger v6, an appender 
 (`logger:`), and an appender named by a Symbol (such as `appender: :syslog`) keep their own default
 formatter, so the last two no longer write colored text.
 
+### Backtraces with no application frames are shortened
+
+An exception with none of your application's frames, such as an
+`ActionController::InvalidAuthenticityToken` raised by Rails' own callbacks, now logs the framework's
+frames shortened by `Rails.backtrace_cleaner`, as in Rails' own log, such as
+`actionpack (8.1.4) lib/...`, rather than every frame with its absolute path. See
+[Cleaning exception backtraces](#cleaning-exception-backtraces).
+
+`SemanticLogger.backtrace_cleaner` is now a `RailsSemanticLogger::BacktraceCleaner` that wraps
+`Rails.backtrace_cleaner`, and has only `#clean`. Add silencers and filters to
+`Rails.backtrace_cleaner`, as `config/initializers/backtrace_silencers.rb` does: a call such as
+`SemanticLogger.backtrace_cleaner.add_silencer { ... }` now raises `NoMethodError`.
+
+### Other log output changes
+
+Each of these makes the text log match Rails' own. Update a log search or alert that matches the old
+text.
+
+* Active Job: a job is performed `from` its queue, as in
+  `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms`, where it said `to`, and the
+  `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming` and step messages no longer
+  name the queue.
+* Active Job's `arguments` and Action Mailer's `args` are JSON on one line, such as `[7]`, rather than
+  pretty-printed across several lines. Active Job's `scheduled_at` is to the nanosecond, as Active Job
+  serializes it.
+* Action Mailer: a field that the event does not have, such as the `subject` of the
+  `processed outbound mail` entry, is left out rather than logged as `nil`.
+* Action Controller: the fragment cache entries name the expanded key, such as
+  `Read fragment views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
+  entry of an action that raised no longer has `exception_object` in its payload: the exception is
+  logged on its own entry when `ActionDispatch::DebugExceptions` renders it.
+
 ---
 
 ## Upgrading to v5.3
@@ -1182,11 +1214,8 @@ these before you upgrade if a log query, dashboard, or alert depends on them.
 ### Exception backtraces are cleaned
 
 The backtraces of logged exceptions are now cleaned with `Rails.backtrace_cleaner`, as in Rails' own
-log: only your application's frames are written, relative to `Rails.root`, or, for an exception with
-none, the framework's frames, shortened as in `actionpack (8.1.4) lib/...`. Error services, such as
-Sentry, still receive the full backtrace. `SemanticLogger.backtrace_cleaner` is a
-`RailsSemanticLogger::BacktraceCleaner` that wraps `Rails.backtrace_cleaner`: add silencers and filters
-to `Rails.backtrace_cleaner`, as in `config/initializers/backtrace_silencers.rb`. To log full backtraces again, set the `BACKTRACE`
+log: only your application's frames are written, relative to `Rails.root`. Error services, such as
+Sentry, still receive the full backtrace. To log full backtraces again, set the `BACKTRACE`
 environment variable, or turn cleaning off in `config/application.rb`:
 
 ~~~ruby
@@ -1240,19 +1269,6 @@ See [Source file name, line number, and method](#source-file-name-line-number-an
   `source` in their payload.
 * Rails 8.1+: open redirects and path relative redirects reported with `:notify` are now logged at
   `:warn`. On Rails 8.2, CSRF failures are logged at `:warn` again.
-* Active Job: as in Rails' own log, a job is now performed `from` its queue, as in
-  `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms`, where it said `to`, and the
-  `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming` and step messages no longer
-  name the queue. Update searches that match `Performed ... to`.
-* Active Job's `arguments` and Action Mailer's `args` are JSON on one line, such as `[7]`, rather than
-  pretty-printed across several lines. Active Job's `scheduled_at` is to the nanosecond, as Active Job
-  serializes it.
-* Action Mailer: a field that the event does not have, such as the `subject` of the
-  `processed outbound mail` entry, is left out rather than logged as `nil`.
-* Action Controller: the fragment cache entries name the expanded key, as in Rails' own log, such as
-  `Read fragment views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
-  entry of an action that raised no longer has `exception_object` in its payload: as in Rails' own
-  log, the exception is logged on its own entry when `ActionDispatch::DebugExceptions` renders it.
 
 See the [CHANGELOG](https://github.com/reidmorrison/rails_semantic_logger/blob/main/CHANGELOG.md)
 for the full list, including Rails 8.2 support.
