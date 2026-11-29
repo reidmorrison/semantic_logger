@@ -5205,15 +5205,46 @@ Then choose how the application hands its entries to the Collector:
 ## Rails
 
 [rails_semantic_logger](https://github.com/reidmorrison/rails_semantic_logger) is a companion gem
-that wires Semantic Logger into Rails for you. Once installed it:
+that wires Semantic Logger into Rails for you. It replaces the Rails logger and Rails' own log
+subscribers, so Rails, your application code, and many common gems log structured data through
+Semantic Logger, and it reports what Rails' own logs leave out in production:
 
-* Replaces the default Rails logger with Semantic Logger, so Rails, your application code, and many
-  common gems all log through it.
-* Collapses the several lines Rails normally logs per request into a single, structured "Completed"
-  line, while keeping the individual fields (controller, action, status, durations, and so on)
-  searchable.
-* Lets you send logs anywhere Semantic Logger supports: the standard Rails log file, standard out as
-  JSON for a container platform, a centralized log service, or several of these at once.
+* **Slow queries in production.** Rails logs every query at `:debug`, which production does not
+  log. Set `slow_query_duration`, and each query that takes at least that long is logged at
+  `:warn`, with the file, line, and method of the code that ran it. See [Slow queries](#slow-queries).
+* **N+1 queries in production.** With Active Record's strict loading set to report rather than
+  raise, each lazy load of an association, the start of an N+1 query, is logged at `:warn` with where
+  it happened, and counted by model and association. The queries each action sends to the database
+  are recorded too, so the actions that send the most stand out across all of their requests. See
+  [Strict loading violations](#strict-loading-violations) and [Metrics](#metrics).
+* **Where each entry came from.** In development, each entry records the file, line, and method of
+  the code behind it, such as `orders_controller.rb:12 OrdersController#create`. For Rails' own
+  events, such as a query, a redirect, a render, or a job, that is the application code behind them,
+  not Active Support's frame. Elsewhere, slow queries and strict loading violations always record it.
+  See [Source file name, line number, and method](#source-file-name-line-number-and-method).
+* **One structured line per request.** The several lines Rails logs for a request become a single
+  "Completed" entry, whose fields (controller, action, status, durations, query counts, and so on)
+  stay searchable.
+* **Metrics without extra instrumentation.** Requests, queries, views, jobs, mailers, and the cache
+  are measured under OpenTelemetry's names, whatever is logged, and sent once a metric appender, such
+  as OTLP, is added. See [Metrics](#metrics).
+* **No secrets in the logs.** The keys in `config.filter_parameters`, such as `password` and
+  `token`, are redacted from every entry, not only from the request parameters. See
+  [Redacting sensitive data](#redacting-sensitive-data).
+* **Background jobs too.** Active Job, Sidekiq, and Solid Queue log structured entries, with their
+  own metrics. See [Background job loggers](#background-job-loggers).
+* **Logs anywhere.** The standard Rails log file, standard out as JSON for a container platform, a
+  centralized log service, OpenTelemetry, or several of these at once. See
+  [Configuring where logs go](#configuring-where-logs-go-the-appenders-block).
+
+> **New in v6:** [slow query logging](#slow-queries), [strict loading violations](#strict-loading-violations)
+> at `:warn` with where they happened, the queries each action sends to the database, and
+> [metrics](#metrics) under OpenTelemetry's names, recorded whatever is logged. Rails'
+> `verbose_query_logs`, `verbose_enqueue_logs`, and `verbose_redirect_logs` record where each entry
+> came from at any level. `bin/rails generate rails_semantic_logger:install` converts an application
+> off the options removed in v6, and `bin/rails generate rails_semantic_logger:observability` adds a
+> local OpenTelemetry Collector, ClickHouse, and Grafana with dashboards (see
+> [ClickHouse](clickhouse.html)). Upgrading? See [Upgrading to v6](#upgrading-to-v6).
 
 This page is a step-by-step guide that assumes no prior knowledge of either gem. Work through it
 top to bottom: each section builds on the previous one. For the underlying logging API (logging
@@ -5651,6 +5682,45 @@ To change the level inside a running `rails console`:
 SemanticLogger.default_level = :debug
 ~~~
 
+### Slow queries
+
+Active Record logs each query at `:debug`, which production does not log. To log the queries that
+take at least a number of milliseconds there, at `:warn`, with where each one ran:
+
+~~~ruby
+config.rails_semantic_logger.slow_query_duration = 500
+~~~
+
+~~~
+2026-11-28 10:14:03.118245 W [8462:puma srv tp 001 order.rb:42 Order.recent] (612.4ms) ActiveRecord::Base -- Order Load -- {sql: "SELECT ...", binds: {status: "open"}, allocations: 1842}
+~~~
+
+To log them at another level, `:info`, `:error`, or `:fatal`:
+
+~~~ruby
+config.rails_semantic_logger.slow_query_log_level = :info
+~~~
+
+Only a slow query looks for where it ran. Its entry carries the query's SQL, as at `:debug`. Bind
+values are filtered by `config.filter_parameters`, as Active Record filters them, but values written
+into the SQL itself, such as `where("email = 'user@example.com'")`, are not: pass values as binds,
+such as `where(email: email)`, in code whose queries may be slow.
+
+To log every query in production for a while, give Active Record's logger its own level, which
+leaves the rest of the application at its level:
+
+~~~ruby
+ActiveRecord::Base.logger.level = :debug
+~~~
+
+### Strict loading violations
+
+With `config.active_record.action_on_strict_loading_violation = :log`, Active Record reports a lazy
+load of an association that is marked for strict loading, such as an N+1 query, instead of raising.
+Rails Semantic Logger logs each violation at `:warn`, where Rails logs it at `:debug`, with where it
+happened, so that it is seen in production, and counts it as
+`rails.active_record.strict_loading_violations` (see [Metrics](#metrics)).
+
 ### Re-enable Started, Processing, and Rendered messages
 
 By default these messages are logged at `:debug` so they do not appear in production. To show them:
@@ -5789,6 +5859,12 @@ To stop recording them in development, set it to `nil` in `config/application.rb
 config.semantic_logger.call_site_level = nil
 ~~~
 
+Rails' `config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and, on
+Rails 8.1+, `config.action_dispatch.verbose_redirect_logs` ask for where their entries come from, so
+the queries, jobs, and redirects they cover record their call site at any level, even with
+`call_site_level = nil`. A new application turns all three on in development. Turn an option off
+to leave its call sites out.
+
 This reads only the stack frames up to the code that made the log call, so it is cheap enough to
 leave on in production. See
 [Recording where each entry was logged](config.html#recording-where-each-entry-was-logged) for its
@@ -5816,9 +5892,11 @@ worker's middleware, is not taken for the code behind an entry that Rails logs o
 from your code, as it does to render an action's template, or to perform a job from its queue. The
 application code is the first frame that the subscriber's `backtrace_cleaner` keeps,
 `Rails.backtrace_cleaner` unless you assign another, such as
-`RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner`. It is also the `source` that
-`config.active_record.verbose_query_logs` and `config.active_job.verbose_enqueue_logs` add to the
-payload.
+`RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner`. Finding it walks the stack and
+asks the cleaner about each frame, as Rails' own `verbose_query_logs` does, which measured about 150
+to 200 µs per query, so an entry records it only when the call site level or one of the options
+above asks for it, or for a slow query or a strict loading violation (see
+[Slow queries](#slow-queries)).
 
 As of v6 no backtrace is captured for every entry: an appender that sends one, such as
 `:sentry_ruby`, captures it for the entries it sends (see
@@ -6098,7 +6176,8 @@ Rails Semantic Logger records metrics for requests, database queries, jobs, view
 cache, whatever is logged. They are named after the
 [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) where one
 exists, so dashboards built for those conventions work unchanged, and under the system that owns
-the event otherwise. Each histogram is in seconds.
+the event otherwise. Each duration histogram is in seconds, and
+`rails.action_controller.process_action.queries` counts queries.
 
 Nothing is sent until a [metric appender](metrics.html) is added, such as OTLP to a local
 OpenTelemetry Collector; until then a metric costs about 40 ns:
@@ -6128,7 +6207,9 @@ config.rails_semantic_logger.metrics = false
 | `rails.action_controller.csrf_events` | counter | CSRF checks that failed or fell back (Rails 8.2+) | `rails.action_controller.csrf.reason` |
 | `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` | histogram | Sending files and data, and fragment caching | `rails.cache.operation.name` (fragment cache) |
 | `rails.action_view.render.duration` | histogram | Each template, partial, layout, and collection rendered | `rails.action_view.render.kind`, `rails.action_view.template` (`articles/show.html.erb`) |
+| `rails.action_controller.process_action.queries` | histogram | The queries an action sent to the database before it returned: all but schema and transaction statements, and those served from the query cache. A high count points to an N+1 query | `code.function.name` |
 | `db.client.operation.duration` | histogram | Each query sent to the database (not cached, schema, or explain queries) | `db.system.name`, `db.namespace`, `db.operation.name`, `error.type` |
+| `rails.active_record.strict_loading_violations` | counter | Strict loading violations, with `action_on_strict_loading_violation = :log` | `rails.active_record.model` (`Article`), `rails.active_record.association` (`comments`) |
 | `messaging.client.sent.messages` | counter | Jobs enqueued | `messaging.system.name` (`active_job`), `messaging.destination.name` (the queue), `messaging.active_job.job.class` |
 | `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), the adapter, `error.type` |
 | `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job` or `sidekiq`), the queue, the job class, `error.type` |
@@ -6337,7 +6418,7 @@ that reads the old names; see [Metrics](#metrics) for the new ones:
 | `rails.controller.redirect_to`, `halted_callback`, `rescue_from_callback`, `open_redirect`, `unsafe_redirect`, `csrf_*` | `rails.action_controller.redirects`, `halted_callbacks`, `rescued_exceptions`, `unsafe_redirects`, `csrf_events` |
 | `rails.controller.send_file`, `send_data`, and the fragment cache events | `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` |
 | `rails.view.render.template`, `partial`, `layout`, `collection` | `rails.action_view.render.duration`, by `rails.action_view.render.kind` |
-| none | `db.client.operation.duration` and `rails.cache.operation.duration` |
+| none | `db.client.operation.duration`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, and `rails.active_record.strict_loading_violations` |
 | `rails.job.enqueue`, `enqueue_at`, `enqueue_all` | `messaging.client.sent.messages` and `messaging.client.operation.duration` |
 | `rails.job.perform`, `perform_start` | `messaging.process.duration` and `active_job.queue.duration` |
 | `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
@@ -6350,6 +6431,26 @@ v5 recorded a metric only with an entry logged at `:info` or above, so it record
 by default; v6 records every render, query, and job. Turning off the Sidekiq perform messages with
 `perform_messages = false` or `skip_default_job_logging` no longer turns off its metrics; set
 `config.rails_semantic_logger.metrics = false` for that.
+
+### Log output changes
+
+* `config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and
+  `config.action_dispatch.verbose_redirect_logs` record each entry's call site instead of a `source`
+  in its payload: the text formatters write it after the thread, such as `user.rb:12 User.recent`,
+  the `:json` formatter as `file`, `line`, and `method`, where `file` is the full path rather than
+  one relative to `Rails.root`, and the OpenTelemetry formatter as `code.file.path`,
+  `code.line.number`, and `code.function.name`. Update any query or alert that reads `source`. They
+  record it at any level, even with `call_site_level = nil`.
+* A strict loading violation is logged at `:warn` instead of `:debug`.
+* A query no longer carries a backtrace of its own while the deprecated `backtrace_level` is set:
+  its call site says where it ran. Without one, as outside development while `verbose_query_logs`
+  is off, or for a query that no application code ran, as in a migration, the entry keeps the
+  backtrace that Semantic Logger captures, which starts in Active Support, and names no file and
+  line. Outside development, set `config.semantic_logger.call_site_level = :debug`, or turn on
+  `verbose_query_logs`, to record where each query ran.
+* Development records the call site of every entry whatever `call_site_level` was before the
+  application's configuration is read. Set it in `config/application.rb`,
+  `config/environments/development.rb`, or an initializer.
 
 ### `add_server` and `add_console` give only a stream or a file the color formatter
 
