@@ -5122,7 +5122,7 @@ declares its appenders, then adds the OTLP appenders to the development one. In 
 ~~~ruby
 # config/environments/development.rb
 config.rails_semantic_logger.appenders do |appenders|
-  appenders.add(file_name: config.paths["log"].first, formatter: {color: {ap: {multiline: false}}})
+  appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: {color: {ap: {multiline: false}}})
   appenders.add_server(io: $stdout, formatter: :color)
   appenders.add_console(io: $stderr, formatter: :color)
 
@@ -6421,7 +6421,7 @@ the `rails_semantic_logger:install` generator that converts them. Declare the de
 
 | Removed option | Instead |
 |----------------|---------|
-| `config.rails_semantic_logger.format = :json` | `appenders.add(file_name: config.paths["log"].first, formatter: :json)` |
+| `config.rails_semantic_logger.format = :json` | `appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: :json)` |
 | `config.rails_semantic_logger.ap_options = {multiline: true}` | `formatter: {color: {ap: {multiline: true}}}` on the appender |
 | `config.rails_semantic_logger.filter = /MyClass/` | `filter: /MyClass/` on the appender |
 | `config.rails_semantic_logger.console_logger = false` | Declare your appenders, without an `add_console` one |
@@ -6438,7 +6438,11 @@ existing application:
   `config.log_formatter`, and a `RAILS_LOG_TO_STDOUT` block that only sets the Rails logger. It keeps
   `config.log_level` and `config.log_tags`, which are used.
 * In each environment file that declares no appenders, unless `config/application.rb` declares them,
-  it writes an appenders block with today's defaults, the log file at `config.paths["log"].first`.
+  it writes an appenders block with today's defaults, the log file at
+  `RailsSemanticLogger.default_log_file_name(config)`: `config.paths["log"].first`, with each `%` of
+  `config.root` doubled, so that an application under a directory such as `my%20app` boots and logs
+  to that file, since Semantic Logger reads a `%` in a file name as a format directive. A directive
+  in the log path itself, such as `config.paths["log"] = "log/app-%p.log"`, still expands.
   The deployed environments also get commented-out alternatives: JSON on standard out for a
   container, or text on standard out with the logs and metrics over OTLP to a Collector. Since
   declarations from every file add up, it writes no environment blocks at all when `config/application.rb` declares appenders.
