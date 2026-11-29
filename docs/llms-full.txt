@@ -5800,10 +5800,12 @@ worker's middleware, is not taken for the code behind an entry that Rails logs o
 from your code, as it does to render an action's template, or to perform a job from its queue. The
 application code is the first frame that the subscriber's `backtrace_cleaner` keeps,
 `Rails.backtrace_cleaner` unless you assign another, such as
-`RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner`. It is also the call site that
+`RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner`.
+
 `config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and, on Rails
-8.1+, `ActionDispatch.verbose_redirect_logs` record for each query, enqueue and `Redirected to`
-entry, whatever `call_site_level` is. Turn an option off to leave those call sites out.
+8.1+, `ActionDispatch.verbose_redirect_logs` record these call sites whatever `call_site_level` is:
+for each query and strict loading violation, each Active Job `:info` and `:error` entry, and each
+`Redirected to` entry. Turn an option off to leave those call sites out.
 
 As of v6 no backtrace is captured for every entry: an appender that sends one, such as
 `:sentry_ruby`, captures it for the entries it sends (see
@@ -6355,6 +6357,16 @@ frames shortened by `Rails.backtrace_cleaner`, as in Rails' own log, such as
 `Rails.backtrace_cleaner`, as `config/initializers/backtrace_silencers.rb` does: a call such as
 `SemanticLogger.backtrace_cleaner.add_silencer { ... }` now raises `NoMethodError`.
 
+### The `verbose_*_logs` options record a call site instead of `source`
+
+`config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and, on Rails
+8.1+, `ActionDispatch.verbose_redirect_logs` no longer add `source` to the payload. The entries they
+apply to record their call site instead, whatever `call_site_level` is (see
+[Source file name, line number, and method](#source-file-name-line-number-and-method)): the text
+formatters write it after the thread name, such as `[1234:puma 1 user.rb:12 User.recent]`, and the
+`:json` formatter as `file`, `line`, and `method`. The `file` is the full path, where `source` was
+relative to `Rails.root`. Update a log search or alert that matches `payload.source`.
+
 ### Other log output changes
 
 Each of these makes the text log match Rails' own. Update a log search or alert that matches the old
@@ -6432,11 +6444,12 @@ See [Source file name, line number, and method](#source-file-name-line-number-an
   `payload.binds.nil`.
 * Active Job: the message of an enqueue that failed now closes its parentheses:
   `Failed enqueuing MyJob (Job ID: 1a2b) to Sidekiq(default): RuntimeError (boom)`.
+* Action Controller: the `source` of a `Redirected to` entry, written when
+  `ActionDispatch.verbose_redirect_logs` is on, is now relative to `Rails.root` instead of an absolute
+  path.
 * `config.active_record.verbose_query_logs` and `config.active_job.verbose_enqueue_logs`, which new
-  Rails applications turn on in development, are now honored: each query and enqueue entry records
-  the call site of the application code behind it, whatever `call_site_level` is.
-* Action Controller: on Rails 8.1+, while `ActionDispatch.verbose_redirect_logs` is on, a
-  `Redirected to` entry records its call site instead of a `source` in its payload.
+  Rails applications turn on in development, are now honored: query and enqueue entries gain a
+  `source` in their payload.
 * Rails 8.1+: open redirects and path relative redirects reported with `:notify` are now logged at
   `:warn`. On Rails 8.2, CSRF failures are logged at `:warn` again.
 
