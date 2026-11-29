@@ -152,30 +152,43 @@ module SemanticLogger
 
     private_class_method :build
 
-    # Returns [Subscriber|nil] a new internal logger, the one that Semantic Logger reports its own problems to (see
-    # SemanticLogger.set_internal_logger), for the one destination given, or nil for none, which restores the
+    # Returns [[Subscriber, :close | nil] | nil] a new internal logger, the one that Semantic Logger reports its own
+    # problems to (see SemanticLogger.set_internal_logger), for the one destination given, and whether it opened
+    # that destination, as .build says: :close for `file_name:`, which nothing else holds, so it is to be closed once
+    # replaced, and nil for the caller's own `io:` or `logger:`. Returns nil for no destination, which restores the
     # default.
     #
     # An internal logger reports problems with logging itself, so it has a level of its own, :warn unless another is
-    # given, rather than following SemanticLogger.default_level. It is never asynchronous: its reports are written as
-    # they are made, often on the worker thread of the appender that reports a problem with its own queue. It is
-    # named "SemanticLogger", as is each report made to it directly, rather than through a copy named after the
-    # appender that reports (see InternalLoggerCopy).
+    # given (nil is not one), rather than following SemanticLogger.default_level. It is never asynchronous: its
+    # reports are written as they are made, often on the worker thread of the appender that reports a problem with
+    # its own queue. It is named "SemanticLogger", as is the default (see Processor.logger).
     #
-    # Raises ArgumentError for more than one destination, or for a SemanticLogger::Logger as `logger:`.
-    def self.build_internal_logger(file_name: nil, io: nil, logger: nil, level: :warn, formatter: nil, &)
+    # Raises ArgumentError for more than one destination, for a level, formatter, or block without a destination,
+    # which would otherwise restore the default without them, or for a SemanticLogger::Logger as `logger:`.
+    def self.build_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, &block)
       given = {file_name: file_name, io: io, logger: logger}.filter_map { |name, value| "#{name}:" if value }
-      return if given.empty?
-
       if given.size > 1
+        raise(ArgumentError, "set_internal_logger takes one destination, but was given #{word_list(given)}.")
+      end
+
+      if given.empty?
+        return unless level || formatter || block
+
         raise(ArgumentError,
-              "set_internal_logger takes one destination, but was given #{word_list(given)}.")
+              "set_internal_logger was given a level, formatter, or block without a destination. " \
+              "Give file_name:, io:, or logger: with them; call it with nothing to restore the default.")
       end
       refuse_semantic_logger(logger)
+      if logger.is_a?(Subscriber)
+        # A Wrapper would format each report twice: once for the appender it wraps, which formats it again.
+        raise(ArgumentError,
+              "set_internal_logger takes a Ruby or Rails Logger as logger:, not an appender (#{logger.class}). " \
+              "Give its destination as file_name: or io: instead.")
+      end
 
-      internal, = build(file_name: file_name, io: io, logger: logger, level: level, formatter: formatter, &)
+      internal, close = build(file_name:, io:, logger:, level: level || :warn, formatter:, &block)
       internal.name = "SemanticLogger"
-      internal
+      [internal, close]
     end
 
     # Raises ArgumentError for a SemanticLogger::Logger: it logs back into the processor, so the report of an

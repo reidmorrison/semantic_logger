@@ -158,7 +158,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   the internal logger, as `SemanticLogger::Processor.logger=` / `.logger` did. `set_internal_logger`
   takes a destination, as `add_appender` does (`file_name:`, `io:`, or a Ruby `Logger` as `logger:`),
   rather than an appender, and writes `:warn` and above unless given `level:`, whatever
-  `SemanticLogger.default_level` and `SemanticLogger.silence` say. See
+  `SemanticLogger.default_level` and `SemanticLogger.silence` say. The default internal logger is
+  named `SemanticLogger`, rather than `SemanticLogger::Processor` or `SemanticLogger::SyncProcessor`. See
   [Internal logger](https://logger.reidmorrison.com/config.html#internal-logger).
 
 ### Changed

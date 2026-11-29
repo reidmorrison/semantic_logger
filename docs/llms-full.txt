@@ -1265,8 +1265,14 @@ SemanticLogger.set_internal_logger
 
 Its level is `:warn` unless `level:` says otherwise. It does not follow `SemanticLogger.default_level`
 or `SemanticLogger.silence`, so that turning down the application's logging never hides a problem
-with logging itself. To change it, call `set_internal_logger` again: the appenders hold copies of
-the internal logger, so a level set on `SemanticLogger.internal_logger` would not reach them.
+with logging itself. To change it, call `set_internal_logger` again with the destination: the
+appenders hold copies of the internal logger, so a level set on `SemanticLogger.internal_logger`
+would not reach them. A log file that it opened is closed once it is replaced; a stream or Ruby
+`Logger` given to it is left open. Each report is named after what made it, such as the appender
+that failed, or `SemanticLogger::Appenders` for the processor that writes to the appenders; a
+report made with `SemanticLogger.internal_logger.warn(...)` in the main Ractor is named
+`SemanticLogger`. `set_internal_logger` cannot be called from a signal trap, where it raises
+`ThreadError`.
 
 It takes effect at once: the running processor, and the appenders already added, report their next
 problem to it, apart from an appender given a logger of its own with `appender.logger = ...` (set it
@@ -1276,7 +1282,8 @@ logger as it connects, and keeps writing its own messages to the previous one un
 reconnects, such as with `SemanticLogger.reopen`.
 
 It cannot be a logger returned by `SemanticLogger[...]`, which would log the report of a failing
-appender back to that appender. Code that extends Semantic Logger can report its own problems there
+appender back to that appender, nor an appender given as `logger:`: give its destination as
+`file_name:` or `io:` instead. Code that extends Semantic Logger can report its own problems there
 too, with `SemanticLogger.internal_logger.warn("...")`.
 
 ### Levels and settings in code that extends Semantic Logger
@@ -8361,7 +8368,7 @@ meanwhile.) The client library of the `:mongodb`, `:elasticsearch`, `:opensearch
 `appender.logger` returns a copy of the internal logger, named after the appender, which is replaced
 when the internal logger is. A setting changed on that copy, such as its level, is lost then. To
 change the level of the internal logger, call `SemanticLogger.set_internal_logger` again with
-`level:`, which replaces it, so that every copy follows.
+the destination and `level:`, which replaces it, so that every copy follows.
 
 #### `:json` writes the trace each entry was logged in
 

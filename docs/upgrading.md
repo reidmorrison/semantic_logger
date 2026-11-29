@@ -422,7 +422,7 @@ meanwhile.) The client library of the `:mongodb`, `:elasticsearch`, `:opensearch
 `appender.logger` returns a copy of the internal logger, named after the appender, which is replaced
 when the internal logger is. A setting changed on that copy, such as its level, is lost then. To
 change the level of the internal logger, call `SemanticLogger.set_internal_logger` again with
-`level:`, which replaces it, so that every copy follows.
+the destination and `level:`, which replaces it, so that every copy follows.
 
 #### `:json` writes the trace each entry was logged in
 

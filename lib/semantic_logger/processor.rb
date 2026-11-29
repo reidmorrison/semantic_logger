@@ -27,7 +27,7 @@ module SemanticLogger
       @logger ||=
         begin
           l      = SemanticLogger::Appender::IO.new($stderr, level: :warn)
-          l.name = name
+          l.name = "SemanticLogger"
           l
         end
     end

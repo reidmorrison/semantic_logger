@@ -485,7 +485,7 @@ module SemanticLogger
   #     The lowest level of the reports to write. It does not follow SemanticLogger.default_level, nor
   #     SemanticLogger.silence, so that turning down the application's logging never hides a problem
   #     with logging itself.
-  #     Default: :warn
+  #     Default: :warn (also for nil)
   #
   #   formatter: [Symbol|Hash|Object|Proc]
   #     The formatter of the reports, as add_appender takes it, or a block.
@@ -494,15 +494,17 @@ module SemanticLogger
   # Takes effect at once: the running processor, and the appenders already added, report their next
   # problem to it, apart from an appender given a logger of its own with #logger=. A client library
   # that an appender gave its logger as it connected, such as MongoDB's, keeps the previous one until
-  # the appender reconnects. Call it again to change the level.
+  # the appender reconnects. To change the level, call it again with the destination. A log file
+  # that it opened is closed once it is replaced; a stream or Ruby Logger given is left open.
   #
-  # Raises ArgumentError for more than one destination, and for a SemanticLogger::Logger, which would
-  # log a report of a failing appender back to that appender.
-  def self.set_internal_logger(file_name: nil, io: nil, logger: nil, level: :warn, formatter: nil, &)
-    # Built once, so that both processors report to the same one. nil restores each one's default.
-    internal             = Appender.build_internal_logger(file_name:, io:, logger:, level:, formatter:, &)
-    Processor.logger     = internal
-    SyncProcessor.logger = internal
+  # Raises ArgumentError for more than one destination, for a level, formatter, or block without a
+  # destination, for a SemanticLogger::Logger, which would log a report of a failing appender back
+  # to that appender, and for an appender as logger:, whose destination goes in file_name: or io:.
+  #
+  # Cannot be called from a signal trap, where Ruby does not allow a Mutex to be locked: it raises
+  # ThreadError there.
+  def self.set_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, &)
+    InternalLogger.set(file_name:, io:, logger:, level:, formatter:, &)
   end
 
   # Returns the internal logger (see .set_internal_logger), such as to report a problem in code that

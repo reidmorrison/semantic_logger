@@ -1178,6 +1178,8 @@ class SemanticLoggerTest < Minitest::Test
       end
 
       after do
+        # Closes a log file that a test had it open, before setting back the one the test replaced.
+        SemanticLogger.set_internal_logger
         SemanticLogger::Processor.logger     = @processor_logger
         SemanticLogger::SyncProcessor.logger = @sync_processor_logger
       end
@@ -1384,7 +1386,7 @@ class SemanticLoggerTest < Minitest::Test
         SemanticLogger.set_internal_logger
 
         assert_kind_of SemanticLogger::Appender::IO, SemanticLogger.internal_logger
-        assert_equal "SemanticLogger::Processor", SemanticLogger.internal_logger.name
+        assert_equal "SemanticLogger", SemanticLogger.internal_logger.name
         assert_equal :warn, SemanticLogger.internal_logger.level
       end
 
@@ -1399,10 +1401,80 @@ class SemanticLoggerTest < Minitest::Test
         assert_same internal, SemanticLogger.internal_logger
       end
 
+      it "writes :warn and above for a level of nil" do
+        SemanticLogger.set_internal_logger(io: StringIO.new, level: nil)
+
+        assert_equal :warn, SemanticLogger.internal_logger.level
+      end
+
+      it "closes the log file that it opened, once it is replaced" do
+        Dir.mktmpdir do |dir|
+          SemanticLogger.set_internal_logger(file_name: File.join(dir, "semantic_logger.log"))
+          file = SemanticLogger.internal_logger.instance_variable_get(:@file)
+
+          SemanticLogger.set_internal_logger(io: StringIO.new)
+
+          assert_predicate file, :closed?
+        end
+      end
+
+      it "closes the log file that it opened, once the default is restored" do
+        Dir.mktmpdir do |dir|
+          SemanticLogger.set_internal_logger(file_name: File.join(dir, "semantic_logger.log"))
+          file = SemanticLogger.internal_logger.instance_variable_get(:@file)
+
+          SemanticLogger.set_internal_logger
+
+          assert_predicate file, :closed?
+        end
+      end
+
+      it "leaves open the stream it was given, once it is replaced" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(io: output)
+
+        SemanticLogger.set_internal_logger(io: StringIO.new)
+
+        refute_predicate output, :closed?
+      end
+
+      it "leaves open the Ruby Logger it was given, once it is replaced" do
+        output = StringIO.new
+        SemanticLogger.set_internal_logger(logger: ::Logger.new(output))
+
+        SemanticLogger.set_internal_logger(io: StringIO.new)
+
+        refute_predicate output, :closed?
+      end
+
+      [{level: :trace}, {formatter: :json}].each do |options|
+        it "raises ArgumentError for #{options.keys.first}: without a destination, keeping the internal logger" do
+          SemanticLogger.set_internal_logger(io: StringIO.new)
+          internal = SemanticLogger.internal_logger
+
+          error = assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(**options) }
+
+          assert_includes error.message, "without a destination"
+          assert_same internal, SemanticLogger.internal_logger
+        end
+      end
+
+      it "raises ArgumentError for a block without a destination" do
+        assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(&:message) }
+      end
+
       it "raises ArgumentError for a SemanticLogger::Logger" do
         error = assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(logger: SemanticLogger["Test"]) }
 
         assert_includes error.message, "A SemanticLogger::Logger cannot be the internal logger"
+      end
+
+      it "raises ArgumentError for an appender as logger:, which it would format twice" do
+        error = assert_raises(ArgumentError) do
+          SemanticLogger.set_internal_logger(logger: SemanticLogger::Appender::IO.new(StringIO.new))
+        end
+
+        assert_includes error.message, "not an appender (SemanticLogger::Appender::IO)"
       end
 
       it "raises ArgumentError for an appender, which it does not take" do
