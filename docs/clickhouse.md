@@ -110,7 +110,7 @@ declares its appenders, then adds the OTLP appenders to the development one. In 
 ~~~ruby
 # config/environments/development.rb
 config.rails_semantic_logger.appenders do |appenders|
-  appenders.add(file_name: config.paths["log"].first, formatter: {color: {ap: {multiline: false}}})
+  appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: {color: {ap: {multiline: false}}})
   appenders.add_server(io: $stdout, formatter: :color)
   appenders.add_console(io: $stderr, formatter: :color)
 
