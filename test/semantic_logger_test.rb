@@ -1862,12 +1862,13 @@ class SemanticLoggerTest < Minitest::Test
       it "restores the default once the appender is removed in a signal trap" do
         appenders = SemanticLogger::Appenders.new
         appender  = appenders.add(file_name: path, internal_logger: true)
+        claimed   = internal
 
         in_signal_trap { appenders.delete(appender) }
         appender.close
         # Restored by a new thread, just after the trap.
         deadline = Time.now + 5
-        sleep(0.01) until internal.respond_to?(:console_stream) || Time.now > deadline
+        sleep(0.01) while internal.equal?(claimed) && Time.now < deadline
 
         assert_equal :stderr, internal.console_stream
       end
