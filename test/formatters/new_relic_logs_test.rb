@@ -30,7 +30,7 @@ module SemanticLogger
 
         let(:formatted_log) do
           formatter = appender.formatter
-          formatter.call(log, appender.logger)
+          formatter.call(log, appender)
         end
 
         let(:message_hash) do

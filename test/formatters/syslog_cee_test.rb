@@ -51,7 +51,7 @@ module SemanticLogger
           formatter = appender.formatter
           formatter.max_size = appender.max_size
           # We need to use logger to test this formatter
-          formatter.call(log, appender.logger)
+          formatter.call(log, appender)
           formatter
         end
 
@@ -73,7 +73,7 @@ module SemanticLogger
         describe "call" do
           # PRI is facility number * 8 + severity: user (1) and debug, which maps to LOG_INFO (6).
           it "sends the user facility by default" do
-            assert_match(/\A<14>/, formatter.call(log, appender.logger))
+            assert_match(/\A<14>/, formatter.call(log, appender))
           end
 
           it "converts a level_map hash into a LevelMap" do
@@ -95,16 +95,16 @@ module SemanticLogger
             formatter = SemanticLogger::Formatters::SyslogCee.new
 
             assert_equal 1024, formatter.max_size
-            assert_match(/@cee:/, formatter.call(log, appender.logger))
+            assert_match(/@cee:/, formatter.call(log, appender))
           end
 
           it "uses CEE format" do
-            assert_match(/@cee:/, formatter.call(log, appender.logger))
+            assert_match(/@cee:/, formatter.call(log, appender))
           end
 
           it "accepts the options of the raw formatter" do
             formatter = SemanticLogger::Formatters::SyslogCee.new(log_host: false, log_application: false)
-            output    = formatter.call(log, appender.logger)
+            output    = formatter.call(log, appender)
 
             refute_match(/"host":/, output)
             refute_match(/"application":/, output)
@@ -115,48 +115,48 @@ module SemanticLogger
                                                             formatter: {syslog_cee: {log_host: false}})
 
             assert_equal 2048, appender.formatter.max_size
-            refute_match(/"host":/, appender.formatter.call(log, appender.logger))
+            refute_match(/"host":/, appender.formatter.call(log, appender))
           end
 
           it "process log with payload" do
             log.payload = {is_test: true}
 
-            assert_match(/"is_test":true/, formatter.call(log, appender.logger))
+            assert_match(/"is_test":true/, formatter.call(log, appender))
           end
 
           it "includes host name" do
-            formatted_log = formatter.call(log, appender.logger)
+            formatted_log = formatter.call(log, appender)
 
-            assert_equal true, formatted_log.include?(appender.logger.host)
+            assert_equal true, formatted_log.include?(appender.host)
           end
 
           it "includes application name" do
-            formatted_log = formatter.call(log, appender.logger)
+            formatted_log = formatter.call(log, appender)
 
-            assert_equal true, formatted_log.include?(appender.logger.application)
+            assert_equal true, formatted_log.include?(appender.application)
           end
 
           it "includes environment" do
-            formatted_log = formatter.call(log, appender.logger)
+            formatted_log = formatter.call(log, appender)
 
-            assert_equal true, formatted_log.include?(appender.logger.environment)
+            assert_equal true, formatted_log.include?(appender.environment)
           end
 
           it "includes correct log level" do
-            assert_match(/"level":"debug"/, formatter.call(log, appender.logger))
+            assert_match(/"level":"debug"/, formatter.call(log, appender))
           end
 
           describe "when exception was raised" do
             it "logs exception name" do
               set_exception
 
-              assert_match(/"name":"RuntimeError"/, formatter.call(log, appender.logger))
+              assert_match(/"name":"RuntimeError"/, formatter.call(log, appender))
             end
 
             it "logs exception message" do
               set_exception
 
-              assert_match(/"message":"Oh no"/, formatter.call(log, appender.logger))
+              assert_match(/"message":"Oh no"/, formatter.call(log, appender))
             end
           end
         end

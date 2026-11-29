@@ -15,15 +15,15 @@ module SemanticLogger
     private_constant :NONE_SKIPPED
 
     # Sets the internal logger that these appenders report to, in place of the one they follow, or
-    # nil to follow it again. So does the copy that #logger returns now, such as one saved to be set back.
+    # nil to follow it again. So does the copy that #logger returns, such as one saved to be set back.
     def logger=(logger)
-      @logger = @internal_logger_copy&.copy?(logger) ? nil : logger
+      @logger = logger.nil? || logger.equal?(@internal_logger_copy) ? nil : logger
     end
 
     # Parameters
     #   logger: [Subscriber|nil]
     #     The internal logger to report to, which is named after this class.
-    #     nil: Report to a copy of the internal logger of the source, which follows it when it is
+    #     nil: Report through a copy of the internal logger of the source, which follows it when it is
     #     replaced (see SemanticLogger.set_internal_logger).
     #   source: [#logger]
     #     Answers the internal logger to follow, the processor class.
@@ -43,7 +43,7 @@ module SemanticLogger
     attr_reader :current_captures
 
     # Returns the internal logger that these appenders report to.
-    def logger = @logger || (@internal_logger_copy ||= InternalLoggerCopy.new(self.class.name, @source)).logger
+    def logger = @logger || (@internal_logger_copy ||= InternalLoggerCopy.new(self.class.name, @source))
 
     def add(**args, &)
       appender = SemanticLogger::Appender.factory(**args, &)

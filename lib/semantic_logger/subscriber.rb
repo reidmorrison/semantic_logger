@@ -94,16 +94,17 @@ module SemanticLogger
     # For example trace messages sent to services or errors when something fails.
     #
     # Unless one was set with #logger=, it is a copy of the internal logger named after the appender,
-    # which follows the internal logger when it is replaced (see SemanticLogger.set_internal_logger).
+    # which writes through the internal logger, following it when it is replaced (see
+    # SemanticLogger.set_internal_logger).
     def logger
-      @logger || (@internal_logger_copy ||= InternalLoggerCopy.new(self.class.name, Processor)).logger
+      @logger || (@internal_logger_copy ||= InternalLoggerCopy.new(self.class.name, Processor))
     end
 
     # Sets the logger of this appender, in place of the copy of the internal logger, or nil to follow
-    # the internal logger again. So does the copy that #logger returns now, such as one saved to be set
+    # the internal logger again. So does the copy that #logger returns, such as one saved to be set
     # back.
     def logger=(logger)
-      @logger = @internal_logger_copy&.copy?(logger) ? nil : logger
+      @logger = logger.nil? || logger.equal?(@internal_logger_copy) ? nil : logger
     end
 
     # Set the formatter from Symbol|Hash|Block

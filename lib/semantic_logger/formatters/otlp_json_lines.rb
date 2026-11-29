@@ -121,7 +121,7 @@ module SemanticLogger
       end
 
       def build_resource(appender, defaults)
-        internal = appender.respond_to?(:logger) ? appender.logger : SemanticLogger::Processor.logger
+        internal = appender.respond_to?(:logger) ? appender.logger : SemanticLogger.internal_logger
         SemanticLogger::Otlp::Resource.new(
           otel:       SemanticLogger::Otlp::Environment.new(internal, SemanticLogger::Otlp::Signal::LOGS),
           defaults:   defaults,

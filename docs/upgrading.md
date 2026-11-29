@@ -412,17 +412,28 @@ It writes `:warn` and above unless given `level:`, whatever the destination. An 
 `Processor.logger=` without a level wrote every report, down to `:trace`, such as each flush; a Ruby
 `Logger` was given the `:debug` reports and above, as far as its own level allowed.
 
-Both it and `Processor.logger=` now take effect at once: the running processor, and the appenders already added, report their next
-problem to it. Before, only the appenders added afterwards did. An appender given a logger of its own
-with `appender.logger = ...` keeps it; set it to `nil` to follow the internal logger again. (Setting
-back the copy read from `appender.logger` follows it too, unless the internal logger was replaced
-meanwhile.) The client library of the `:mongodb`, `:elasticsearch`, `:opensearch`, `:rabbitmq`, and
-`:sentry_ruby` appenders keeps the logger it was given as it connected, until the appender reconnects.
+Both it and `Processor.logger=` now take effect at once: the running processor, and the appenders
+already added, report their next problem to it. Before, only the appenders added afterwards did. An
+appender given a logger of its own with `appender.logger = ...` keeps it; set it to `nil`, or back to
+the logger read from `appender.logger`, to follow the internal logger again.
 
-`appender.logger` returns a copy of the internal logger, named after the appender, which is replaced
-when the internal logger is. A setting changed on that copy, such as its level, is lost then. To
-change the level of the internal logger, call `SemanticLogger.set_internal_logger` again with
-the destination and `level:`, which replaces it, so that every copy follows.
+`appender.logger` is no longer a copy of the internal logger, an appender: it is a logger named after
+the appender that writes each report through the internal logger as it is then, so it follows the
+internal logger once that is replaced, and takes its level unless one is set on it, which it keeps.
+So does the client library of the `:mongodb`, `:elasticsearch`, `:opensearch`, `:kafka`, `:rabbitmq`, and
+`:sentry_ruby` appenders, which is given it as the appender connects. It answers the logging methods
+and `level`, `level=`, and `name`, but no longer the methods of an appender, such as `formatter`,
+`host`, or `reopen`. A level set on it lower than the internal logger's lets those reports through,
+such as a client library's debug output. It cannot itself be the internal logger, which raises
+`ArgumentError`. `SemanticLogger.internal_logger` returns such a logger too, named `SemanticLogger`,
+rather than the internal logger itself. To change the level of the internal logger, call
+`SemanticLogger.set_internal_logger` again with the destination and `level:`.
+
+An internal logger set with `file_name:` is reopened by `SemanticLogger.reopen`, such as after a log
+rotation, and in a forked child, and takes the reopen options of `add_appender(file_name: ...)`. One
+given to `Processor.logger=` as a `File` appender was never reopened. A logger given to
+`Processor.logger=` that is not an appender, even one that answers `trace`, is now wrapped as a Ruby
+`Logger` is, so its `:trace` reports are left out.
 
 #### `:json` writes the trace each entry was logged in
 
