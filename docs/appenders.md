@@ -91,9 +91,9 @@ time the appender is used, and is never a hard dependency of Semantic Logger its
 | Destination | `add_appender` argument | Gem |
 |-------------|-------------------------|-----|
 | [HTTP(S)](#https) | `appender: :http` | |
-| [TCP (+SSL)](#tcp-appender-ssl) | `appender: :tcp` | `net_tcp_client` |
+| [TCP (+SSL)](#tcp-appender-ssl) | `appender: :tcp` | `net_tcp_client` 2.3 or above |
 | [UDP](#udp-appender) | `appender: :udp` | |
-| [Syslog](#syslog) | `appender: :syslog` | `syslog` (local, Ruby 3.4+), `syslog_protocol` (remote), `net_tcp_client` (TCP) |
+| [Syslog](#syslog) | `appender: :syslog` | `syslog` (local, Ruby 3.4+), `syslog_protocol` (remote), `net_tcp_client` 2.3 or above (TCP) |
 
 **Centralized logging and log aggregators**
 
@@ -108,9 +108,9 @@ time the appender is used, and is never a hard dependency of Semantic Logger its
 | [CloudWatch Logs](#cloudwatch-logs) | `appender: :cloudwatch_logs` | `aws-sdk-cloudwatchlogs` |
 | [OpenTelemetry](#opentelemetry) | `appender: :open_telemetry` | `opentelemetry-logs-sdk` |
 | [Logstash](#logstash) | `logger:` | `logstash-logger` |
-| [logentries.com](#logentriescom) | `appender: :tcp` | `net_tcp_client` |
+| [logentries.com](#logentriescom) | `appender: :tcp` | `net_tcp_client` 2.3 or above |
 | [loggly.com](#logglycom) | `appender: :http` | |
-| [Papertrail](#papertrail) | `appender: :syslog` | `syslog_protocol`, `net_tcp_client` |
+| [Papertrail](#papertrail) | `appender: :syslog` | `syslog_protocol`, `net_tcp_client` 2.3 or above |
 
 **Error and exception monitoring**
 
@@ -684,7 +684,7 @@ Gemfile:
 SemanticLogger.add_appender(appender: :syslog)
 ~~~
 
-Log to a remote Syslog server over TCP (the `net_tcp_client` and `syslog_protocol` gems are required).
+Log to a remote Syslog server over TCP (the `net_tcp_client` gem, 2.3 or above, and the `syslog_protocol` gem are required).
 The default packet size is 1024 bytes:
 
 ~~~ruby

@@ -26,10 +26,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 - The HTTP appenders (`:http`, `:elasticsearch_http`, `:splunk_http`, `:loki`, and
   `metric: :signalfx`) compare header names in any case: a header given with `header:` in another case,
-  such as `"content-type"`, replaces the default one rather than being sent beside it, which Net::HTTP
-  reported as a duplicated header under `-W`; and the token header of `:splunk_http` and
-  `metric: :signalfx` replaces one given in any case. A header set later through `#header`, or written
-  to it directly by a custom subclass, is still kept as written.
+  such as `"content-type"`, replaces the default one rather than being kept beside it. Net::HTTP
+  already sent only the later of the two, but reported a duplicated header under `-W`. The token
+  header of `:splunk_http` and `metric: :signalfx` replaces one given in any case. A header set later
+  through `#header`, or written to it directly by a custom subclass, is still kept as written.
 - The `:one_line` formatter also removes vertical tabs and form feeds from every text field, since most
   terminals move down a line at them, so that untrusted text cannot break an entry over two lines.
 
