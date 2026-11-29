@@ -1559,6 +1559,55 @@ class SemanticLoggerTest < Minitest::Test
           assert_equal 0o600, File.stat(path).mode & 0o777
         end
 
+        it "reports a log file that it is refused to $stderr, since it cannot report that to itself" do
+          skip "Symbolic links are not supported on this platform" unless File.respond_to?(:symlink)
+
+          _, stderr = capture_io do
+            SemanticLogger.set_internal_logger(file_name: path, permissions: 0o600)
+            File.delete(path)
+            File.write("#{path}.other", "")
+            File.symlink("#{path}.other", path)
+            SemanticLogger.reopen(force: true)
+            SemanticLogger.flush
+            SemanticLogger.internal_logger.error("Lost report")
+          end
+
+          assert_includes stderr,
+                          "SemanticLogger::Appender::File -- Not writing to the log file #{path}: it is a symbolic link"
+          assert_empty File.read("#{path}.other")
+        end
+
+        it "raises ArgumentError for a misspelled option, even when nil" do
+          error = assert_raises(ArgumentError) do
+            SemanticLogger.set_internal_logger(file_name: path, reopen_perod: nil)
+          end
+
+          assert_includes error.message, "does not take reopen_perod:."
+        end
+
+        it "names only the misspelled option beside append: of nil" do
+          error = assert_raises(ArgumentError) do
+            SemanticLogger.set_internal_logger(file_name: path, append: nil, reopen_perod: "1d")
+          end
+
+          assert_includes error.message, "does not take reopen_perod:."
+          refute_includes error.message, "append:"
+        end
+
+        it "takes append: and exclusive_lock: of nil, which leave the File's default" do
+          SemanticLogger.set_internal_logger(file_name: path, append: nil, exclusive_lock: nil, reopen_count: 5)
+
+          assert_equal 5, SemanticLogger::Processor.logger.reopen_count
+        end
+
+        it "names every option it does not take, in one message" do
+          error = assert_raises(ArgumentError) do
+            SemanticLogger.set_internal_logger(file_name: path, append: true, reopen_periods: "1d")
+          end
+
+          assert_includes error.message, "does not take reopen_periods: and append: (it always appends"
+        end
+
         it "raises ArgumentError for exclusive_lock:, which would wait on a lock that this process holds" do
           error = assert_raises(ArgumentError) do
             SemanticLogger.set_internal_logger(file_name: path, exclusive_lock: true)
@@ -1606,6 +1655,12 @@ class SemanticLoggerTest < Minitest::Test
           end
 
           assert_includes error.message, "takes reopen_count: only with file_name:, not with io:"
+        end
+
+        it "raises ArgumentError for a refused File option without file_name:, saying it is only for file_name:" do
+          error = assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(io: StringIO.new, append: true) }
+
+          assert_includes error.message, "takes append: only with file_name:, not with io:"
         end
 
         it "raises ArgumentError for a File option without a destination" do

@@ -168,14 +168,19 @@ module SemanticLogger
     # it always appends, which `append: false` would not, nor `exclusive_lock:`, since a second lock on a file that
     # an appender of the same process holds locked waits for good.
     #
+    # It reports its own problems, such as a log file that it is refused (see Appender::File's `permissions:`), to a
+    # default internal logger (see .default_internal_logger), since a report to itself would be lost.
+    #
     # Raises ArgumentError for more than one destination, for a level, formatter, block, or file option without a
     # destination, which would otherwise restore the default without them, for a file option without `file_name:`,
     # for an option that is not one of Appender::File's or that it refuses, or for a SemanticLogger::Logger or an
     # appender as `logger:`.
     def self.build_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, **options, &block)
-      check_internal_file_options(options.keys)
       file_options = options.compact
       destination  = internal_logger_destination(file_name:, io:, logger:)
+      # Before the destination is checked, so that a misspelled option, or one of add_appender, is named as such,
+      # even when nil.
+      check_internal_file_options(options, unknown_only: true)
       unless destination
         return if file_options.empty? && !(level || formatter || block)
 
@@ -188,10 +193,23 @@ module SemanticLogger
               "set_internal_logger takes #{word_list(file_options.keys.map { |key| "#{key}:" })} only with " \
               "file_name:, not with #{destination}:.")
       end
+      check_internal_file_options(options)
 
       internal, close = build(file_name:, io:, logger:, level: level || :warn, formatter:, **file_options, &block)
       internal.name = "SemanticLogger"
+      # Its own problems, such as a log file that it is refused, cannot be reported to itself. Named after its
+      # class, as a report through its own logger would be.
+      internal.logger = default_internal_logger(name: internal.class.name)
       [internal, close]
+    end
+
+    # Returns [Appender::IO] a new internal logger of the default kind: :warn and above to $stderr, named
+    # "SemanticLogger" unless given another name. The internal logger of each processor until another is set, and
+    # the one that an internal logger built by .build_internal_logger reports its own problems to.
+    def self.default_internal_logger(name: "SemanticLogger")
+      internal      = SemanticLogger::Appender::IO.new($stderr, level: :warn)
+      internal.name = name
+      internal
     end
 
     # The options of Appender::File that an internal logger does not take, since the file may be one that another
@@ -208,23 +226,24 @@ module SemanticLogger
       SemanticLogger::Appender::File.option_names - INTERNAL_FILE_REFUSALS.keys
     end
 
-    # Raises ArgumentError for an option given with `file_name:` that Appender::File does not take, or that an
-    # internal logger refuses (see INTERNAL_FILE_REFUSALS).
-    def self.check_internal_file_options(names)
-      refused = names.select { |name| INTERNAL_FILE_REFUSALS.key?(name) }
-      unless refused.empty?
-        reasons = refused.map { |name| "#{name}: (#{INTERNAL_FILE_REFUSALS[name]})" }
-        raise(ArgumentError, "set_internal_logger does not take #{word_list(reasons)}.")
-      end
+    # Raises ArgumentError naming, in one message, each of the options given with `file_name:` that Appender::File
+    # does not take, even when nil, and each that an internal logger refuses (see INTERNAL_FILE_REFUSALS), unless
+    # nil, which leaves the File's default. With unknown_only, only when one of them is not an option of
+    # Appender::File at all.
+    def self.check_internal_file_options(options, unknown_only: false)
+      unknown = options.keys - SemanticLogger::Appender::File.option_names
+      refused = options.compact.keys.select { |name| INTERNAL_FILE_REFUSALS.key?(name) }
+      return if unknown.empty? && (unknown_only || refused.empty?)
 
       accepted = internal_file_option_names
-      unknown  = names - accepted
-      return if unknown.empty?
-
-      raise(ArgumentError,
-            "set_internal_logger does not take #{word_list(unknown.map { |name| "#{name}:" })}. With file_name: it " \
-            "takes level:, formatter:, and the options of the file appender: " \
-            "#{word_list(accepted.map { |name| "#{name}:" })}.")
+      not_taken = unknown.map { |name| "#{name}:" } +
+                  refused.map { |name| "#{name}: (#{INTERNAL_FILE_REFUSALS[name]})" }
+      message = "set_internal_logger does not take #{word_list(not_taken)}."
+      unless unknown.empty?
+        message += " With file_name: it takes level:, formatter:, and the options of the file appender: " \
+                   "#{word_list(accepted.map { |name| "#{name}:" })}."
+      end
+      raise(ArgumentError, message)
     end
     private_class_method :check_internal_file_options
 

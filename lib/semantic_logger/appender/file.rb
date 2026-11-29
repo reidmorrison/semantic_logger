@@ -21,8 +21,12 @@ module SemanticLogger
 
       # Returns [Array<Symbol>] the names of the options that the file appender takes for its file, such as
       # :reopen_period and :permissions, apart from those of every appender (level:, formatter:, filter:, ...).
+      # Read from File's own #initialize, even when a module prepended to it defines one that takes any options,
+      # so a subclass answers File's options, not those its own #initialize adds.
       def self.option_names
-        instance_method(:initialize).parameters.filter_map { |type, name| name if type == :key }
+        initializer = instance_method(:initialize)
+        initializer = initializer.super_method until initializer.owner == File
+        initializer.parameters.filter_map { |type, name| name if type == :key }
       end
 
       # Create an appender to log to a named file.

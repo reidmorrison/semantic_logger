@@ -1273,7 +1273,9 @@ With `file_name:` it also takes the options of `add_appender(file_name: ...)`: `
 `%p` or a date in it, the internal logger may be the first to create the file. Since another appender
 may write to the same file, it takes neither `append:`, as it always appends, nor `exclusive_lock:`,
 since a second lock on a file that the process already holds locked would wait for good. Any other
-option raises `ArgumentError`. `SemanticLogger.internal_logger_file_options` returns the names of
+option raises `ArgumentError`. The internal logger reports its own problems, such as a log file that
+it cannot open, to `$stderr` at `:warn` and above, whatever its `level:`, since it cannot report them
+to itself. `SemanticLogger.internal_logger_file_options` returns the names of
 those it takes, such as to set the internal logger from the options of a file appender:
 
 ~~~ruby

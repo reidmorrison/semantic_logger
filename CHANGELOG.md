@@ -162,7 +162,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   named `SemanticLogger`, rather than `SemanticLogger::Processor` or `SemanticLogger::SyncProcessor`. With
   `file_name:` it takes the options of `add_appender(file_name: ...)`, including `permissions:` and
   `encoding:`, apart from `append:` and `exclusive_lock:` (`SemanticLogger.internal_logger_file_options`
-  names them), and is reopened by
+  returns the names of those it takes), reports its own problems, such as a log file that it cannot open,
+  to `$stderr`, and is reopened by
   `SemanticLogger.reopen` and in a forked child. See
   [Internal logger](https://logger.reidmorrison.com/config.html#internal-logger).
 
