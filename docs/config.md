@@ -389,6 +389,37 @@ Its level is `:warn` unless `level:` says otherwise. It does not follow `Semanti
 or `SemanticLogger.silence`, so that turning down the application's logging never hides a problem
 with logging itself. To change it, call `set_internal_logger` again with the destination.
 
+#### Reporting to an appender's destination
+
+To have Semantic Logger report its problems to the destination of one of the appenders, such as the
+application's log file, give that appender `internal_logger: true` as it is added, rather than call
+`set_internal_logger`:
+
+~~~ruby
+SemanticLogger.add_appender(file_name: "log/production.log", formatter: :json, internal_logger: true)
+SemanticLogger.add_appender(appender: :elasticsearch, url: "http://localhost:9200")
+
+# Also write the :info reports, such as each reopen
+SemanticLogger.add_appender(io: $stdout, formatter: :json, internal_logger: {level: :info})
+~~~
+
+Pick the destination least likely to fail along with what it reports on: a local file, else a stream.
+The internal logger writes to it with a writer of its own, since it is written from many threads and an
+appender from one at a time. It takes the appender's destination, its formatter, which it builds again,
+and with `file_name:` its file options, as `set_internal_logger` takes them, but not the appender's
+`level:`, `filter:`, or `async:`: it writes `:warn` and above, or the `level:` of a Hash given as
+`internal_logger:`, and is never asynchronous.
+
+It stays the internal logger while that appender is added: once it is removed, such as with
+`SemanticLogger.remove_appender` or `SemanticLogger.close`, the default comes back, and
+`set_internal_logger` replaces it. Each of these raises `ArgumentError`, and adds no appender:
+
+- `internal_logger:` with `appender:` or `metric:`, which may be the very destination that fails.
+- A formatter that is not a Symbol or Hash, such as a formatter object, a Proc, or a block, which the
+  appender and the internal logger would share.
+- `internal_logger:` given to a second appender while the first is still added.
+- A value other than true, false, nil, or a Hash of `level:`.
+
 With `file_name:` it also takes the options of `add_appender(file_name: ...)`: `reopen_period:`,
 `reopen_count:`, `reopen_size:`, `retry_count:`, `permissions:`, and `encoding:`. Give it the same
 `permissions:` as the appender that writes to the same file: after a fork, or for a file name with

@@ -385,6 +385,16 @@ module SemanticLogger
   #     Proc: Only include log messages where the supplied Proc returns true
   #           The Proc must return true or false.
   #
+  #   internal_logger: [true | Hash]
+  #     Also report Semantic Logger's own problems, such as an appender that fails to write, to this
+  #     appender's destination, with file_name:, io:, or logger: only, for as long as it is added (see
+  #     .set_internal_logger). They are written by a writer of its own, with the appender's file
+  #     options and a formatter built again from the one given, at :warn and above, or the level: of
+  #     a Hash, such as {level: :info}, whatever the appender's level: and filter:.
+  #     Raises ArgumentError with appender: or metric:, with a formatter that is not a Symbol or Hash,
+  #     and when another appender added with it is still added.
+  #     Default: nil
+  #
   # Examples:
   #
   #   # Send all logging output to Standard Out (Screen)

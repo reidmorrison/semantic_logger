@@ -9,9 +9,18 @@ module SemanticLogger
   # .write, so every report goes to the file that this module holds open. An appender writes from one thread at a
   # time, and the internal logger is written from many, so .write serializes the writes, and the reopens and
   # replacements, holding one Mutex.
+  #
+  # It also knows the appender, if any, that was added with `internal_logger:` (see .claim), whose destination the
+  # internal logger writes to while that appender is one of the appenders, and restores the default once it is not.
   module InternalLogger
     # The internal logger whose destination this module opened, while it is set, otherwise nil.
     @opened = nil
+    # The appender added with `internal_logger:`, and the Appenders it was added to, while the internal logger is
+    # the one set for it (see .claim), otherwise nil.
+    @owner   = nil
+    @members = nil
+    # Held while an appender is added with `internal_logger:`, so that two added at once cannot both claim it.
+    @claims = Mutex.new
     # Held while the internal logger is written, replaced, or reopened, so that one thread at a time writes to it,
     # as an appender expects, a reopen or a close never comes between a write and the file it writes to, and two
     # threads setting it at once each close only the one that they replaced, never the one in use.
@@ -27,17 +36,102 @@ module SemanticLogger
     # Appender.build_internal_logger, which raises ArgumentError for options it does not take.
     #
     # Not for a signal trap, where Ruby does not allow the Mutex to be locked: it raises ThreadError there.
+    #
+    # Replaces the internal logger of an appender added with `internal_logger:` too, which then no longer has it.
     def self.set(**, &)
       @mutex.synchronize do
         internal, close = Appender.build_internal_logger(**, &)
-        # Built once, so that both processors report to the same one. nil restores each one's default.
-        Processor.logger     = internal
-        SyncProcessor.logger = internal
-
-        replaced = @opened
-        @opened  = close == :close ? internal : nil
-        replaced&.close
+        install(internal, close)
       end
+    end
+
+    # Returns the appender that the block adds to the appenders, for SemanticLogger.add_appender with
+    # `internal_logger:` (see Appenders#add), once it has set the internal logger for the options of that appender's
+    # destination (see .declared_options): a writer of its own, built before the block runs, so that
+    # an internal logger that cannot be built adds no appender. It stays the internal logger while the appender is
+    # one of the appenders (see .members_changed), or until it is replaced (see .set). The block returns nil when it
+    # adds no appender, and nothing is then set.
+    #
+    # Raises ArgumentError when another appender added with `internal_logger:` still has it: only one can.
+    def self.claim(appenders, **options)
+      @claims.synchronize do
+        if @owner
+          raise(ArgumentError,
+                "add_appender was given internal_logger:, but the internal logger is already that of the " \
+                "appender #{@owner.name}, added with internal_logger:. Give it to one appender only, or remove " \
+                "that appender first.")
+        end
+
+        internal, close = Appender.build_internal_logger(**options)
+        added           = nil
+        begin
+          added = yield
+        ensure
+          close_quietly(internal) if close == :close && !added
+        end
+        return unless added
+
+        @mutex.synchronize do
+          install(internal, close)
+          @owner   = added
+          @members = appenders
+        end
+        added
+      end
+    end
+
+    # Returns [Hash | nil] the options of Appender.build_internal_logger for an internal logger that writes to the
+    # destination of the appender that add_appender is given with `internal_logger:`, its other options, and its
+    # formatter block (see Appenders#add): a writer of its own, since the internal logger is written from many
+    # threads, and an appender, and its formatter, from one at a time. So it takes the destination, the formatter,
+    # which it builds again, and with `file_name:` the file options that an internal logger takes (see
+    # Appender.internal_file_option_names), but none of the appender's other options, such as `level:` and
+    # `filter:`, which are for the log entries that the appender writes, nor `async:`, since an internal logger is
+    # never asynchronous.
+    #
+    # `internal_logger:` is true, for :warn and above, or a Hash of `level:`. Returns nil for nil or false, and for
+    # no destination or more than one, which add_appender refuses as it does without `internal_logger:`.
+    #
+    # Raises ArgumentError for any other value of `internal_logger:`, for `appender:` or `metric:`, which may be the
+    # very destination that fails, and for a formatter that is not a Symbol or Hash, such as an object, Proc, or
+    # block, which the appender and the internal logger would share.
+    def self.declared_options(internal_logger, file_name: nil, io: nil, logger: nil, appender: nil, metric: nil,
+                              formatter: nil, **args, &block)
+      return unless internal_logger
+
+      level        = declared_level(internal_logger)
+      destinations = {file_name: file_name, io: io, logger: logger, appender: appender, metric: metric}.compact
+      return unless destinations.size == 1
+
+      if appender || metric
+        raise(ArgumentError,
+              "add_appender takes internal_logger: only with file_name:, io:, or logger:, not with " \
+              "#{destinations.keys.first}:, since Semantic Logger reports to it the problems of the appenders, " \
+              "such as this one. Use SemanticLogger.set_internal_logger to send them elsewhere.")
+      end
+      if block || !(formatter.nil? || formatter.is_a?(Symbol) || formatter.is_a?(Hash))
+        raise(ArgumentError,
+              "add_appender takes internal_logger: only with a formatter given as a Symbol or Hash, not " \
+              "#{block ? 'a block' : formatter.class}, since the internal logger writes from other threads, so " \
+              "it builds a formatter of its own, which it cannot from an object, Proc, or block. Give the " \
+              "formatter as a Symbol or Hash, or use SemanticLogger.set_internal_logger.")
+      end
+
+      options = destinations.merge(level: level, formatter: formatter).compact
+      file_name ? options.merge(args.slice(*Appender.internal_file_option_names)) : options
+    end
+
+    # Restores the default internal logger once the appender added with `internal_logger:` is no longer one of the
+    # appenders that it was added to, such as once removed or closed. Called by Appenders whenever its appenders
+    # change, which can be in a signal trap, where the Mutex cannot be locked: a new thread then restores it, just
+    # after the trap.
+    def self.members_changed(appenders)
+      return if RactorSupport.other_ractor?
+      return unless @owner && @members.equal?(appenders)
+      return if TrapSafe.try_synchronize(@mutex) { release_unless_member(appenders) }
+
+      TrapSafe.hand_off(0) { @mutex.synchronize { release_unless_member(appenders) } }
+      nil
     end
 
     # Returns the result of writing the log entry to the internal logger that the source answers, such as
@@ -79,5 +173,52 @@ module SemanticLogger
       $stderr.write("SemanticLogger: Failed to reopen the internal log file: #{e.class}: #{e.message}\n")
     end
     private_class_method :reopen_opened
+
+    # Returns [Symbol | String | Integer | nil] the level that `internal_logger:` gives, nil for the default (see
+    # .declared_options). Raises ArgumentError for a value that is neither true nor a Hash of `level:`.
+    def self.declared_level(internal_logger)
+      return if internal_logger == true
+
+      unless internal_logger.is_a?(Hash) && (internal_logger.keys - [:level]).empty?
+        raise(ArgumentError,
+              "add_appender takes internal_logger: true, or a Hash with level:, such as " \
+              "internal_logger: {level: :info}, not #{internal_logger.inspect}.")
+      end
+      internal_logger[:level]
+    end
+    private_class_method :declared_level
+
+    # Restores the default internal logger when the appender added with `internal_logger:` that has it is no longer
+    # one of the appenders, holding the Mutex.
+    def self.release_unless_member(appenders)
+      return unless @owner && @members.equal?(appenders) && !appenders.include?(@owner)
+
+      install(nil, nil)
+    end
+    private_class_method :release_unless_member
+
+    # Makes the internal logger, nil for the default, that of both processors, holding the Mutex, and closes the one
+    # it replaces when this module opened it. Whichever appender had it no longer does.
+    def self.install(internal, close)
+      # Built once, so that both processors report to the same one. nil restores each one's default.
+      Processor.logger     = internal
+      SyncProcessor.logger = internal
+      @owner               = nil
+      @members             = nil
+
+      replaced = @opened
+      @opened  = close == :close ? internal : nil
+      replaced&.close
+    end
+    private_class_method :install
+
+    # Closes an internal logger that was built for an appender that was not added, ignoring an error, so that the
+    # one that the appender failed with is raised.
+    def self.close_quietly(internal)
+      internal.close
+    rescue StandardError
+      nil
+    end
+    private_class_method :close_quietly
   end
 end

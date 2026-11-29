@@ -1741,6 +1741,245 @@ class SemanticLoggerTest < Minitest::Test
       end
     end
 
+    describe ".add_appender with internal_logger:" do
+      include SignalTrapHelper
+
+      let(:dir) { Dir.mktmpdir }
+      let(:path) { File.join(dir, "production.log") }
+
+      before do
+        @processor_logger      = SemanticLogger::Processor.logger
+        @sync_processor_logger = SemanticLogger::SyncProcessor.logger
+        @added                 = []
+      end
+
+      after do
+        @added.each { |appender| SemanticLogger.remove_appender(appender) }
+        SemanticLogger.set_internal_logger
+        SemanticLogger::Processor.logger     = @processor_logger
+        SemanticLogger::SyncProcessor.logger = @sync_processor_logger
+        FileUtils.remove_entry(dir)
+      end
+
+      def add(**, &)
+        appender = SemanticLogger.add_appender(**, &)
+        @added << appender if appender
+        appender
+      end
+
+      def internal = SemanticLogger::Processor.logger
+
+      def forget(appender)
+        SemanticLogger.remove_appender(appender)
+        @added.delete(appender)
+      end
+
+      it "reports to the appender's file, through a writer of its own" do
+        appender = add(file_name: path, internal_logger: true)
+
+        SemanticLogger.internal_logger.warn("Could not connect")
+
+        assert_kind_of SemanticLogger::Appender::File, internal
+        refute_same appender, internal
+        assert_same internal, SemanticLogger::SyncProcessor.logger
+        assert_equal "SemanticLogger", internal.name
+        assert_includes File.read(path), "SemanticLogger -- Could not connect"
+      end
+
+      it "builds a formatter of its own from the one given" do
+        appender = add(file_name: path, formatter: {json: {log_host: false}}, internal_logger: true)
+
+        assert_kind_of SemanticLogger::Formatters::Json, internal.formatter
+        refute_same appender.formatter, internal.formatter
+        refute internal.formatter.log_host
+      end
+
+      it "writes :warn and above, whatever the appender's level and filter" do
+        add(file_name: path, level: :fatal, filter: /NoSuchClass/, internal_logger: true)
+
+        SemanticLogger.internal_logger.info("Flushed 200 log messages")
+        SemanticLogger.internal_logger.warn("Could not connect")
+
+        assert_equal :warn, internal.level
+        assert_nil internal.filter
+        refute_includes File.read(path), "Flushed 200 log messages"
+        assert_includes File.read(path), "Could not connect"
+      end
+
+      it "writes at the level of a Hash" do
+        add(file_name: path, internal_logger: {level: :trace})
+
+        assert_equal :trace, internal.level
+      end
+
+      it "takes the appender's file options, other than append:, and is never asynchronous" do
+        add(file_name: path, reopen_period: "1d", retry_count: 3, append: false, async: true, internal_logger: true)
+
+        assert_equal "1d", internal.reopen_period
+        assert_equal 3, internal.retry_count
+        assert internal.append
+        refute_kind_of SemanticLogger::Appender::Async, internal
+      end
+
+      it "reports to the appender's stream" do
+        output   = StringIO.new
+        appender = add(io: output, formatter: :json, internal_logger: true)
+
+        SemanticLogger.internal_logger.warn("Could not connect")
+
+        assert_kind_of SemanticLogger::Appender::IO, internal
+        refute_same appender, internal
+        assert_includes output.string, '"message":"Could not connect"'
+      end
+
+      it "reports to the appender's Ruby Logger" do
+        output = StringIO.new
+        add(logger: ::Logger.new(output), internal_logger: true)
+
+        SemanticLogger.internal_logger.warn("Could not connect")
+
+        assert_includes output.string, "Could not connect"
+      end
+
+      it "restores the default once the appender is removed" do
+        forget(add(file_name: path, internal_logger: true))
+
+        assert_kind_of SemanticLogger::Appender::IO, internal
+        assert_equal :stderr, internal.console_stream
+      end
+
+      it "restores the default once the appenders are closed" do
+        appenders = SemanticLogger::Appenders.new
+        appenders.add(file_name: path, internal_logger: true)
+
+        appenders.close
+
+        assert_kind_of SemanticLogger::Appender::IO, internal
+        assert_equal :stderr, internal.console_stream
+      end
+
+      it "restores the default once the appender is removed in a signal trap" do
+        appenders = SemanticLogger::Appenders.new
+        appender  = appenders.add(file_name: path, internal_logger: true)
+
+        in_signal_trap { appenders.delete(appender) }
+        appender.close
+        # Restored by a new thread, just after the trap.
+        deadline = Time.now + 5
+        sleep(0.01) until internal.respond_to?(:console_stream) || Time.now > deadline
+
+        assert_equal :stderr, internal.console_stream
+      end
+
+      it "is kept when another appender is removed" do
+        add(file_name: path, internal_logger: true)
+
+        forget(add(io: StringIO.new))
+
+        assert_equal path, internal.file_name
+      end
+
+      it "is replaced by set_internal_logger, after which another appender can have it" do
+        add(file_name: path, internal_logger: true)
+        SemanticLogger.set_internal_logger(io: StringIO.new)
+
+        add(file_name: File.join(dir, "other.log"), internal_logger: true)
+
+        assert_equal File.join(dir, "other.log"), internal.file_name
+      end
+
+      it "raises for a second appender given it, which is not added" do
+        add(file_name: path, internal_logger: true)
+        count = SemanticLogger.appenders.size
+
+        error = assert_raises(ArgumentError) { add(io: StringIO.new, internal_logger: true) }
+
+        assert_match(/already that of the appender/, error.message)
+        assert_equal count, SemanticLogger.appenders.size
+        assert_equal path, internal.file_name
+      end
+
+      it "can be given to another appender once the first is removed" do
+        forget(add(file_name: path, internal_logger: true))
+
+        add(file_name: File.join(dir, "other.log"), internal_logger: true)
+
+        assert_equal File.join(dir, "other.log"), internal.file_name
+      end
+
+      it "raises for appender: and metric:, which are not added" do
+        count = SemanticLogger.appenders.size
+
+        assert_raises(ArgumentError) { add(appender: :http, url: "http://localhost:8088", internal_logger: true) }
+        error = assert_raises(ArgumentError) { add(metric: :new_relic, internal_logger: true) }
+
+        assert_match(/not with metric:/, error.message)
+        assert_equal count, SemanticLogger.appenders.size
+        assert_same @processor_logger, internal
+      end
+
+      it "raises for a formatter object, Proc, or block, which it cannot build again" do
+        output = StringIO.new
+        assert_raises(ArgumentError) do
+          add(io: output, formatter: SemanticLogger::Formatters::Json.new, internal_logger: true)
+        end
+        assert_raises(ArgumentError) do
+          add(io: output, formatter: ->(log, _logger) { log.message }, internal_logger: true)
+        end
+        error = assert_raises(ArgumentError) { add(io: output, internal_logger: true) { |log, _logger| log.message } }
+
+        assert_match(/not a block/, error.message)
+        assert_same @processor_logger, internal
+      end
+
+      it "raises for a value other than true or a Hash of level:" do
+        assert_raises(ArgumentError) { add(io: StringIO.new, internal_logger: :yes) }
+        error = assert_raises(ArgumentError) { add(io: StringIO.new, internal_logger: {level: :info, name: "x"}) }
+
+        assert_match(/internal_logger: true, or a Hash with level:/, error.message)
+      end
+
+      it "is not given for false or nil" do
+        add(io: StringIO.new, internal_logger: false)
+        add(io: StringIO.new, internal_logger: nil)
+
+        assert_same @processor_logger, internal
+      end
+
+      it "raises as add_appender does for no destination" do
+        error = assert_raises(ArgumentError) { add(internal_logger: true) }
+
+        assert_match(/must supply one of the following/, error.message)
+      end
+
+      it "raises as add_appender does for more than one destination" do
+        error = assert_raises(ArgumentError) { add(file_name: path, io: StringIO.new, internal_logger: true) }
+
+        assert_match(/add_appender adds one destination/, error.message)
+      end
+
+      it "leaves the internal logger as it is when the appender cannot be added" do
+        assert_raises(ArgumentError) { add(file_name: path, no_such_option: 1, internal_logger: true) }
+
+        assert_same @processor_logger, internal
+      end
+
+      it "adds no appender when the internal logger cannot be built" do
+        count = SemanticLogger.appenders.size
+
+        assert_raises(ArgumentError) { add(logger: SemanticLogger["Example"], internal_logger: true) }
+
+        assert_equal count, SemanticLogger.appenders.size
+      end
+
+      it "is not set for a second console appender, which is not added" do
+        add(io: $stderr)
+
+        assert_nil add(io: $stderr, internal_logger: true)
+        assert_same @processor_logger, internal
+      end
+    end
+
     describe ".call_site_level=" do
       after { SemanticLogger.call_site_level = :error }
 
