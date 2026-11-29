@@ -1520,7 +1520,9 @@ class SemanticLoggerTest < Minitest::Test
       end
 
       it "raises ArgumentError for an appender, which it does not take" do
-        assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(appender: :file) }
+        error = assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(appender: :file) }
+
+        assert_includes error.message, "does not take appender:."
       end
 
       describe "with file_name:" do
@@ -1547,6 +1549,34 @@ class SemanticLoggerTest < Minitest::Test
           assert internal.append
         end
 
+        it "hands the permissions and encoding to the log file it creates" do
+          SemanticLogger.set_internal_logger(file_name: path, permissions: 0o600, encoding: "UTF-8")
+
+          internal = SemanticLogger::Processor.logger
+
+          assert_equal 0o600, internal.permissions
+          assert_equal "UTF-8", internal.encoding
+          assert_equal 0o600, File.stat(path).mode & 0o777
+        end
+
+        it "raises ArgumentError for exclusive_lock:, which would wait on a lock that this process holds" do
+          error = assert_raises(ArgumentError) do
+            SemanticLogger.set_internal_logger(file_name: path, exclusive_lock: true)
+          end
+
+          assert_includes error.message, "does not take exclusive_lock:"
+        end
+
+        it "raises ArgumentError for an option of every appender, or an unknown one, naming those it takes" do
+          %i[filter application reopen_periods].each do |name|
+            error = assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(file_name: path, name => 1) }
+
+            assert_includes error.message, "does not take #{name}:."
+            assert_includes error.message,
+                            "retry_count:, reopen_period:, reopen_count:, reopen_size:, encoding:, and permissions:"
+          end
+        end
+
         it "leaves the File defaults for options of nil" do
           SemanticLogger.set_internal_logger(file_name: path, reopen_count: nil, retry_count: nil)
 
@@ -1555,7 +1585,9 @@ class SemanticLoggerTest < Minitest::Test
         end
 
         it "raises ArgumentError for append:, since it always appends" do
-          assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(file_name: path, append: false) }
+          error = assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(file_name: path, append: false) }
+
+          assert_includes error.message, "does not take append: (it always appends"
         end
 
         it "raises ArgumentError for a File option without file_name:" do

@@ -1267,16 +1267,24 @@ Its level is `:warn` unless `level:` says otherwise. It does not follow `Semanti
 or `SemanticLogger.silence`, so that turning down the application's logging never hides a problem
 with logging itself. To change it, call `set_internal_logger` again with the destination.
 
-With `file_name:` it also takes the options of `add_appender(file_name: ...)` that decide when the
-file is opened again, `reopen_period:`, `reopen_count:`, and `reopen_size:`, and `retry_count:`. It
-always appends, since another appender may write to the same file, so it does not take `append:`.
+With `file_name:` it also takes the options of `add_appender(file_name: ...)`: `reopen_period:`,
+`reopen_count:`, `reopen_size:`, `retry_count:`, `permissions:`, and `encoding:`. Give it the same
+`permissions:` as the appender that writes to the same file: after a fork, or for a file name with
+`%p` or a date in it, the internal logger may be the first to create the file. Since another appender
+may write to the same file, it takes neither `append:`, as it always appends, nor `exclusive_lock:`,
+since a second lock on a file that the process already holds locked would wait for good. Any other
+option raises `ArgumentError`.
 `SemanticLogger.reopen`, such as after a log rotation, and the reopen in a forked child reopen that
 file too. It is closed once the internal logger is replaced; a stream or Ruby `Logger` given to it
 is neither reopened nor closed.
 
 ~~~ruby
-SemanticLogger.set_internal_logger(file_name: "log/production.log", reopen_period: "1d")
+SemanticLogger.set_internal_logger(file_name: "log/production.log", reopen_period: "1d", permissions: 0o640)
 ~~~
+
+A formatter given as a Symbol or Hash, such as `formatter: :json`, is built for the internal logger
+alone. Do not give it a formatter object that an appender already uses: the two write from different
+threads, and a formatter keeps the entry it is formatting.
 
 Each report is named after what made it, such as the appender that failed, or
 `SemanticLogger::Appenders` for the processor that writes to the appenders; a report made with

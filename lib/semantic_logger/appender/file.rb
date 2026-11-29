@@ -19,6 +19,12 @@ module SemanticLogger
       REFUSED_RETRY_INTERVAL = 5
       private_constant :SECURE_OPEN_FLAGS, :REFUSED_RETRY_INTERVAL
 
+      # Returns [Array<Symbol>] the names of the options that the file appender takes for its file, such as
+      # :reopen_period and :permissions, apart from those of every appender (level:, formatter:, filter:, ...).
+      def self.option_names
+        instance_method(:initialize).parameters.filter_map { |type, name| name if type == :key }
+      end
+
       # Create an appender to log to a named file.
       #
       # Parameters

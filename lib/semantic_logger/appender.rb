@@ -163,17 +163,18 @@ module SemanticLogger
     # reports are written as they are made, often on the worker thread of the appender that reports a problem with
     # its own queue. It is named "SemanticLogger", as is the default (see Processor.logger).
     #
-    # With `file_name:`, the options of Appender::File that decide when it opens the file again (`reopen_period:`,
-    # `reopen_count:`, `reopen_size:`) and how often it tries to write (`retry_count:`) are handed to it; nil leaves
-    # the File's default. It always appends, since another appender may write to the same file, which `append:
-    # false` would truncate, so that option is not taken.
+    # With `file_name:`, the options of Appender::File (see Appender::File.option_names) are handed to it; nil
+    # leaves the File's default. Since another appender may write to the same file, it takes neither `append:`, as
+    # it always appends, which `append: false` would not, nor `exclusive_lock:`, since a second lock on a file that
+    # an appender of the same process holds locked waits for good.
     #
     # Raises ArgumentError for more than one destination, for a level, formatter, block, or file option without a
     # destination, which would otherwise restore the default without them, for a file option without `file_name:`,
-    # or for a SemanticLogger::Logger or an appender as `logger:`.
-    def self.build_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, retry_count: nil,
-                                   reopen_period: nil, reopen_count: nil, reopen_size: nil, &block)
-      file_options = {retry_count:, reopen_period:, reopen_count:, reopen_size:}.compact
+    # for an option that is not one of Appender::File's or that it refuses, or for a SemanticLogger::Logger or an
+    # appender as `logger:`.
+    def self.build_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, **options, &block)
+      check_internal_file_options(options.keys)
+      file_options = options.compact
       destination  = internal_logger_destination(file_name:, io:, logger:)
       unless destination
         return if file_options.empty? && !(level || formatter || block)
@@ -192,6 +193,34 @@ module SemanticLogger
       internal.name = "SemanticLogger"
       [internal, close]
     end
+
+    # The options of Appender::File that an internal logger does not take, since the file may be one that another
+    # appender writes to, and why.
+    INTERNAL_FILE_REFUSALS = {
+      append:         "it always appends, since another appender may write to the same file",
+      exclusive_lock: "a second lock on a file that an appender of this process holds locked would wait for good"
+    }.freeze
+    private_constant :INTERNAL_FILE_REFUSALS
+
+    # Raises ArgumentError for an option given with `file_name:` that Appender::File does not take, or that an
+    # internal logger refuses (see INTERNAL_FILE_REFUSALS).
+    def self.check_internal_file_options(names)
+      refused = names.select { |name| INTERNAL_FILE_REFUSALS.key?(name) }
+      unless refused.empty?
+        reasons = refused.map { |name| "#{name}: (#{INTERNAL_FILE_REFUSALS[name]})" }
+        raise(ArgumentError, "set_internal_logger does not take #{word_list(reasons)}.")
+      end
+
+      accepted = SemanticLogger::Appender::File.option_names - INTERNAL_FILE_REFUSALS.keys
+      unknown  = names - accepted
+      return if unknown.empty?
+
+      raise(ArgumentError,
+            "set_internal_logger does not take #{word_list(unknown.map { |name| "#{name}:" })}. With file_name: it " \
+            "takes level:, formatter:, and the options of the file appender: " \
+            "#{word_list(accepted.map { |name| "#{name}:" })}.")
+    end
+    private_class_method :check_internal_file_options
 
     # Returns [:file_name | :io | :logger | nil] the one destination of an internal logger that is given, or nil for
     # none. Raises ArgumentError for more than one, or for a SemanticLogger::Logger or an appender as `logger:`.
