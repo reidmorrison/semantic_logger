@@ -3,8 +3,8 @@ layout: default
 title: Rails
 description: >-
   Using Semantic Logger in Rails through the rails_semantic_logger gem:
-  configuring appenders, tuning what Rails logs, common recipes, and
-  upgrading.
+  configuring appenders, finding slow and N+1 queries in production,
+  tuning what Rails logs, metrics, common recipes, and upgrading.
 ---
 
 
@@ -14,15 +14,46 @@ description: >-
 {:toc}
 
 [rails_semantic_logger](https://github.com/reidmorrison/rails_semantic_logger) is a companion gem
-that wires Semantic Logger into Rails for you. Once installed it:
+that wires Semantic Logger into Rails for you. It replaces the Rails logger and Rails' own log
+subscribers, so Rails, your application code, and many common gems log structured data through
+Semantic Logger, and it reports what Rails' own logs leave out in production:
 
-* Replaces the default Rails logger with Semantic Logger, so Rails, your application code, and many
-  common gems all log through it.
-* Collapses the several lines Rails normally logs per request into a single, structured "Completed"
-  line, while keeping the individual fields (controller, action, status, durations, and so on)
-  searchable.
-* Lets you send logs anywhere Semantic Logger supports: the standard Rails log file, standard out as
-  JSON for a container platform, a centralized log service, or several of these at once.
+* **Slow queries in production.** Rails logs every query at `:debug`, which production does not
+  log. Set `slow_query_duration`, and each query that takes at least that long is logged at
+  `:warn`, with the file, line, and method of the code that ran it. See [Slow queries](#slow-queries).
+* **N+1 queries in production.** With Active Record's strict loading set to report rather than
+  raise, each lazy load of an association, the start of an N+1 query, is logged at `:warn` with where
+  it happened, and counted by model and association. The queries each action sends to the database
+  are recorded too, so the actions that send the most stand out across all of their requests. See
+  [Strict loading violations](#strict-loading-violations) and [Metrics](#metrics).
+* **Where each entry came from.** In development, each entry records the file, line, and method of
+  the code behind it, such as `orders_controller.rb:12 OrdersController#create`. For Rails' own
+  events, such as a query, a redirect, a render, or a job, that is the application code behind them,
+  not Active Support's frame. Elsewhere, slow queries and strict loading violations always record it.
+  See [Source file name, line number, and method](#source-file-name-line-number-and-method).
+* **One structured line per request.** The several lines Rails logs for a request become a single
+  "Completed" entry, whose fields (controller, action, status, durations, query counts, and so on)
+  stay searchable.
+* **Metrics without extra instrumentation.** Requests, queries, views, jobs, mailers, and the cache
+  are measured under OpenTelemetry's names, whatever is logged, and sent once a metric appender, such
+  as OTLP, is added. See [Metrics](#metrics).
+* **No secrets in the logs.** The keys in `config.filter_parameters`, such as `password` and
+  `token`, are redacted from every entry, not only from the request parameters. See
+  [Redacting sensitive data](#redacting-sensitive-data).
+* **Background jobs too.** Active Job, Sidekiq, and Solid Queue log structured entries, with their
+  own metrics. See [Background job loggers](#background-job-loggers).
+* **Logs anywhere.** The standard Rails log file, standard out as JSON for a container platform, a
+  centralized log service, OpenTelemetry, or several of these at once. See
+  [Configuring where logs go](#configuring-where-logs-go-the-appenders-block).
+
+> **New in v6:** [slow query logging](#slow-queries), [strict loading violations](#strict-loading-violations)
+> at `:warn` with where they happened, the queries each action sends to the database, and
+> [metrics](#metrics) under OpenTelemetry's names, recorded whatever is logged. Rails'
+> `verbose_query_logs`, `verbose_enqueue_logs`, and `verbose_redirect_logs` record where each entry
+> came from at any level. `bin/rails generate rails_semantic_logger:install` converts an application
+> off the options removed in v6, and `bin/rails generate rails_semantic_logger:observability` adds a
+> local OpenTelemetry Collector, ClickHouse, and Grafana with dashboards (see
+> [ClickHouse](clickhouse.html)). Upgrading? See [Upgrading to v6](#upgrading-to-v6).
 
 This page is a step-by-step guide that assumes no prior knowledge of either gem. Work through it
 top to bottom: each section builds on the previous one. For the underlying logging API (logging
