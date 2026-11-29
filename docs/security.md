@@ -341,6 +341,15 @@ Without `permissions`, the file appender opens the log file the way Ruby's own `
 following symbolic links, so that a log file can for example be linked to `/dev/stdout`. Keep the
 log directory writable only by the application.
 
+The file appender creates a missing log directory. With `permissions`, only the owner may write to
+the directories it creates, so that others cannot plant files in them under the names of later log
+files, and the group and others may read and search them only when `permissions` lets them read the
+log file: `0o640` creates them with `0o750`, and `0o600` with `0o700`, which the process umask can
+restrict further. Each is created with that mode and never changed afterwards by name, so a
+directory swapped for a symbolic link meanwhile cannot have the permissions of what it links to
+changed. Without `permissions`, they get the process umask. A directory that already exists is left
+as it is, so keep it writable only by the application.
+
 ### Dependencies and supply chain
 
 Semantic Logger has two runtime dependencies, `concurrent-ruby` and `logger` (part of

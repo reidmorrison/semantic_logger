@@ -45,8 +45,99 @@ module Appender
         end
 
         it "raises immediately when the file cannot be opened" do
-          assert_raises Errno::ENOENT do
-            SemanticLogger::Appender::File.new("no_such_directory/test.log")
+          # Its directory cannot be created, since a file has its name.
+          assert_raises Errno::EEXIST do
+            SemanticLogger::Appender::File.new(File.join(__FILE__, "test.log"))
+          end
+        end
+
+        it "raises IOError immediately with permissions when the directory cannot be created" do
+          error = assert_raises(IOError) do
+            SemanticLogger::Appender::File.new(File.join(__FILE__, "test.log"), permissions: 0o640)
+          end
+
+          assert_match(/it could not be opened \(File exists/, error.message)
+          assert_kind_of Errno::EEXIST, error.cause
+        end
+
+        it "creates the missing directories of the log file" do
+          Dir.mktmpdir do |dir|
+            path = File.join(dir, "log", "app", "test.log")
+            SemanticLogger::Appender::File.new(path)
+
+            assert_path_exists path
+          end
+        end
+
+        {0o640 => "40750", 0o600 => "40700", 0o644 => "40755", 0o604 => "40705"}.each do |permissions, mode|
+          it "creates the missing directories with #{mode[2..]} for permissions #{format('%o', permissions)}" do
+            Dir.mktmpdir do |dir|
+              path = File.join(dir, "log", "app", "test.log")
+              File.umask(0).then do |umask|
+                SemanticLogger::Appender::File.new(path, permissions: permissions)
+              ensure
+                File.umask(umask)
+              end
+
+              assert_equal format("100%o", permissions), format("%o", File.stat(path).mode)
+              assert_equal mode, format("%o", File.stat(File.join(dir, "log")).mode)
+              assert_equal mode, format("%o", File.stat(File.join(dir, "log", "app")).mode)
+            end
+          end
+        end
+
+        it "lets the umask restrict the directories it creates with permissions" do
+          Dir.mktmpdir do |dir|
+            path = File.join(dir, "log", "test.log")
+            File.umask(0o077).then do |umask|
+              SemanticLogger::Appender::File.new(path, permissions: 0o640)
+            ensure
+              File.umask(umask)
+            end
+
+            assert_equal "40700", format("%o", File.stat(File.join(dir, "log")).mode)
+          end
+        end
+
+        it "raises when a part of the directory is a file" do
+          Dir.mktmpdir do |dir|
+            File.write(File.join(dir, "log"), "")
+
+            assert_raises(Errno::EEXIST) { SemanticLogger::Appender::File.new(File.join(dir, "log", "app", "test.log")) }
+          end
+        end
+
+        it "creates the missing directories with the umask without permissions" do
+          Dir.mktmpdir do |dir|
+            path = File.join(dir, "log", "test.log")
+            File.umask(0o022).then do |umask|
+              SemanticLogger::Appender::File.new(path)
+            ensure
+              File.umask(umask)
+            end
+
+            assert_equal "40755", format("%o", File.stat(File.join(dir, "log")).mode)
+          end
+        end
+
+        it "raises when the file cannot be opened in a directory that exists" do
+          skip("root may write to any directory") if Process.euid.zero?
+
+          Dir.mktmpdir do |dir|
+            File.chmod(0o500, dir)
+
+            assert_raises(Errno::EACCES) { SemanticLogger::Appender::File.new(File.join(dir, "test.log")) }
+          ensure
+            File.chmod(0o700, dir)
+          end
+        end
+
+        it "creates the directory once the format directives are applied" do
+          Dir.mktmpdir do |dir|
+            SemanticLogger::Appender::File.new(File.join(dir, "log-%p", "my%%20app", "test.log"))
+
+            assert_path_exists File.join(dir, "log-#{Process.pid}", "my%20app", "test.log")
+            assert_equal ["log-#{Process.pid}"], Dir.children(dir)
           end
         end
 
@@ -486,6 +577,46 @@ module Appender
           assert appender.reopen
           assert appender.log(log)
           assert_equal 1, File.read(file_name).lines.count
+        end
+
+        it "creates the directory of the name it opens once the period changes it" do
+          Dir.mktmpdir do |dir|
+            appender = Date.stub(:today, Date.new(2026, 12, 31)) do
+              SemanticLogger::Appender::File.new(File.join(dir, "%Y", "test.log"))
+            end
+            Date.stub(:today, Date.new(2027, 1, 1)) do
+              assert appender.reopen
+              assert appender.log(log)
+            end
+
+            assert_path_exists File.join(dir, "2026", "test.log")
+            assert_includes File.read(File.join(dir, "2027", "test.log")), log_message
+          end
+        end
+
+        it "creates the directory again when it is removed" do
+          Dir.mktmpdir do |dir|
+            path     = File.join(dir, "log", "test.log")
+            appender = SemanticLogger::Appender::File.new(path)
+            FileUtils.rm_rf(File.join(dir, "log"))
+
+            assert appender.reopen
+            assert appender.log(log)
+            assert_includes File.read(path), log_message
+          end
+        end
+
+        it "reports, rather than raises, a directory that cannot be created on reopen with permissions" do
+          Dir.mktmpdir do |dir|
+            appender        = SemanticLogger::Appender::File.new(File.join(dir, "log", "test.log"), permissions: 0o600)
+            appender.logger = SemanticLogger::Test::CaptureLogEvents.new
+            FileUtils.rm_rf(File.join(dir, "log"))
+            File.write(File.join(dir, "log"), "")
+
+            assert_nil appender.reopen
+            refute appender.log(log)
+            assert_equal 1, appender.logger.events.map(&:message).grep(/it could not be opened \(File exists/).size
+          end
         end
 
         it "reopens a log file that is removed while it is being reopened" do

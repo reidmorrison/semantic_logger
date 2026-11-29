@@ -2385,6 +2385,16 @@ SemanticLogger.add_appender(file_name: "development.log", formatter: :json)
 The file is opened when the appender is added, so a bad path or insufficient permissions raise
 immediately from `add_appender` instead of failing later on the logging thread.
 
+A missing directory is created, along with any missing above it, each time the file is opened, once
+the directives in the file name, such as `%Y` for the year or `%p` for the process id, are replaced.
+So `file_name: "log/%Y/app.log"` writes to `log/2026/app.log`, and to `log/2027/app.log` once the
+file is reopened in 2027, for example with `reopen_period: "1d"`. New directories get the
+permissions of the process umask, unless `permissions:` is given: then only the owner may write to
+them, and those whom `permissions:` lets read the log file may read and search them, so `0o640`
+creates them with `0o750`. The umask can restrict new directories further, though not the log file
+itself: with a umask of `027` and `permissions: 0o644`, others may read the file but not reach it,
+so create the directory beforehand when they must.
+
 For performance the log file is not re-opened on every call, so rotate it with a copy-truncate
 operation rather than deleting the file. See [Log rotation](operations.html#log-rotation).
 
@@ -8095,6 +8105,15 @@ Without `permissions`, the file appender opens the log file the way Ruby's own `
 following symbolic links, so that a log file can for example be linked to `/dev/stdout`. Keep the
 log directory writable only by the application.
 
+The file appender creates a missing log directory. With `permissions`, only the owner may write to
+the directories it creates, so that others cannot plant files in them under the names of later log
+files, and the group and others may read and search them only when `permissions` lets them read the
+log file: `0o640` creates them with `0o750`, and `0o600` with `0o700`, which the process umask can
+restrict further. Each is created with that mode and never changed afterwards by name, so a
+directory swapped for a symbolic link meanwhile cannot have the permissions of what it links to
+changed. Without `permissions`, they get the process umask. A directory that already exists is left
+as it is, so keep it writable only by the application.
+
 ### Dependencies and supply chain
 
 Semantic Logger has two runtime dependencies, `concurrent-ruby` and `logger` (part of
@@ -8634,8 +8653,21 @@ directory is a problem of the file system, not of the options given, so it now r
 that cannot be opened with `permissions:` raises. `ArgumentError` is still raised for options that
 are wrong, such as a `file_name:` that is not a non-empty String. Rescue `IOError` rather than
 `ArgumentError` where you handle a log file name that is a directory. Other log files that cannot be
-opened still raise as before: without `permissions:` a `SystemCallError`, such as `Errno::ENOENT` for
-a missing directory, and with it an `IOError`.
+opened still raise as before: without `permissions:` a `SystemCallError`, such as `Errno::EACCES` for
+a directory it may not write to, and with it an `IOError`.
+
+#### The file appender creates a missing log directory
+
+`add_appender(file_name: ...)`, and `SemanticLogger.set_internal_logger(file_name: ...)`, create the
+directory of the log file when it is missing, along with any missing above it, rather than raising
+`Errno::ENOENT` (with `permissions:`, `IOError`). It is created each time the file is opened, once
+the directives in the name are replaced, so a name such as `log/%Y/app.log` writes to a new
+directory each year, and a directory removed while the application runs is created again when the file is
+next reopened. New directories get the permissions of the process umask, or with `permissions:`,
+write access for the owner only, and read access for those who may read the log file, which the
+umask can restrict further. If you relied on a missing directory raising, for example to catch a
+mistyped path, check that the directory exists before adding the appender. A directory that cannot
+be created, such as one whose name a file already has, raises as a file that cannot be opened does.
 
 #### Rails Semantic Logger
 
