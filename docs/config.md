@@ -217,8 +217,9 @@ Which code counts as the call site:
   A String, or any other value that parsed data can hold, is not accepted as a call site, nor is a
   `CallSite` without a String path, an Integer line, and a String or `nil` label: a log call logs it
   as part of the payload, and a `measure_*` call ignores it. An entry
-  with `call_site: false` that has a backtrace (see [Capturing backtraces](#capturing-backtraces)), or logs an exception,
-  still has a file name and line number from that backtrace, as the last point below says.
+  with `call_site: false` has no file name and line number either, even when it has a backtrace (see
+  [Capturing backtraces](#capturing-backtraces)) or logs an exception, since the log call said that no
+  code is where it was logged. The backtrace is still kept.
 * The first frame outside Semantic Logger, `rails_semantic_logger`, and Ruby's internal files (paths
   that start with `<internal:`). So an entry logged by a `measure_*` call, or by a logging block,
   records the code that called the logger. When the logger is called through `public_send`,
@@ -235,7 +236,7 @@ Which code counts as the call site:
   notifications, so their call site is an Active Support frame rather than the application's code.
 * With a call site, an entry's file name and line number are the call site's, also for an entry that
   logs an exception. Without one, they still come from a captured backtrace, or else the first line
-  of the exception's backtrace.
+  of the exception's backtrace, unless the log call passed `call_site: false`.
 
 Code that logs on behalf of its caller, such as an application's own logging helper, would always be
 recorded as the call site. Skip its frames with `call_site_skip_paths`, so that entries record the

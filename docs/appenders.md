@@ -1219,7 +1219,7 @@ named tag of the same name. Semantic Logger adds these attributes when the entry
 |-----------|-------|
 | `exception.type`, `exception.message` | The class and message of the logged exception. |
 | `exception.stacktrace` | Its backtrace, followed by each exception that caused it. |
-| `code.file.path`, `code.line.number` | Where the entry was logged, when it has a call site (see [`call_site_level`](config.html#recording-where-each-entry-was-logged)) or a backtrace (see [Capturing backtraces](config.html#capturing-backtraces)). |
+| `code.file.path`, `code.line.number` | Where the entry was logged, when it has a call site (see [`call_site_level`](config.html#recording-where-each-entry-was-logged)) or a backtrace (see [Capturing backtraces](config.html#capturing-backtraces)), unless the log call passed `call_site: false`. |
 | `code.function.name` | The method that logged the entry, such as `Order#submit`, when it has a call site. |
 | `thread.name` | The name of the thread that logged the entry, or its object id when it has none. |
 | `semantic_logger.tags` | The tags, as an array. |

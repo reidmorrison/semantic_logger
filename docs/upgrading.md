@@ -485,6 +485,15 @@ A level given as a negative Integer, such as `logger.level = -1`, was taken as c
 last Ruby `::Logger` level, so `-1` meant `:error`. It now raises `ArgumentError`, as any other level
 that Semantic Logger does not know does.
 
+#### `call_site: false` leaves out the file name and line number
+
+A log call that passes `call_site: false` now has no file name and line number in the text
+formatters, the JSON formatters, or the OpenTelemetry `code.file.path` and `code.line.number`. In v5.3
+they still came from the entry's backtrace, the one the log call supplied with `backtrace:` or the
+one captured at `backtrace_level`, and in the text and JSON formatters, without one, from the logged
+exception's backtrace. The backtrace is still kept, and `log.backtrace` still holds it. Without
+`call_site: false`, nothing changes.
+
 #### Rails Semantic Logger
 
 A `rails_semantic_logger` release for v6 will send `sidekiq.queue.latency` with
