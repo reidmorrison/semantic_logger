@@ -186,12 +186,7 @@ module SemanticLogger
     #   For example when an appender is not working etc..
     #   By default logs to $stderr
     def self.logger
-      @logger ||=
-        begin
-          l      = SemanticLogger::Appender::IO.new($stderr, level: :warn)
-          l.name = "SemanticLogger"
-          l
-        end
+      @logger ||= Appender.default_internal_logger
     end
 
     attr_reader :appenders

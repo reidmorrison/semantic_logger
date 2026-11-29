@@ -488,13 +488,16 @@ module SemanticLogger
   #     Default: :warn (also for nil)
   #
   #   formatter: [Symbol|Hash|Object|Proc]
-  #     The formatter of the reports, as add_appender takes it, or a block.
+  #     The formatter of the reports, as add_appender takes it, or a block. A Symbol or Hash builds a
+  #     formatter of its own; a formatter object must not be one that an appender already uses, since
+  #     each writes from its own thread and a formatter keeps the entry it formats.
   #     Default: that of the destination
   #
-  #   reopen_period:, reopen_count:, reopen_size:, retry_count:
-  #     With file_name: only, as add_appender(file_name:) takes them. The file is always appended to,
-  #     since another appender may write to it, so append: is not taken. SemanticLogger.reopen, and
-  #     the reopen in a forked child, reopen it too.
+  #   reopen_period:, reopen_count:, reopen_size:, retry_count:, permissions:, encoding:
+  #     With file_name: only, the options of add_appender(file_name:). Since another appender may write
+  #     to the same file, it takes neither append:, as it always appends, nor exclusive_lock:, since a
+  #     second lock on a file that this process holds locked would wait for good. SemanticLogger.reopen,
+  #     and the reopen in a forked child, reopen it too.
   #
   # Takes effect at once: the running processor, and the appenders already added, report their next
   # problem to it, apart from an appender given a logger of its own with #logger=, and so does a
@@ -504,13 +507,24 @@ module SemanticLogger
   # given is left open.
   #
   # Raises ArgumentError for more than one destination, for a level, formatter, or block without a
-  # destination, for a SemanticLogger::Logger, which would log a report of a failing appender back
-  # to that appender, and for an appender as logger:, whose destination goes in file_name: or io:.
+  # destination, for an option that it does not take, for a SemanticLogger::Logger, which would log
+  # a report of a failing appender back to that appender, and for an appender as logger:, whose
+  # destination goes in file_name: or io:.
   #
   # Cannot be called from a signal trap, where Ruby does not allow a Mutex to be locked: it raises
   # ThreadError there.
   def self.set_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, **file_options, &)
     InternalLogger.set(file_name:, io:, logger:, level:, formatter:, **file_options, &)
+  end
+
+  # Returns [Array<Symbol>] the names of the options that .set_internal_logger takes with file_name:,
+  # apart from level: and formatter:, such as :reopen_period and :permissions. For code that sets the
+  # internal logger from an appender's options, such as rails_semantic_logger, so that it can keep
+  # those that apply:
+  #
+  #   SemanticLogger.set_internal_logger(**options.slice(:file_name, *SemanticLogger.internal_logger_file_options))
+  def self.internal_logger_file_options
+    Appender.internal_file_option_names
   end
 
   # Returns the internal logger (see .set_internal_logger), such as to report a problem in code that

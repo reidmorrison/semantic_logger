@@ -11,6 +11,21 @@ module Appender
       let(:appender) { SemanticLogger::Appender::File.new(file_name) }
       let(:current_time) { Time.parse("2015-12-09 17:50:05") }
 
+      describe ".option_names" do
+        it "names the options it takes for its file, not those of every appender" do
+          expected = %i[retry_count append reopen_period reopen_count reopen_size encoding exclusive_lock permissions]
+
+          assert_equal expected, SemanticLogger::Appender::File.option_names
+        end
+
+        it "reads its own #initialize, under a module prepended to it that takes any options" do
+          file_class = Class.new(SemanticLogger::Appender::File)
+          file_class.prepend(Module.new { def initialize(*args, **options, &) = super })
+
+          assert_equal SemanticLogger::Appender::File.option_names, file_class.option_names
+        end
+      end
+
       let :log do
         log             = SemanticLogger::Log.new("User", :info)
         log.message     = log_message
