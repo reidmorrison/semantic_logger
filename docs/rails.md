@@ -50,10 +50,11 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
 > at `:warn` with where they happened, the queries each action sends to the database, and
 > [metrics](#metrics) under OpenTelemetry's names, recorded whatever is logged. Rails'
 > `verbose_query_logs`, `verbose_enqueue_logs`, and `verbose_redirect_logs` record where each entry
-> came from at any level. `bin/rails generate rails_semantic_logger:install` converts an application
-> off the options removed in v6, and `bin/rails generate rails_semantic_logger:observability` adds a
-> local OpenTelemetry Collector, ClickHouse, and Grafana with dashboards (see
-> [ClickHouse](clickhouse.html)). Upgrading? See [Upgrading to v6](#upgrading-to-v6).
+> came from at any level. `bin/rails generate rails_semantic_logger:observability` adds a local
+> OpenTelemetry Collector, ClickHouse, and Grafana with dashboards (see
+> [ClickHouse](clickhouse.html)). Upgrading? See [Upgrading to v6](#upgrading-to-v6), and run
+> `bin/rails generate rails_semantic_logger:install` on Rails Semantic Logger 5.4 first, to convert
+> the application off the options removed in v6.
 
 This page is a step-by-step guide that assumes no prior knowledge of either gem. Work through it
 top to bottom: each section builds on the previous one. For the underlying logging API (logging
@@ -1176,10 +1177,16 @@ Sidekiq, and `rails console`.
 
 `bin/rails generate rails_semantic_logger:install`, added in Rails Semantic Logger 5.4, converts an
 existing application. Run it on 5.4 before you upgrade, where the options it converts still work, so
-that you can check the logs of the converted application first. The block that 5.4 writes works
-unchanged in v6, except that it names the log file `config.paths["log"].first`: if the path of
-`config.root` contains a `%`, change that to `RailsSemanticLogger.default_log_file_name(config)` once
-you are on v6. You can also run the generator after you upgrade. In v6:
+that you can check the logs of the converted application first. The default lines of the block that
+5.4 writes work unchanged in v6, except that the log file is `config.paths["log"].first`: if the path
+of `config.root` contains a `%`, change that to `RailsSemanticLogger.default_log_file_name(config)`
+once you are on v6. The generator copies the arguments of your own
+`config.semantic_logger.add_appender` calls into the block as they are, and v6 refuses some of them,
+which stops the boot. Change those as for any other appender, see
+[Options that now raise `ArgumentError`](upgrading.html#options-that-now-raise-argumenterror),
+[Options given with an appender instance raise `ArgumentError`](upgrading.html#options-given-with-an-appender-instance-raise-argumenterror),
+and the appenders removed in [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6).
+You can also run the generator after you upgrade. In v6:
 
 * It removes the Rails logger settings that Rails Semantic Logger replaces: `config.logger`,
   `config.log_formatter`, and a `RAILS_LOG_TO_STDOUT` block that only sets the Rails logger. It keeps

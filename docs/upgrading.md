@@ -553,8 +553,9 @@ gems keep their major versions in step: `rails_semantic_logger` v6 requires Sema
 [Upgrading to v6](rails.html#upgrading-to-v6) in the Rails guide for its own changes.
 
 `rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
-Bundler can choose one of them, rather than 5.4, when the `Gemfile` asks for Semantic Logger v6 but
-keeps `rails_semantic_logger` on v5, so change both requirements:
+Bundler can choose one of them, rather than 5.4, when the `Gemfile` lists `semantic_logger` with no
+version, or with one that allows v6, and its `rails_semantic_logger` requirement allows one of them
+but not v6, such as `"~> 5.0"`. So change both requirements:
 
 ~~~ruby
 # Gemfile
