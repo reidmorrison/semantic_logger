@@ -69,12 +69,66 @@ module Appender
           end
         end
 
-        it "creates the missing directories with permissions" do
+        {0o640 => "40750", 0o600 => "40700", 0o644 => "40755", 0o604 => "40705"}.each do |permissions, mode|
+          it "creates the missing directories with #{mode[2..]} for permissions #{format('%o', permissions)}" do
+            Dir.mktmpdir do |dir|
+              path = File.join(dir, "log", "app", "test.log")
+              File.umask(0).then do |umask|
+                SemanticLogger::Appender::File.new(path, permissions: permissions)
+              ensure
+                File.umask(umask)
+              end
+
+              assert_equal format("100%o", permissions), format("%o", File.stat(path).mode)
+              assert_equal mode, format("%o", File.stat(File.join(dir, "log")).mode)
+              assert_equal mode, format("%o", File.stat(File.join(dir, "log", "app")).mode)
+            end
+          end
+        end
+
+        it "lets the umask restrict the directories it creates with permissions" do
           Dir.mktmpdir do |dir|
             path = File.join(dir, "log", "test.log")
-            SemanticLogger::Appender::File.new(path, permissions: 0o600)
+            File.umask(0o077).then do |umask|
+              SemanticLogger::Appender::File.new(path, permissions: 0o640)
+            ensure
+              File.umask(umask)
+            end
 
-            assert_equal "100600", format("%o", File.stat(path).mode)
+            assert_equal "40700", format("%o", File.stat(File.join(dir, "log")).mode)
+          end
+        end
+
+        it "raises when a part of the directory is a file" do
+          Dir.mktmpdir do |dir|
+            File.write(File.join(dir, "log"), "")
+
+            assert_raises(Errno::EEXIST) { SemanticLogger::Appender::File.new(File.join(dir, "log", "app", "test.log")) }
+          end
+        end
+
+        it "creates the missing directories with the umask without permissions" do
+          Dir.mktmpdir do |dir|
+            path = File.join(dir, "log", "test.log")
+            File.umask(0o022).then do |umask|
+              SemanticLogger::Appender::File.new(path)
+            ensure
+              File.umask(umask)
+            end
+
+            assert_equal "40755", format("%o", File.stat(File.join(dir, "log")).mode)
+          end
+        end
+
+        it "raises when the file cannot be opened in a directory that exists" do
+          skip("root may write to any directory") if Process.euid.zero?
+
+          Dir.mktmpdir do |dir|
+            File.chmod(0o500, dir)
+
+            assert_raises(Errno::EACCES) { SemanticLogger::Appender::File.new(File.join(dir, "test.log")) }
+          ensure
+            File.chmod(0o700, dir)
           end
         end
 

@@ -173,7 +173,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   above it, each time it opens the file, once the directives in `file_name:` are replaced, so that
   `log/%Y/app.log` writes to a new directory each year. Previously a missing directory raised
   `Errno::ENOENT` (with `permissions:`, `IOError`). New directories get the permissions of the process
-  umask.
+  umask, or with `permissions:`, write access for the owner only, and read access for those who may
+  read the log file (`0o640` creates them with `0o750`).
 - The file appender raises `IOError`, rather than `ArgumentError`, for a `file_name:` that is a
   directory, whether or not `permissions:` is given, since it is a problem of the file system rather
   than of the options. With `permissions:` the message now says that it is a directory.

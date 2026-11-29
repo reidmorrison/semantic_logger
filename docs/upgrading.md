@@ -536,13 +536,14 @@ a directory it may not write to, and with it an `IOError`.
 
 `add_appender(file_name: ...)`, and `SemanticLogger.set_internal_logger(file_name: ...)`, create the
 directory of the log file when it is missing, along with any missing above it, rather than raising
-`Errno::ENOENT` (with `permissions:`, `IOError`). It is created each time the file is opened, once the
-directives in the name are replaced, so a name such as `log/%Y/app.log` writes to a new directory
-each year, and a directory removed while the application runs is created again when the file is
-next reopened. New directories get the permissions of the process umask. If you relied on a missing
-directory raising, for example to catch a mistyped path, check that the directory exists before
-adding the appender. A directory that cannot be created, such as one whose name a file already has,
-raises as a file that cannot be opened does.
+`Errno::ENOENT` (with `permissions:`, `IOError`). It is created each time the file is opened, once
+the directives in the name are replaced, so a name such as `log/%Y/app.log` writes to a new
+directory each year, and a directory removed while the application runs is created again when the file is
+next reopened. New directories get the permissions of the process umask, or with `permissions:`,
+write access for the owner only, and read access for those who may read the log file, which the
+umask can restrict further. If you relied on a missing directory raising, for example to catch a
+mistyped path, check that the directory exists before adding the appender. A directory that cannot
+be created, such as one whose name a file already has, raises as a file that cannot be opened does.
 
 #### Rails Semantic Logger
 
