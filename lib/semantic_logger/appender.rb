@@ -163,21 +163,45 @@ module SemanticLogger
     # reports are written as they are made, often on the worker thread of the appender that reports a problem with
     # its own queue. It is named "SemanticLogger", as is the default (see Processor.logger).
     #
-    # Raises ArgumentError for more than one destination, for a level, formatter, or block without a destination,
-    # which would otherwise restore the default without them, or for a SemanticLogger::Logger as `logger:`.
-    def self.build_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, &block)
-      given = {file_name: file_name, io: io, logger: logger}.filter_map { |name, value| "#{name}:" if value }
-      if given.size > 1
-        raise(ArgumentError, "set_internal_logger takes one destination, but was given #{word_list(given)}.")
-      end
-
-      if given.empty?
-        return unless level || formatter || block
+    # With `file_name:`, the options of Appender::File that decide when it opens the file again (`reopen_period:`,
+    # `reopen_count:`, `reopen_size:`) and how often it tries to write (`retry_count:`) are handed to it; nil leaves
+    # the File's default. It always appends, since another appender may write to the same file, which `append:
+    # false` would truncate, so that option is not taken.
+    #
+    # Raises ArgumentError for more than one destination, for a level, formatter, block, or file option without a
+    # destination, which would otherwise restore the default without them, for a file option without `file_name:`,
+    # or for a SemanticLogger::Logger or an appender as `logger:`.
+    def self.build_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, retry_count: nil,
+                                   reopen_period: nil, reopen_count: nil, reopen_size: nil, &block)
+      file_options = {retry_count:, reopen_period:, reopen_count:, reopen_size:}.compact
+      destination  = internal_logger_destination(file_name:, io:, logger:)
+      unless destination
+        return if file_options.empty? && !(level || formatter || block)
 
         raise(ArgumentError,
-              "set_internal_logger was given a level, formatter, or block without a destination. " \
+              "set_internal_logger was given a level, formatter, block, or file option without a destination. " \
               "Give file_name:, io:, or logger: with them; call it with nothing to restore the default.")
       end
+      if !file_options.empty? && destination != :file_name
+        raise(ArgumentError,
+              "set_internal_logger takes #{word_list(file_options.keys.map { |key| "#{key}:" })} only with " \
+              "file_name:, not with #{destination}:.")
+      end
+
+      internal, close = build(file_name:, io:, logger:, level: level || :warn, formatter:, **file_options, &block)
+      internal.name = "SemanticLogger"
+      [internal, close]
+    end
+
+    # Returns [:file_name | :io | :logger | nil] the one destination of an internal logger that is given, or nil for
+    # none. Raises ArgumentError for more than one, or for a SemanticLogger::Logger or an appender as `logger:`.
+    def self.internal_logger_destination(file_name:, io:, logger:)
+      given = {file_name: file_name, io: io, logger: logger}.select { |_name, value| value }.keys
+      if given.size > 1
+        raise(ArgumentError,
+              "set_internal_logger takes one destination, but was given #{word_list(given.map { |key| "#{key}:" })}.")
+      end
+
       refuse_semantic_logger(logger)
       if logger.is_a?(Subscriber)
         # A Wrapper would format each report twice: once for the appender it wraps, which formats it again.
@@ -185,11 +209,9 @@ module SemanticLogger
               "set_internal_logger takes a Ruby or Rails Logger as logger:, not an appender (#{logger.class}). " \
               "Give its destination as file_name: or io: instead.")
       end
-
-      internal, close = build(file_name:, io:, logger:, level: level || :warn, formatter:, &block)
-      internal.name = "SemanticLogger"
-      [internal, close]
+      given.first
     end
+    private_class_method :internal_logger_destination
 
     # Raises ArgumentError for a SemanticLogger::Logger: it logs back into the processor, so the report of an
     # appender that fails would go to that appender, fail again, and be reported again.

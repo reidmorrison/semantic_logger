@@ -193,7 +193,7 @@ module Appender
 
       describe "logger" do
         it "is the internal logger every appender reports its own problems to" do
-          assert_kind_of SemanticLogger::Subscriber, appender.logger
+          assert_kind_of SemanticLogger::InternalLoggerCopy, appender.logger
           assert_equal "SemanticLogger::Appender::OpenTelemetry", appender.logger.name
         end
 

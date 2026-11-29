@@ -96,7 +96,7 @@ module SemanticLogger
             formatter.facility = ::Syslog::LOG_LOCAL0
 
             # local0 (16) and severity notice (5): 16 * 8 + 5
-            assert_match(/\A<133>/, formatter.call(log, appender.logger))
+            assert_match(/\A<133>/, formatter.call(log, appender))
           end
 
           it "escapes control characters by default" do
@@ -111,7 +111,7 @@ module SemanticLogger
         describe "control characters" do
           it "escapes embedded newlines in the packet so records cannot be forged" do
             log.message = "hello\nFORGED record"
-            packet      = formatter.call(log, appender.logger)
+            packet      = formatter.call(log, appender)
 
             assert_includes packet, "hello\\nFORGED record"
             refute_includes packet, "hello\nFORGED record"
@@ -132,7 +132,7 @@ module SemanticLogger
               log.exception = e
             end
             log.message = "failed"
-            packet      = formatter.call(log, appender.logger)
+            packet      = formatter.call(log, appender)
 
             refute_includes packet, "\n"
             assert_includes packet, "Cause: ArgumentError: x\\n#{forged}"
@@ -140,7 +140,7 @@ module SemanticLogger
 
           it "ends the record at an exception without a backtrace" do
             log.exception = RuntimeError.new("Not found")
-            packet        = formatter.call(log, appender.logger)
+            packet        = formatter.call(log, appender)
 
             assert_match(/-- Exception: RuntimeError: Not found\z/, packet)
           end
@@ -156,7 +156,7 @@ module SemanticLogger
               e.cause.set_backtrace(["app.rb:1"])
               log.exception = e
             end
-            packet = formatter.call(log, appender.logger)
+            packet = formatter.call(log, appender)
 
             assert_match(/-- Exception: RuntimeError: outer\\nCause: ArgumentError: inner\\napp\.rb:1\z/, packet)
           end
@@ -173,14 +173,14 @@ module SemanticLogger
               e.cause.set_backtrace(["app.rb:1"])
               log.exception = e
             end
-            packet = formatter.call(log, appender.logger)
+            packet = formatter.call(log, appender)
 
             assert_includes packet, "Cause: ArgumentError: bad  input"
           end
 
           it "keeps a record whose message has invalid UTF-8" do
             log.message = "bad \xff\ninput"
-            packet      = formatter.call(log, appender.logger)
+            packet      = formatter.call(log, appender)
 
             assert_includes packet, "bad \\ninput"
           end
@@ -191,7 +191,7 @@ module SemanticLogger
             formatter.max_size = appender.max_size
             log.message        = "hello\nworld"
 
-            assert_includes formatter.call(log, appender.logger), "hello\nworld"
+            assert_includes formatter.call(log, appender), "hello\nworld"
           end
         end
 
@@ -303,14 +303,14 @@ module SemanticLogger
           end
 
           it "formats with the default when none is supplied" do
-            packet = SemanticLogger::Formatters::Syslog.new.call(log, appender.logger)
+            packet = SemanticLogger::Formatters::Syslog.new.call(log, appender)
 
             assert_includes packet, "hello world"
           end
 
           it "truncates a packet to max_size" do
             log.message = "x" * 2000
-            packet      = SemanticLogger::Formatters::Syslog.new(max_size: 100).call(log, appender.logger)
+            packet      = SemanticLogger::Formatters::Syslog.new(max_size: 100).call(log, appender)
 
             assert_equal 100, packet.bytesize
           end
@@ -319,26 +319,26 @@ module SemanticLogger
         describe "#call" do
           # PRI is facility number * 8 + severity; info maps to LOG_NOTICE (5) by default.
           it "sends the user facility by default" do
-            assert_match(/\A<13>/, formatter.call(log, appender.logger))
+            assert_match(/\A<13>/, formatter.call(log, appender))
           end
 
           it "sends the supplied facility" do
             local0 = SemanticLogger::Formatters::Syslog.new(facility: ::Syslog::LOG_LOCAL0, max_size: 1024)
 
-            assert_match(/\A<133>/, local0.call(log, appender.logger))
+            assert_match(/\A<133>/, local0.call(log, appender))
           end
 
           it "wraps the message in a syslog packet" do
-            packet = formatter.call(log, appender.logger)
+            packet = formatter.call(log, appender)
 
             assert_includes packet, "hello world"
-            assert_includes packet, appender.logger.host
+            assert_includes packet, appender.host
           end
 
           it "uses the application name as the syslog tag without spaces" do
-            packet = formatter.call(log, appender.logger)
+            packet = formatter.call(log, appender)
 
-            assert_includes packet, appender.logger.application.delete(" ")
+            assert_includes packet, appender.application.delete(" ")
           end
         end
       end

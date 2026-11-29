@@ -1,42 +1,38 @@
 module SemanticLogger
-  # A copy of the internal logger, named after whatever reports to it, such as an appender. It
-  # follows the internal logger: once that is replaced (see SemanticLogger.set_internal_logger), the next
-  # report goes to a copy of the new one, so that replacing it takes effect on the running processor
-  # and on the appenders already added.
+  # The logger that whatever reports to the internal logger holds, such as an appender: named after it, it writes
+  # each report through the internal logger as it is at that moment. So it follows the internal logger once that is
+  # replaced (see SemanticLogger.set_internal_logger), and takes its level, unless one was set on it, even when held
+  # by a client library that an appender gave it to as it connected, such as MongoDB's. The internal logger alone
+  # holds its destination, such as a log file, so that reopening it (see InternalLogger.reopen) reopens the file
+  # that every report goes to.
   #
-  # Safe to use from any thread and from a signal trap: it takes no lock. Two threads that find the
-  # internal logger replaced at once each make a copy, and either one is kept.
-  class InternalLoggerCopy
+  # Safe to use from any thread and from a signal trap: it takes no lock, and holds nothing that the internal
+  # logger being replaced would change.
+  class InternalLoggerCopy < Base
     # Parameters
     #   name: [String]
-    #     The name of the copy, that of whatever reports to it.
+    #     The name of its reports, that of whatever reports to it.
     #   source: [#logger]
-    #     Answers the internal logger to copy, such as SemanticLogger::Processor.
+    #     Answers the internal logger to write through, such as SemanticLogger::Processor.
     def initialize(name, source)
-      @name   = name
       @source = source
-      # The internal logger and its copy, held as one frozen pair, so that a thread never sees the
-      # copy of one internal logger next to another.
-      @copied = nil
+      super(name)
     end
 
-    # Returns [true|false] whether the logger is the copy that #logger returns now, such as one that
-    # was saved from it to be set back later, which then still follows the internal logger.
-    def copy?(logger)
-      copied = @copied
-      !copied.nil? && copied.last.equal?(logger)
-    end
-
-    # Returns the copy of the internal logger as it is now, making a new one when it was replaced.
-    def logger
+    # Writes the report through the internal logger, unless it would leave it out, such as for its filter.
+    def log(log)
       internal = @source.logger
-      copied   = @copied
-      return copied.last if copied&.first.equal?(internal)
+      internal.should_log?(log) ? internal.log(log) : false
+    end
 
-      copy      = internal.clone
-      copy.name = @name
-      @copied   = [internal, copy].freeze
-      copy
+    # Without a level of its own, it takes that of the internal logger, which follows neither
+    # SemanticLogger.default_level nor SemanticLogger.silence.
+    def fallback_level
+      @source.logger.level
+    end
+
+    def fallback_level_index
+      Levels.index(@source.logger.level)
     end
   end
 end

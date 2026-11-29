@@ -387,21 +387,30 @@ SemanticLogger.set_internal_logger
 
 Its level is `:warn` unless `level:` says otherwise. It does not follow `SemanticLogger.default_level`
 or `SemanticLogger.silence`, so that turning down the application's logging never hides a problem
-with logging itself. To change it, call `set_internal_logger` again with the destination: the
-appenders hold copies of the internal logger, so a level set on `SemanticLogger.internal_logger`
-would not reach them. A log file that it opened is closed once it is replaced; a stream or Ruby
-`Logger` given to it is left open. Each report is named after what made it, such as the appender
-that failed, or `SemanticLogger::Appenders` for the processor that writes to the appenders; a
-report made with `SemanticLogger.internal_logger.warn(...)` in the main Ractor is named
-`SemanticLogger`. `set_internal_logger` cannot be called from a signal trap, where it raises
-`ThreadError`.
+with logging itself. To change it, call `set_internal_logger` again with the destination.
+
+With `file_name:` it also takes the options of `add_appender(file_name: ...)` that decide when the
+file is opened again, `reopen_period:`, `reopen_count:`, and `reopen_size:`, and `retry_count:`. It
+always appends, since another appender may write to the same file, so it does not take `append:`.
+`SemanticLogger.reopen`, such as after a log rotation, and the reopen in a forked child reopen that
+file too. It is closed once the internal logger is replaced; a stream or Ruby `Logger` given to it
+is neither reopened nor closed.
+
+~~~ruby
+SemanticLogger.set_internal_logger(file_name: "log/production.log", reopen_period: "1d")
+~~~
+
+Each report is named after what made it, such as the appender that failed, or
+`SemanticLogger::Appenders` for the processor that writes to the appenders; a report made with
+`SemanticLogger.internal_logger.warn(...)` in the main Ractor is named `SemanticLogger`.
+`set_internal_logger` cannot be called from a signal trap, where it raises `ThreadError`.
 
 It takes effect at once: the running processor, and the appenders already added, report their next
 problem to it, apart from an appender given a logger of its own with `appender.logger = ...` (set it
-to `nil` to follow the internal logger again). The client library of the `:mongodb`,
-`:elasticsearch`, `:opensearch`, `:rabbitmq`, and `:sentry_ruby` appenders is given the appender's
-logger as it connects, and keeps writing its own messages to the previous one until the appender
-reconnects, such as with `SemanticLogger.reopen`.
+to `nil` to follow the internal logger again). `appender.logger` writes each report through the
+internal logger as it is then, so the client library of the `:mongodb`, `:elasticsearch`,
+`:opensearch`, `:rabbitmq`, and `:sentry_ruby` appenders, which is given it as the appender
+connects, follows the internal logger too.
 
 It cannot be a logger returned by `SemanticLogger[...]`, which would log the report of a failing
 appender back to that appender, nor an appender given as `logger:`: give its destination as

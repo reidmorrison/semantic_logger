@@ -1268,11 +1268,9 @@ class SemanticLoggerTest < Minitest::Test
       end
 
       it "takes effect on the running processor" do
-        processor_logger = SemanticLogger::Logger.processor.logger
-        output           = StringIO.new
+        output = StringIO.new
         SemanticLogger.set_internal_logger(io: output)
 
-        refute_same processor_logger, SemanticLogger::Logger.processor.logger
         SemanticLogger::Logger.processor.logger.warn("Failed to log to appender")
 
         assert_includes output.string, "Failed to log to appender"
@@ -1479,6 +1477,115 @@ class SemanticLoggerTest < Minitest::Test
 
       it "raises ArgumentError for an appender, which it does not take" do
         assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(appender: :file) }
+      end
+
+      describe "with file_name:" do
+        let(:dir) { Dir.mktmpdir }
+        let(:path) { File.join(dir, "semantic_logger.log") }
+
+        after { FileUtils.remove_entry(dir) }
+
+        # Returns [Array<String>] the messages written to the file.
+        def messages(file_name)
+          File.exist?(file_name) ? File.readlines(file_name).map { |line| line[/ -- (.*)$/, 1] } : []
+        end
+
+        it "hands the File options to the log file" do
+          SemanticLogger.set_internal_logger(file_name: path, reopen_period: "1d", reopen_count: 1_000,
+                                             reopen_size: 1_000_000, retry_count: 3)
+
+          internal = SemanticLogger.internal_logger
+
+          assert_equal "1d", internal.reopen_period
+          assert_equal 1_000, internal.reopen_count
+          assert_equal 1_000_000, internal.reopen_size
+          assert_equal 3, internal.retry_count
+          assert internal.append
+        end
+
+        it "leaves the File defaults for options of nil" do
+          SemanticLogger.set_internal_logger(file_name: path, reopen_count: nil, retry_count: nil)
+
+          assert_equal 0, SemanticLogger.internal_logger.reopen_count
+          assert_equal 1, SemanticLogger.internal_logger.retry_count
+        end
+
+        it "raises ArgumentError for append:, since it always appends" do
+          assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(file_name: path, append: false) }
+        end
+
+        it "raises ArgumentError for a File option without file_name:" do
+          error = assert_raises(ArgumentError) do
+            SemanticLogger.set_internal_logger(io: StringIO.new, reopen_count: 1_000)
+          end
+
+          assert_includes error.message, "takes reopen_count: only with file_name:, not with io:"
+        end
+
+        it "raises ArgumentError for a File option without a destination" do
+          error = assert_raises(ArgumentError) { SemanticLogger.set_internal_logger(retry_count: 3) }
+
+          assert_includes error.message, "without a destination"
+        end
+
+        it "writes the reports of every appender to the file reopened after each log rotation" do
+          SemanticLogger.set_internal_logger(file_name: path)
+          appender = SemanticLogger::Appender::IO.new(StringIO.new)
+          appender.logger.warn("Before")
+
+          2.times do |rotation|
+            File.rename(path, "#{path}.#{rotation + 1}")
+            SemanticLogger.reopen(force: true)
+            SemanticLogger.flush
+            appender.logger.warn("After rotation #{rotation + 1}")
+            SemanticLogger.internal_logger.warn("Directly after rotation #{rotation + 1}")
+          end
+
+          assert_equal ["Before"], messages("#{path}.1")
+          assert_equal ["After rotation 1", "Directly after rotation 1"], messages("#{path}.2")
+          assert_equal ["After rotation 2", "Directly after rotation 2"], messages(path)
+        end
+
+        it "reopens the file in a signal trap, on a thread that the trap starts" do
+          skip "Signal traps are not supported on this platform" unless Signal.list.key?("USR2")
+
+          SemanticLogger.set_internal_logger(file_name: path)
+          File.rename(path, "#{path}.1")
+          previous = Signal.trap("USR2") { SemanticLogger.reopen(force: true) }
+          begin
+            Process.kill("USR2", Process.pid)
+            SemanticLogger.flush
+            sleep 0.1
+            SemanticLogger.internal_logger.warn("After rotation")
+
+            assert_equal ["After rotation"], messages(path)
+          ensure
+            Signal.trap("USR2", previous || "DEFAULT")
+          end
+        end
+
+        it "reopens a file named for the process in a forked child" do
+          skip "Process.fork is not supported on this platform" unless Process.respond_to?(:fork)
+
+          SemanticLogger.set_internal_logger(file_name: File.join(dir, "semantic_logger-%p.log"))
+          pid = fork do
+            SemanticLogger.internal_logger.warn("From the child")
+            exit!(0)
+          end
+          Process.wait(pid)
+
+          assert_equal ["From the child"], messages(File.join(dir, "semantic_logger-#{pid}.log"))
+        end
+
+        it "leaves a stream given as io: open after SemanticLogger.reopen" do
+          output = StringIO.new
+          SemanticLogger.set_internal_logger(io: output)
+
+          SemanticLogger.reopen(force: true)
+          SemanticLogger.flush
+
+          refute_predicate output, :closed?
+        end
       end
     end
 

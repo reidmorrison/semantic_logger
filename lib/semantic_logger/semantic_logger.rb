@@ -491,11 +491,17 @@ module SemanticLogger
   #     The formatter of the reports, as add_appender takes it, or a block.
   #     Default: that of the destination
   #
+  #   reopen_period:, reopen_count:, reopen_size:, retry_count:
+  #     With file_name: only, as add_appender(file_name:) takes them. The file is always appended to,
+  #     since another appender may write to it, so append: is not taken. SemanticLogger.reopen, and
+  #     the reopen in a forked child, reopen it too.
+  #
   # Takes effect at once: the running processor, and the appenders already added, report their next
-  # problem to it, apart from an appender given a logger of its own with #logger=. A client library
-  # that an appender gave its logger as it connected, such as MongoDB's, keeps the previous one until
-  # the appender reconnects. To change the level, call it again with the destination. A log file
-  # that it opened is closed once it is replaced; a stream or Ruby Logger given is left open.
+  # problem to it, apart from an appender given a logger of its own with #logger=, and so does a
+  # client library that an appender gave its logger as it connected, such as MongoDB's, since that
+  # logger writes through the internal logger. To change the level, call it again with the
+  # destination. A log file that it opened is closed once it is replaced; a stream or Ruby Logger
+  # given is left open.
   #
   # Raises ArgumentError for more than one destination, for a level, formatter, or block without a
   # destination, for a SemanticLogger::Logger, which would log a report of a failing appender back
@@ -503,14 +509,14 @@ module SemanticLogger
   #
   # Cannot be called from a signal trap, where Ruby does not allow a Mutex to be locked: it raises
   # ThreadError there.
-  def self.set_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, &)
-    InternalLogger.set(file_name:, io:, logger:, level:, formatter:, &)
+  def self.set_internal_logger(file_name: nil, io: nil, logger: nil, level: nil, formatter: nil, **file_options, &)
+    InternalLogger.set(file_name:, io:, logger:, level:, formatter:, **file_options, &)
   end
 
   # Returns the internal logger (see .set_internal_logger), such as to report a problem in code that
   # extends Semantic Logger: `SemanticLogger.internal_logger.warn("...")`. In a Ractor other than the
   # main one, the internal logger of that Ractor, which writes to its $stderr. Change its level with
-  # .set_internal_logger rather than on the logger returned, since the appenders hold copies of it.
+  # .set_internal_logger, which takes the internal logger's settings, rather than on the logger returned.
   def self.internal_logger = RactorSupport.other_ractor? ? Logger.processor.logger : Processor.logger
 
   # Flush all queued log entries disk, database, etc.
@@ -571,6 +577,9 @@ module SemanticLogger
   # on the calling thread instead, or, in a signal trap, on a thread that the trap starts and waits
   # for, at most SyncProcessor::TRAP_WAIT_SECONDS (see SyncProcessor#flush).
   #
+  # The log file of the internal logger is reopened too, when SemanticLogger.set_internal_logger
+  # opened it (file_name:); in a signal trap, by a thread that the trap starts.
+  #
   # Note:
   #   Not all appender's implement reopen.
   #   Check the code for each appender you are using before relying on this behavior.
@@ -579,6 +588,7 @@ module SemanticLogger
 
     Logger.processor.reopen
     Metric.collector.reopen
+    InternalLogger.reopen
     RactorReceiver.reopen if RactorSupport.enabled?
     @reopened_pid = ::Process.pid
   end
@@ -589,9 +599,7 @@ module SemanticLogger
   # in the child after `fork`, `Process.fork`, `Process.daemon`, and `IO.popen("-")`,
   # so framework specific `after_fork` hooks (Puma, Unicorn, Resque, Spring, etc.)
   # are no longer required.
-  def self.reopen_on_fork?
-    @reopen_on_fork != false
-  end
+  def self.reopen_on_fork? = @reopen_on_fork != false
 
   # Enable or disable automatic reopening of appenders after a fork.
   #
