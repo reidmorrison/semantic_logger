@@ -78,7 +78,7 @@ Semantic Logger only uses such a key as an argument when its value is valid for 
 valid level. Any other value stays in the payload as data, and a `nil` value is ignored, so an
 untrusted hash passed to a level method such as `info` can never make the logging call raise.
 `message`, `exception`, and `metric` take any value, so untrusted data can still set them: an
-`exception` that is not an Exception is logged as an `ArgumentError` naming it.
+`exception` passed with the call that is not an Exception is logged as an `ArgumentError` naming it.
 A valid `backtrace` also sets where the entry is recorded as logged: its file name, line number, and,
 with [`call_site_level`](config.html#recording-where-each-entry-was-logged), its method. A
 `call_site` key can only leave out the recorded call site, and with it the file name and line number,
@@ -101,7 +101,7 @@ The same goes for a logging block: return the untrusted data as `payload:`, as i
 `logger.debug("Webhook received") { {payload: JSON.parse(body, symbolize_names: true)} }`.
 A hash returned from a block is otherwise checked the same way as one passed with the call, and
 never replaces a value the log call supplied. A key is only used as an argument when
-its value is valid for it and the log entry does not have that argument yet: an empty `message`
+its value is valid for it (for `exception`, only an Exception) and the log entry does not have that argument yet: an empty `message`
 counts as none, and a backtrace captured at the deprecated `backtrace_level` counts as supplied. A `payload`
 that is not a Hash, such as the Array that `JSON.parse` can return, is logged under a `payload` key. Every other key, including an argument the entry already has, is
 added to the payload without replacing the log call's values, and wins over the block's own

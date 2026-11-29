@@ -230,7 +230,8 @@ always goes in `payload:`; see [Logging untrusted hashes](security.html#logging-
 A block can return the same keys as a Hash, but it never replaces an argument the entry already has.
 That includes the backtrace that an entry captures when its level is at or above the deprecated
 `SemanticLogger.backtrace_level`, so to attach a backtrace of your own, pass `backtrace:` with the
-call rather than returning it from the block. A block that returns data, such as a parsed response
+call rather than returning it from the block. An `exception:` that a block returns is only used when
+it is an Exception; otherwise it is logged as part of the payload. A block that returns data, such as a parsed response
 body, returns it as `payload:`:
 
 ~~~ruby
