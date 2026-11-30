@@ -239,6 +239,84 @@ module Appender
           connection&.close
         end
 
+        [Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::ETIMEDOUT, SocketError].each do |error_class|
+          it "reports #{error_class} as it is added, rather than raising it, then connects at a write" do
+            internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+            url             = "tcp://user:secret@127.0.0.1:#{server.addr[1]}"
+            added           = SemanticLogger::Processor.stub(:logger, internal_logger) do
+              GELF::Notifier.stub(:new, ->(*) { raise error_class }) do
+                SemanticLogger::Appender::Graylog.new(url: url)
+              end
+            end
+            report = internal_logger.events.last
+
+            assert_equal :warn, report.level
+            assert_match(/\ACould not connect to tcp:.*127\.0\.0\.1:\d+: the next write connects\z/, report.message)
+            refute_includes report.message, "secret"
+            assert_instance_of error_class, report.exception
+            assert_nil added.notifier
+
+            GELF::Notifier.stub(:new, ->(*) { raise error_class }) do
+              assert_raises(error_class) { added.log(log_with("during")) }
+            end
+            added.log(log_with("after"))
+            connection = server.accept
+
+            assert_equal "after", short_message(connection)
+          ensure
+            added&.close
+            connection&.close
+          end
+        end
+
+        # GELF reads the TLS files as it connects: one that it cannot read is a mistake in the options, not an outage.
+        [Errno::EACCES, OpenSSL::SSL::SSLError].each do |error_class|
+          it "raises #{error_class} as it is added, which waiting for the server cannot fix" do
+            GELF::Notifier.stub(:new, ->(*) { raise error_class }) do
+              assert_raises(error_class) { SemanticLogger::Appender::Graylog.new(url: "tcp://127.0.0.1:12201") }
+            end
+          end
+        end
+
+        it "connects to an IPv6 address without its brackets" do
+          hosts = []
+          GELF::Notifier.stub(:new, ->(host, *) { (hosts << host) && raise(Errno::ECONNREFUSED) }) do
+            SemanticLogger::Processor.stub(:logger, SemanticLogger::Test::CaptureLogEvents.new) do
+              SemanticLogger::Appender::Graylog.new(url: "tcp://[::1]:12201")
+            end
+          end
+
+          assert_equal ["::1"], hosts
+        end
+
+        %w[tcp://127.0.0.1 tcp://127.0.0.1:0 tcp://127.0.0.1:99999].each do |invalid|
+          it "raises ArgumentError for the port of #{invalid} as it is added" do
+            error = assert_raises(ArgumentError) { SemanticLogger::Appender::Graylog.new(url: invalid) }
+
+            assert_includes error.message, "Invalid port"
+          end
+        end
+
+        it "raises ArgumentError for a missing port when the gelf_options choose TCP" do
+          assert_raises(ArgumentError) do
+            SemanticLogger::Appender::Graylog.new(
+              url: "udp://127.0.0.1", gelf_options: {protocol: GELF::Protocol::TCP}
+            )
+          end
+        end
+
+        it "does not check the port when the gelf_options choose UDP" do
+          added = SemanticLogger::Appender::Graylog.new(
+            url: "tcp://127.0.0.1", gelf_options: {protocol: GELF::Protocol::UDP}
+          )
+
+          refute_nil added.notifier
+        end
+
+        it "raises for an invalid protocol as it is added" do
+          assert_raises(ArgumentError) { SemanticLogger::Appender::Graylog.new(url: "http://127.0.0.1:12201") }
+        end
+
         it "reports an error closing the connection that a reopen replaced, rather than raising it" do
           internal_logger     = SemanticLogger::Test::CaptureLogEvents.new
           tcp_appender.logger = internal_logger

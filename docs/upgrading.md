@@ -432,6 +432,27 @@ row. To keep trying through a long outage, pass `async_max_retries: -1`, always 
 `non_blocking: true`, so that its entries are dropped once its queue is full, rather than blocking
 logging; see [Drop messages instead of blocking](operations.html#drop-messages-instead-of-blocking).
 
+#### The `:graylog`, `:rabbitmq`, and `:statsd` appenders start while the server is down
+
+`add_appender` no longer raises for `appender: :graylog` over TCP, `appender: :rabbitmq`, or
+`metric: :statsd` when they cannot connect, such as with `Errno::ECONNREFUSED`,
+`Bunny::TCPConnectionFailedForAllHosts`, or a `SocketError` for a host name that does not resolve,
+including a misspelled one. They report `Could not connect` to the internal logger instead, and the
+next write connects. Code that rescued these errors from `add_appender` no longer sees them. A
+mistake in the options that shows as they connect, such as RabbitMQ credentials that are refused, or
+a TLS certificate that does not verify, still raises, and so does a server that closes the connection
+during the TLS handshake. Without `async: true`, the appender's own `reopen` still raises when it
+cannot connect; `SemanticLogger.reopen` still reports that to the internal logger.
+
+With `async: true`, the thread of `:graylog` or `:rabbitmq` stops for good after `async_max_retries`
+(default `100`) failures in a row. To keep trying through a long outage, pass `async_max_retries: -1`,
+always with `non_blocking: true`, as for `:udp` above.
+
+Over TCP, whether its url or the `protocol:` of its `gelf_options:` chooses it, a url of `:graylog`
+without a port from 1 to 65535 now raises `ArgumentError`, rather than the error from connecting, and
+so does a port of `:statsd` out of that range. Over TCP, the `:graylog` appender now also connects to
+an IPv6 address in brackets, such as `tcp://[::1]:12201`.
+
 #### The `benchmark_*` methods have been removed
 
 The `benchmark_trace`, `benchmark_debug`, `benchmark_info`, `benchmark_warn`, `benchmark_error`,

@@ -979,6 +979,16 @@ SemanticLogger.add_appender(appender: :graylog, url: "udp://localhost:12201")
 If not using Rails, the `facility` can be removed, or set to a custom string describing the
 application. Note: `:trace` level messages are mapped to `:debug`.
 
+When the appender cannot connect over TCP as it is added, such as while the server is down or its
+name does not resolve, it reports `Could not connect` to the internal logger rather than raising, and
+the next write connects. That includes a misspelled host name: check the internal logger when entries
+do not arrive. An entry is discarded when its write cannot connect. Until one can, each write tries
+again, which can hold up the thread that writes every appender's entries: pass `async: true` and
+`non_blocking: true` when the server may be down, as for [UDP](#udp-appender), which also describes the retry
+limit. A TLS failure, such as a certificate that does not verify, or a server that closes the
+connection during the TLS handshake, still raises as it is added. So does a url without a port from 1
+to 65535, over TCP, whether the url or the `protocol:` of `gelf_options:` chooses it.
+
 ### Splunk HTTP
 
 To write to the Splunk HTTP Collector, follow the Splunk instructions to enable the
@@ -1606,6 +1616,23 @@ so no entry is written, and each failure is reported to the internal logger. Pas
 queue has. `passive: true` does not replace them: when Bunny recovers the connection, it declares the
 queue again without it. To use a queue that is not durable, pass `queue_options: {durable: false}`: RabbitMQ 4.2 and earlier
 accept it, while 4.3 and later refuse to declare one by default.
+
+When the appender cannot connect as it is added, such as while RabbitMQ is down or its name does not
+resolve, it reports `Could not connect to RabbitMQ` to the internal logger rather than raising, and
+the next write connects. That includes a misspelled host name: check the internal logger when entries
+do not arrive. An entry is discarded when its write cannot connect. Until one can, each write tries
+again, which can hold up the thread that writes every appender's entries: pass `async: true` and
+`non_blocking: true` when RabbitMQ may be down, as for [UDP](#udp-appender), which also describes the retry
+limit. Credentials or a vhost that RabbitMQ refuses, and a TLS failure, including a server that closes
+the connection during the TLS handshake, still raise as it is added, except that RabbitMQ 3.1 and
+earlier do not say that they refused the credentials, so that is reported as a failure to connect. A
+broker that ends the connection itself while it is being opened, such as one that is shutting down,
+can still raise too.
+
+With several `hosts:`, Bunny tries the next one when it cannot connect to one. When a host accepts the
+connection and then resets it, the appender tries again only at its next write, starting with any of
+them. With a `hosts_shuffle_strategy:` that always puts that host first, every write starts with it,
+so the others are not used, and the entries are lost, until it recovers or refuses connections.
 
 When it is reopened, such as with `SemanticLogger.reopen(force: true)`, it connects to RabbitMQ again,
 publishes the next entries on a new channel, and closes the connection it replaced. When it cannot

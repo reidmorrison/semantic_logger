@@ -21,6 +21,15 @@ end
 module SemanticLogger
   module Appender
     class Graylog < SemanticLogger::Subscriber
+      # The errors raised when GELF cannot connect to the server over TCP, such as while it is down or its name
+      # does not resolve, which the appender reports as it is added, rather than raising. Not every
+      # SystemCallError, since GELF reads the files of its TLS options as it connects: one that it cannot
+      # read, or a TLS failure, is raised.
+      CONNECT_ERRORS = [
+        SocketError, Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::ECONNABORTED, Errno::ETIMEDOUT,
+        Errno::EHOSTUNREACH, Errno::EHOSTDOWN, Errno::ENETUNREACH, Errno::ENETDOWN, Errno::EADDRNOTAVAIL
+      ].freeze
+
       # Map Semantic Logger levels to Graylog levels
       class LevelMap
         attr_accessor :trace, :debug, :info, :warn, :error, :fatal
@@ -96,7 +105,11 @@ module SemanticLogger
         @level_map    = level_map.is_a?(LevelMap) ? level_map : LevelMap.new(level_map)
 
         super(**args, &)
-        reopen
+        begin
+          reopen
+        rescue *CONNECT_ERRORS => e
+          logger.warn("Could not connect to #{Utils.redacted_url(url)}: the next write connects", e)
+        end
       end
 
       # Re-open after process fork
@@ -117,12 +130,20 @@ module SemanticLogger
         forget_inherited
 
         uri       = Utils.parse_url(@url)
-        @server   = uri.host
+        # Without the brackets of an IPv6 address.
+        @server   = uri.hostname
         @port     = uri.port
         @protocol = uri.scheme.to_sym
 
         unless %i[udp tcp].include?(@protocol)
           raise(ArgumentError, "Invalid protocol value: #{@protocol}. Must be :udp or :tcp")
+        end
+
+        # Over TCP, which the gelf_options can choose too, connecting with such a port fails as though the server
+        # were down.
+        if notifier_options[:protocol] == GELF::Protocol::TCP && !(1..65_535).cover?(@port)
+          raise(ArgumentError, "Invalid port: #{@port.inspect}. Over TCP, the url must have a port from 1 to " \
+                               '65535, such as "tcp://localhost:12201"')
         end
 
         replaced = @notifier
@@ -166,7 +187,7 @@ module SemanticLogger
       # handed over as a copy that JSON can represent (see Utils.json_ready).
       #
       # Builds a notifier first when the appender has none: after #close, or when building one failed as
-      # it was reopened after a fork.
+      # it was added, or reopened after a fork.
       def log(log)
         (notifier || build_notifier).notify!(format_log(log) { |hash| Utils.json_ready(hash) })
         true
