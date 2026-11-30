@@ -194,11 +194,13 @@ SELECT quantileExactWeighted(0.95)(
 FROM otel_metrics_exponential_histogram
 ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS count,
            arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS index
-WHERE MetricName = 'orders.charge' AND TimeUnix > now() - INTERVAL 1 HOUR
+WHERE MetricName = 'orders.charge' AND TimeUnix > now() - INTERVAL 1 HOUR AND count > 0
 ~~~
 
-It reads no negative buckets, as a duration has none. A histogram of `record` can have them, in
-`NegativeBucketCounts`, when it is given negative values.
+`count > 0` leaves out the empty buckets, so that 0 is only a result when zeros were recorded. The
+query reads no negative buckets, as a duration has none. `record` can be given negative values, which
+are counted in `NegativeBucketCounts`: the query leaves them out, so its percentiles are wrong, and
+usually too high, for a histogram that has them, and `nan` when it has nothing else.
 
 [examples/clickhouse/test.rb](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/test.rb)
 runs this quick start, on ports of its own, and checks the rows with these queries.

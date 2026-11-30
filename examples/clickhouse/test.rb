@@ -84,7 +84,7 @@ module ClickHouseTest
       FROM otel_metrics_exponential_histogram
       ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS count,
                  arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS index
-      WHERE MetricName = '#{metric}' AND TimeUnix > now() - INTERVAL 1 HOUR
+      WHERE MetricName = '#{metric}' AND TimeUnix > now() - INTERVAL 1 HOUR AND count > 0
     SQL
   end
 
@@ -127,6 +127,9 @@ module ClickHouseTest
     p95 = percentile(0.95, "orders.charge")
     # The middle of the bucket that holds 20 ms can be just below it.
     problems << "orders.charge p95 is #{p95} s, not about 0.02 s" unless p95.between?(0.019, 0.05)
+    # With no zeros recorded, the empty zero bucket must not become the minimum.
+    minimum = percentile(0, "orders.charge")
+    problems << "orders.charge minimum is #{minimum} s, not about 0.02 s" unless minimum.between?(0.019, 0.05)
 
     # Of the retries 0, 0, 0, and 2: without its zeros, the median would be about 2. No row at all would
     # also read as 0, so the 95th percentile checks that the histogram arrived, with its positive bucket.
