@@ -27,6 +27,8 @@ module SemanticLogger
     # gauges: any other one is left out, without a warning, only in an interval in which it has several
     # series.
     #
+    # Up-down counters: one gauge packet, with the total of all their series.
+    #
     # statsd-ruby has no tags, so the series of a metric name that differ only by their dimensions are
     # added together (counters) or merged (histograms), and the name is sent once per interval. A line
     # break, or a character that is not ASCII, in a name is sent as "_".
@@ -197,7 +199,8 @@ module SemanticLogger
       end
 
       # Sends the counters and histograms of the snapshot, those of a metric name, whatever their dimensions,
-      # together (see Snapshot#merged_by), its gauges (see #send_gauge), and nothing for any other kind.
+      # together (see Snapshot#merged_by), its gauges (see #send_gauge), its up-down counters (see
+      # #send_up_down_counter), and nothing for any other kind.
       # Sends the last datagram only once every packet is in one, so that a failure sends none of the rest.
       #
       # Carries the fraction left over by rounding each counter to its next interval once the snapshot is
@@ -219,6 +222,9 @@ module SemanticLogger
         end
         snapshot.select(&:gauge?).group_by { |point| datagrams.stat(point.name) }.each_pair do |stat, points|
           send_gauge(datagrams, stat, points)
+        end
+        snapshot.select(&:up_down_counter?).group_by { |point| datagrams.stat(point.name) }.each_value do |points|
+          send_up_down_counter(datagrams, points)
         end
         datagrams.flush
         @remainders = remainders
@@ -289,6 +295,13 @@ module SemanticLogger
       def send_gauge(datagrams, stat, points)
         point = points.first
         datagrams.gauge(point.name, point.value) if only_series?(stat, points)
+      end
+
+      # A single gauge packet with the sum of the totals of the points, all sent as the same name, unless it
+      # is beyond the range of a Float.
+      def send_up_down_counter(datagrams, points)
+        total = points.sum(&:value)
+        datagrams.gauge(points.first.name, total) if total.to_f.finite?
       end
 
       # Whether the points sent as `stat` are of the only series that it has had so far. Remembers the

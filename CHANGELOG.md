@@ -45,13 +45,17 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `gauge` datapoint, and `:summary` its `value`. The other two have no dimensions: `:statsd` sends a gauge
   packet, but once a gauge has had more than one series it is left out from then on, with a warning
   on the internal logger, and `:new_relic` records the values of all its series as one pre-aggregated value. A
-  custom metric appender is given points that answer `gauge?`, and should skip any kind of point that
+  custom metric appender is given points that answer `gauge?` and `up_down_counter?`, and should skip any kind of point that
   it does not know.
 - Every logger has `observe_metrics { |metrics| ... }`, which registers a block that reports the current
   values of a component, such as a pool, once for each interval, while a metric appender is present.
   It can report any number of values, with `metrics.gauge(name, value, unit:, dimensions:)`, and
   `metrics.counter(name, total, unit:, dimensions:)`, which adds the increase of a running total since
-  the previous collection. It returns an object whose `remove` stops the calls. A block that raises, or
+  the previous collection. `metrics.up_down_counter(name, total, unit:, dimensions:)` reports a total
+  that goes up and down, whose values can be added together, such as the number of connections in use:
+  `metric: :otlp` sends it as a cumulative sum that is not monotonic, and the other appenders as a
+  gauge, `:statsd` and `:new_relic` with the total of all its series. It returns an object whose
+  `remove` stops the calls. A block that raises, or
   takes longer than a second, is reported once on the internal logger, and is never interrupted. When
   it raises, none of what it reported in that call is recorded. A
   forked child calls the blocks that its parent registered. The test helpers that capture metric calls

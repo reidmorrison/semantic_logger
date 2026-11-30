@@ -16,7 +16,8 @@ module SemanticLogger
     #
     # Each gauge series is sent as a `gauge` datapoint holding the value last set in the interval, in the
     # unit it was set in, stamped with when it was set. Of those sent with the same name and dimensions
-    # (see below), the one set last is sent.
+    # (see below), the one set last is sent. An up-down counter is sent in the same way, except that the
+    # totals of those sent with the same name and dimensions are added together.
     #
     # SignalFx takes no exponential histograms in this API, so each histogram series is sent as:
     #   <name>        gauge    the mean
@@ -47,7 +48,8 @@ module SemanticLogger
     # "Application". For example a counter "Common/User/authorize" is sent as the counter
     # "Application.counter", with the dimensions `class: "Common::User", action: "authorize"`; a histogram
     # of that name as "Application.counter" (the count), "Application.average" (the mean), and
-    # "Application.sum", "Application.min", ... "Application.p99"; and a gauge as "Application.gauge".
+    # "Application.sum", "Application.min", ... "Application.p99"; and a gauge, or an up-down
+    # counter, as "Application.gauge".
     #
     # Counters with the same name and dimensions are added together, so a counter named as one of the
     # names that a histogram is sent as, such as a counter "latency.count" and a histogram "latency", is
@@ -252,9 +254,9 @@ module SemanticLogger
       private
 
       # Returns [Datapoints] the datapoints of the snapshot. Its counters are added to the datapoints as
-      # they come. Its gauges and histograms are first combined by the name and dimensions that they are
-      # sent with: of gauges, the one set last is sent (see Snapshot::Point#combine), and histograms are
-      # merged.
+      # they come. Its gauges, up-down counters, and histograms are first combined by the name and
+      # dimensions that they are sent with: of gauges, the one set last is sent, the totals of up-down
+      # counters are added (see Snapshot::Point#combine), and histograms are merged.
       def datapoints(snapshot)
         datapoints = Datapoints.new(snapshot.end_time)
         gauges     = {}
@@ -267,12 +269,12 @@ module SemanticLogger
             datapoints.counter(class_action ? "#{name}.counter" : name, point.value, dimensions)
           elsif point.histogram?
             add_to_histograms(histograms, point, [name, dimensions, class_action])
-          elsif point.gauge?
-            key         = [class_action ? "#{name}.gauge" : name, dimensions]
+          elsif point.gauge? || point.up_down_counter?
+            key         = [class_action ? "#{name}.gauge" : name, dimensions, point.kind]
             gauges[key] = gauges.key?(key) ? gauges[key].combine(point) : point
           end
         end
-        gauges.each_pair do |(metric, dimensions), point|
+        gauges.each_pair do |(metric, dimensions, _kind), point|
           datapoints.gauge(metric, point.value, dimensions, point.time)
         end
         histograms.each_pair { |series, (unit, histogram)| add_histogram(datapoints, series, unit, histogram) }

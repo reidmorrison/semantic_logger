@@ -74,6 +74,12 @@ module SemanticLogger
           report(Reading.new(:counter, name, total, unit, dimensions))
         end
 
+        # Reports the current total of an up-down counter, such as the number of connections in a pool,
+        # which can be added together, such as those in use and those idle. May be negative.
+        def up_down_counter(name, total, unit: nil, dimensions: nil)
+          report(Reading.new(:up_down_counter, name, total, unit, dimensions))
+        end
+
         private
 
         def report(reading)

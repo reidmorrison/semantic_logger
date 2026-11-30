@@ -59,6 +59,29 @@ module Metric
           end
         end
 
+        it "keeps the later total of an up-down counter across intervals, and adds those of one interval" do
+          first  = new_point(kind: :up_down_counter, name: "pool", value: 5, time: Time.at(20))
+          second = new_point(kind: :up_down_counter, name: "pool", value: -2, time: Time.at(10))
+
+          assert_predicate first, :up_down_counter?
+          refute_predicate first, :counter?
+          refute_predicate first, :gauge?
+          assert_same second, first.merge(second)
+          [first.combine(second), second.combine(first)].each do |combined|
+            assert_equal 3, combined.value
+            assert_equal Time.at(20), combined.time
+          end
+          assert_equal({"pool" => [:up_down_counter, nil, 3]}, snapshot(0, 60, first, second).merged_by(&:name))
+        end
+
+        it "adds the up-down counters of the scopes of a snapshot" do
+          points = %w[A B].map do |scope|
+            new_point(kind: :up_down_counter, name: "pool", value: 2, time: Time.at(10), scope: scope)
+          end
+
+          assert_equal([4], snapshot(0, 60, *points).without_scopes.map(&:value))
+        end
+
         it "combines counters as it merges them" do
           point = new_point(kind: :counter, name: "jobs", value: 5)
 

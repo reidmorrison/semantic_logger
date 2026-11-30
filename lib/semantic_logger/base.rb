@@ -314,6 +314,8 @@ module SemanticLogger
     #     stat = pool.stat
     #     metrics.gauge("pool.utilization", stat[:busy].fdiv(stat[:size]))
     #     metrics.counter("pool.checkouts", stat[:checkouts])
+    #     metrics.up_down_counter("pool.connections", stat[:busy], dimensions: {state: "used"})
+    #     metrics.up_down_counter("pool.connections", stat[:idle], dimensions: {state: "idle"})
     #   end
     #
     #   @observer.remove
@@ -325,6 +327,9 @@ module SemanticLogger
     #   counter(name, total)
     #     Adds to a counter how much a running total went up since the previous collection. The first
     #     total of each series adds 0. A total lower than the last one started again from zero.
+    #   up_down_counter(name, total)
+    #     Sets a total that goes up and down, such as the number of connections in use. Unlike those of a
+    #     gauge, its values can be added together.
     #
     # The block is called on the thread that collects the metrics, or that flushes (see
     # SemanticLogger.flush), one block at a time, so it must be quick and thread-safe. It is never

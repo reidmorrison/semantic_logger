@@ -607,6 +607,29 @@ module Metric
         end
       end
 
+      it "sends an up-down counter as a gauge, adding all the series sent with its name" do
+        points = {"Pool::size" => 5, "Pool.size" => -7}.map do |name, value|
+          SemanticLogger::Metric::Snapshot::Point.new(
+            kind: :up_down_counter, name: name, value: value, dimensions: {state: value}
+          )
+        end
+        appender.write_metrics(snapshot(*points))
+        appender.write_metrics(snapshot(points.first))
+
+        assert_equal %w[Pool.size:0|g Pool.size:-2|g Pool.size:5|g], packets
+      end
+
+      it "leaves out an up-down counter whose total is not finite" do
+        points = [1, 2].map do |id|
+          SemanticLogger::Metric::Snapshot::Point.new(
+            kind: :up_down_counter, name: "pool", value: Float::MAX, dimensions: {id: id}
+          )
+        end
+        appender.write_metrics(snapshot(*points))
+
+        assert_empty packets
+      end
+
       it "sends nothing for a kind that it does not know" do
         other = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
         appender.write_metrics(snapshot(other, counter("jobs", 1)))

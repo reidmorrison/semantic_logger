@@ -259,6 +259,19 @@ module Metric
           )
         end
 
+        it "records the total of the series of an up-down counter" do
+          points = [3, 2].map do |value|
+            SemanticLogger::Metric::Snapshot::Point.new(
+              kind: :up_down_counter, name: "pool", value: value, dimensions: {id: value}
+            )
+          end
+
+          assert_equal(
+            [[:record_metric, "Custom/pool", {count: 1, total: 5.0, min: 5.0, max: 5.0, sum_of_squares: 25.0}]],
+            agent_calls { appender.write_metrics(snapshot_of(*points)) }
+          )
+        end
+
         it "records nothing for a kind that it does not know" do
           other = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
 

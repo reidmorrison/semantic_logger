@@ -33,8 +33,8 @@ module SemanticLogger
         # scope:      Name of the logger that recorded it, a frozen String, as the instrumentation scope
         #             (the meter) of an OpenTelemetry metric is; nil for Semantic Logger's own metrics, and
         #             once the scopes of a snapshot are merged (see Snapshot#without_scopes).
-        # kind:       :counter, :histogram, or :gauge. A later version may add others, so a metric appender
-        #             checks for each kind that it writes, and skips any other.
+        # kind:       :counter, :histogram, :gauge, or :up_down_counter. A later version may add others, so a
+        #             metric appender checks for each kind that it writes, and skips any other.
         # name:       Name of the metric.
         # unit:       Unit of the values, such as "s" or "By", or nil.
         # dimensions: Frozen Hash of the dimensions of the series, empty when it has none. From the
@@ -42,9 +42,9 @@ module SemanticLogger
         #             Strings (see Aggregator).
         # value:      For a counter the sum of its amounts (Integer while every amount was an Integer,
         #             otherwise a Float); for a histogram a frozen ExponentialHistogram; for a gauge the
-        #             value last set, an Integer or a Float.
+        #             value last set, and for an up-down counter its current total, an Integer or a Float.
         # internal:   Whether it is one of Semantic Logger's own metrics.
-        # time:       For a gauge, when its value was set; otherwise nil.
+        # time:       For a gauge or an up-down counter, when its value was set; otherwise nil.
         attr_reader :scope, :kind, :name, :unit, :dimensions, :value, :internal, :time
 
         # Freezes the value, and takes a frozen copy of the dimensions unless already frozen. An internal
@@ -74,6 +74,12 @@ module SemanticLogger
           @kind == :gauge
         end
 
+        # Whether it is a current total that goes up and down, such as of connections in use, whose values
+        # can be added together, unlike those of a gauge.
+        def up_down_counter?
+          @kind == :up_down_counter
+        end
+
         def internal?
           @internal
         end
@@ -97,7 +103,7 @@ module SemanticLogger
 
         # Returns a new point for the same series, holding the values of this point and of `later`, that of
         # a later interval: counter sums are added, and histograms merged into a copy of this one. Of any
-        # other kind, such as a gauge, returns `later`.
+        # other kind, such as a gauge or an up-down counter, returns `later`.
         def merge(later)
           case @kind
           when :counter
@@ -112,9 +118,17 @@ module SemanticLogger
         # Returns a new point for the same series, holding the values of this point and of `other`, that of
         # another series of the same snapshot that has become the same one, such as once their scopes are
         # left out. Of two gauges, returns the one set last, or `other` when both were set at the same
-        # time. Points of any other kind are combined as #merge does.
+        # time. The totals of up-down counters are added, with the time of the one set last. Points of any
+        # other kind are combined as #merge does.
         def combine(other)
-          gauge? && set_after?(other) ? self : merge(other)
+          case @kind
+          when :gauge
+            set_after?(other) ? self : other
+          when :up_down_counter
+            with(value: @value + other.value, time: set_after?(other) ? @time : other.time)
+          else
+            merge(other)
+          end
         end
 
         # Returns a new point for the series whose dimensions are these with the value of each dimension
@@ -155,8 +169,8 @@ module SemanticLogger
                     internal: @internal, scope: @scope, time: @time, **changes)
         end
 
-        # Whether this gauge was set after the other one. One without a time, such as of a point built
-        # otherwise, was not.
+        # Whether the value of this point was set after that of the other one. One without a
+        # time, such as of a point built otherwise, was not.
         def set_after?(other) = !@time.nil? && !other.time.nil? && @time > other.time
 
         def frozen(dimensions)
@@ -235,13 +249,13 @@ module SemanticLogger
         )
       end
 
-      # Returns [Hash] for each key that the block gives for a point, such as its name, the kind, unit and
-      # value of its points merged: the sum of their counter values, one histogram merging theirs, an
-      # Array of the value of each gauge, since only the destination can tell how to combine them, or for
-      # any other kind the value of the last point. The first point of a key gives it its kind and unit: a
-      # point of the same key with another kind or unit, possible only once snapshots of several intervals
-      # are merged, is left out, as the Aggregator leaves out a record of a name with another kind or unit
-      # within one interval.
+      # Returns [Hash] for each key that the block gives for a point, such as its name, the kind, unit
+      # and value of its points merged: the sum of their counter, or up-down counter, values, one
+      # histogram merging theirs, an Array of the value of each gauge, since only the destination can
+      # tell how to combine them, or for any other kind the value of the last point. The first point of
+      # a key gives it its kind and unit: a point of the same key with another kind or unit, possible
+      # only once snapshots of several intervals are merged, is left out, as the Aggregator leaves out a
+      # record of a name with another kind or unit within one interval.
       #
       # For a destination that keys its metrics by less than the identity of a series (see Point#identity).
       # A histogram is copied once, when a second point merges into it, so that the points are not
@@ -363,7 +377,7 @@ module SemanticLogger
       # The value merged so far for a key of #merged_by, with that of the point.
       def merged_value(value, point)
         case point.kind
-        when :counter
+        when :counter, :up_down_counter
           value + point.value
         when :histogram
           (value.frozen? ? value.dup : value).merge(point.value)

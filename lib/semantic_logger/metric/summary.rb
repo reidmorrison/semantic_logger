@@ -100,7 +100,7 @@ module SemanticLogger
           {sum: rounded(point.value)}
         elsif point.histogram?
           histogram_payload(point.value)
-        elsif point.gauge?
+        elsif point.gauge? || point.up_down_counter?
           {value: rounded(point.value)}
         end
       end
