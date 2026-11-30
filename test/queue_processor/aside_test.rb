@@ -74,6 +74,7 @@ class AsideTest < Minitest::Test
       capped = SemanticLogger::QueueProcessor::Inbox.new(1)
       capped.push("full", wait: false)
       stopped = SemanticLogger::QueueProcessor::Aside.new(capped, -> { dropped << true }, -> { true }, write) { false }
+      dropped # Created now, since the thread that #log starts could otherwise create its own: `let` takes no lock.
       stopped.log(%w[a b])
       deadline = Time.now + 5
       sleep(0.01) until dropped.size == 2 || Time.now > deadline
