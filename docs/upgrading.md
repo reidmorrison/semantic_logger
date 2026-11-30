@@ -61,7 +61,19 @@ then wait on that thread's own queue, which can stop all logging while the queue
 
 ### Upgrading to Semantic Logger v6
 
-v6 is not released yet. These notes cover its metrics changes, and the removal of what v5
+v6 is a pre-release, `6.0.0.beta1`, which Bundler and RubyGems only install when asked for one. Until
+6.0.0 is released, `"~> 6.0"` does not accept it. This does, as well as the pre-releases after it,
+6.0.0, and the patch releases of 6.0:
+
+~~~ruby
+# Gemfile
+gem "semantic_logger", "~> 6.0.0.beta1"
+~~~
+
+In a Rails application, wait for a pre-release of `rails_semantic_logger` v6, see
+[Rails Semantic Logger](#rails-semantic-logger).
+
+These notes cover its metrics changes, and the removal of what v5
 deprecated, each in a section below. Before upgrading, run your application, or its tests, on the
 latest v5 with deprecation warnings on (see [Seeing deprecation warnings](#seeing-deprecation-warnings)),
 and fix each one that it reports.
@@ -564,7 +576,7 @@ gems keep their major versions in step: `rails_semantic_logger` v6 requires Sema
 `rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
 Bundler can choose one of them, rather than 5.4, when the `Gemfile` lists `semantic_logger` with no
 version, or with one that allows v6, and its `rails_semantic_logger` requirement allows one of them
-but not v6, such as `"~> 5.0"`. So change both requirements:
+but not v6, such as `"~> 5.0"`. So, once both gems have released 6.0.0, change both requirements:
 
 ~~~ruby
 # Gemfile
