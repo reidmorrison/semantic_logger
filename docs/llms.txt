@@ -5,6 +5,7 @@
 Key facts:
 
 - Install with `gem install semantic_logger` or `gem "semantic_logger"` in a Gemfile. Requires Ruby 3.2 or later.
+- These pages describe v6, which is a pre-release: the commands above install v5, documented at https://github.com/reidmorrison/semantic_logger/tree/v5.4.0/docs. For v6, use `gem install semantic_logger --pre` or `gem "semantic_logger", "~> 6.0.0.beta1"`. In Rails, wait for a pre-release of rails_semantic_logger v6.
 - Rails applications should use the companion gem [rails_semantic_logger](https://github.com/reidmorrison/rails_semantic_logger), which replaces the Rails default logger automatically. Do not configure this gem directly in Rails.
 - Human-readable documentation lives at https://logger.reidmorrison.com. The links below point at the raw markdown sources of the same pages.
 - The complete documentation concatenated into a single file: https://logger.reidmorrison.com/llms-full.txt

@@ -75,6 +75,13 @@ search, filter, and build dashboards on those fields directly, no log parsing re
 
 ## Quick start
 
+> These pages describe v6, which is a pre-release. The commands below install the latest release, v5.
+> For v6, use `gem install semantic_logger --pre`, or `gem "semantic_logger", "~> 6.0.0.beta1"` in your
+> `Gemfile`, and see [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6).
+> In a Rails application, wait for a pre-release of `rails_semantic_logger` v6: its v5 releases do not
+> support Semantic Logger v6.
+> For v5, see [its documentation](https://github.com/reidmorrison/semantic_logger/tree/v5.4.0/docs).
+
 Install the gem:
 
 ~~~bash
