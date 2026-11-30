@@ -51,10 +51,10 @@ module SemanticLogger
         end
       end
 
-      # What the block is given, to report the values it reads. Its methods never raise, and return true:
-      # a value that is not valid is dropped, and reported, once the block returns. One whose name or
-      # dimensions are an object without the methods of Object, a BasicObject, is dropped too, but may not
-      # be reported, or as a failure of the collector.
+      # What the block is given, to report the values it reads. Its methods never raise a StandardError,
+      # and return true: a value that is not valid is dropped, and reported, once the block returns. One
+      # whose name or dimensions are an object without the methods of Object, a BasicObject, is dropped
+      # too, but may not be reported, or as a failure of the collector.
       class Readings
         # on_reading: called with each Reading.
         def initialize(&on_reading)
