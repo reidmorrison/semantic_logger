@@ -38,7 +38,7 @@ module SemanticLogger
         connect_retry_count:    RETRIES,
         connect_retry_interval: "#{RETRIES}, and takes connect_retry_interval: only with connect_retry_count: 0".freeze,
         retry_count:            RETRIES,
-        read_timeout:           "the appender never reads",
+        read_timeout:           "it never waits to read",
         buffered:               "each entry is written at once, so it takes only buffered: false",
         close_on_error:         "the connection is closed after any error",
         on_connect:             "it is not called",
@@ -69,6 +69,18 @@ module SemanticLogger
       CLOSED_ERRORS = [Errno::EPIPE, Errno::ECONNRESET, Errno::ECONNABORTED, Errno::ENOTCONN, Errno::ETIMEDOUT,
                        Errno::EHOSTUNREACH, Errno::ENETUNREACH, IOError, OpenSSL::SSL::SSLError].freeze
       private_constant :WRITE_ERRORS, :CLOSED_ERRORS
+
+      # The bytes to read at once of what the server sent, the most that a TLS record holds, and the most bytes and
+      # seconds to spend discarding it before a write: more than a server that closed the connection usually leaves
+      # to be read, so that the close behind it is found, but limited, so that a server that never stops sending
+      # cannot hold up the write for longer. The seconds are needed too, since a TLS record can hold a single byte,
+      # and are not the write timeout, which can be unlimited. They only count once it has read MIN_READS times, so
+      # that a pause of this thread, such as for garbage collection, cannot hide a close behind a few reads.
+      READ_SIZE       = 16 * 1024
+      MAX_DISCARD     = 16 * 1024 * 1024
+      MIN_READS       = 64
+      DISCARD_TIMEOUT = 0.5
+      private_constant :READ_SIZE, :MAX_DISCARD, :MIN_READS, :DISCARD_TIMEOUT
 
       # [Array<String>] the servers, as "host:port", in the order given.
       attr_reader :servers
@@ -126,6 +138,8 @@ module SemanticLogger
         @ssl_params        = ssl_params(ssl)
         @handshake_timeout = timeout(ssl.is_a?(Hash) ? ssl[:handshake_timeout] : nil, @connect_timeout || -1)
         @socket            = nil
+        # What the server sent is read into it, and discarded, so that no write allocates a buffer to read into.
+        @discarded         = String.new(capacity: READ_SIZE)
       end
 
       # Connects to a server, and then closes the connection that it replaces, if any. Returns [StandardError | nil]
@@ -325,10 +339,28 @@ module SemanticLogger
 
       # Whether the server closed the connection, such as one that was idle, which the next write would only find
       # out after the data was accepted, so that it would be lost.
+      #
+      # What the server sent before it closed the connection, such as a banner or an error message, comes before
+      # the close, so it is read, and discarded, up to MAX_DISCARD bytes, for up to DISCARD_TIMEOUT seconds once it
+      # has read MIN_READS times. At either limit the connection is taken as open: closing it with data still to be
+      # read would reset it, and the server could lose the entries that it has not read yet. It reads from the
+      # connection without first checking that its socket is readable, since OpenSSL can hold data that it has
+      # already read from the socket.
       def closed_by_peer?
-        return false unless @socket.to_io.wait_readable(0)
+        discarded = 0
+        reads     = 0
+        deadline  = nil
+        loop do
+          received = @socket.read_nonblock(READ_SIZE, @discarded, exception: false)
+          # nil at the end of the connection, or :wait_readable or :wait_writable when there is nothing to read.
+          return received.nil? unless received.is_a?(String)
 
-        @socket.read_nonblock(1, exception: false).nil?
+          # Only once there is something to discard, so that the usual check does not read the clock.
+          deadline ||= deadline_after(DISCARD_TIMEOUT)
+          discarded += received.bytesize
+          reads += 1
+          return false if discarded >= MAX_DISCARD || (reads >= MIN_READS && monotonic >= deadline)
+        end
       rescue *WRITE_ERRORS
         true
       end
