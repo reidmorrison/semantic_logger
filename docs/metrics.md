@@ -535,6 +535,8 @@ not set, and the `_METRICS_` form of a variable replaces its generic form as a w
 | `OTEL_EXPORTER_OTLP_CLIENT_KEY`, `OTEL_EXPORTER_OTLP_METRICS_CLIENT_KEY` | The `key:` of `ssl:`: the PEM file of the client's private key, for mutual TLS. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `interval:`, in whole milliseconds. |
 | `OTEL_METRIC_EXPORT_TIMEOUT` | `export_timeout:`, in whole milliseconds; `0` means no limit. |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | Nothing: counters and histograms are always sent with delta temporality. `cumulative` logs a warning (see [Prometheus](#prometheus)). |
+| `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` | Nothing: histograms are always sent as base-2 exponential histograms. `explicit_bucket_histogram` logs a warning. |
 | `OTEL_SERVICE_NAME` | `application:` |
 | `OTEL_RESOURCE_ATTRIBUTES` | Attributes of the resource, as `key=value` pairs separated by commas, trimmed and percent-decoded, each value a String, other than `process.pid`. |
 
@@ -553,7 +555,8 @@ basic auth, is left out, with a warning that names it.
 A value it cannot use is ignored, with a warning on the internal logger: a variable that is not valid
 UTF-8 (named, never its value), a timeout or export timeout that is not a whole number of milliseconds,
 an export interval that is not a positive whole number of milliseconds, a protocol other than
-`http/protobuf`, `http/json`, or `grpc`, or a compression other than `gzip` or `none`. A malformed
+`http/protobuf`, `http/json`, or `grpc`, a compression other than `gzip` or `none`, or a temporality
+preference or histogram aggregation that OpenTelemetry does not define. A malformed
 header entry, such as one without `=`, with a name that is not a valid header name, or with a value that
 holds anything other than printable ASCII and tabs once percent-decoded, is left out, and the warning
 names its position only, never its text, since a header may hold credentials. A malformed
@@ -583,6 +586,40 @@ points, is reported on the internal logger, and not sent again.
 > **Note:** a 502 or 504 from a proxy or load balancer in front of the receiver may come after the
 > receiver stored the snapshot, such as when it answered later than the proxy waits. Sending it
 > again, as OTLP/HTTP requires, then counts its data points twice.
+
+#### Prometheus
+
+Counters and histograms are sent with delta temporality: each request holds only what was recorded in
+its interval. Many receivers accept that, and some, such as New Relic and Datadog, prefer it.
+Prometheus expects cumulative totals, and by default drops delta metrics sent to its OTLP receiver.
+There is no option to send cumulative totals, so have Prometheus, or an OpenTelemetry Collector in
+front of it, convert the metrics:
+
+* **In Prometheus**, start it with its OTLP receiver and
+  [delta conversion](https://prometheus.io/docs/prometheus/latest/feature_flags/) enabled:
+
+  ~~~
+  prometheus --web.enable-otlp-receiver --enable-feature=otlp-deltatocumulative
+  ~~~
+
+  Then send the metrics to it:
+
+  ~~~ruby
+  SemanticLogger.add_appender(metric: :otlp, url: "http://prometheus:9090/api/v1/otlp")
+  ~~~
+
+  Prometheus also has `otlp-native-delta-ingestion`, which stores deltas as they are. Its
+  documentation describes that as at a very early stage, and it cannot be combined with
+  `otlp-deltatocumulative`.
+* **In a Collector**, add its `deltatocumulative` processor to the metrics pipeline that exports to
+  Prometheus. With several Collectors, all the metrics of a process must reach the same one.
+
+The totals are kept in memory, so when the Prometheus or Collector that converts the metrics restarts,
+they start again from zero. Prometheus treats that as a counter reset, which `rate` and `increase`
+allow for.
+
+The `instance` label is the `service.instance.id` of the process, so each process start, and each
+forked worker, adds new series. Aggregate across them in queries, such as with `sum by (job)`.
 
 ### StatsD
 

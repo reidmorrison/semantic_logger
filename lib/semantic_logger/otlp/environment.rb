@@ -35,6 +35,14 @@ module SemanticLogger
       # The variable of the seconds between exports, in milliseconds (see #export_interval).
       EXPORT_INTERVAL = "OTEL_METRIC_EXPORT_INTERVAL".freeze
 
+      # The variable of the temporality to prefer (see #temporality_preference), and its values.
+      TEMPORALITY_PREFERENCE  = "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE".freeze
+      TEMPORALITY_PREFERENCES = %w[cumulative delta lowmemory].freeze
+
+      # The variable of the kind of histogram to send (see #histogram_aggregation), and its values.
+      HISTOGRAM_AGGREGATION  = "OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION".freeze
+      HISTOGRAM_AGGREGATIONS = %w[explicit_bucket_histogram base2_exponential_bucket_histogram].freeze
+
       # The timeout when it is not set, or ignored (see #timeout?).
       UNSET = Object.new.freeze
       private_constant :UNSET
@@ -169,6 +177,24 @@ module SemanticLogger
         @export_interval = text && parse_export_interval(text)
       end
 
+      # Returns [String|nil] the temporality to prefer, one of TEMPORALITY_PREFERENCES, nil when not set:
+      # a variable of the metrics exporter, whatever the signal. Any other value, in any case, is ignored
+      # and reported.
+      def temporality_preference
+        return @temporality_preference if defined?(@temporality_preference)
+
+        @temporality_preference = choice(TEMPORALITY_PREFERENCE, TEMPORALITY_PREFERENCES)
+      end
+
+      # Returns [String|nil] the kind of histogram to send, one of HISTOGRAM_AGGREGATIONS, nil when not
+      # set: a variable of the metrics exporter, whatever the signal. Any other value, in any case, is
+      # ignored and reported.
+      def histogram_aggregation
+        return @histogram_aggregation if defined?(@histogram_aggregation)
+
+        @histogram_aggregation = choice(HISTOGRAM_AGGREGATION, HISTOGRAM_AGGREGATIONS)
+      end
+
       # Returns [true|false] whether the variable of the signal's export timeout (see Signal#timeout) is
       # set, to a value that can be used (see #export_timeout).
       def export_timeout?
@@ -224,6 +250,17 @@ module SemanticLogger
 
         milliseconds = Integer(text, 10)
         milliseconds.zero? ? nil : milliseconds / MILLISECONDS
+      end
+
+      # Returns [String|nil] the value of the variable, in lower case, when it is one of the choices, nil
+      # when it is not set, or is ignored.
+      def choice(name, choices)
+        text = value(name)&.strip
+        return if text.nil?
+        return text.downcase if choices.include?(text.downcase)
+
+        logger.warn("Ignoring #{name}=#{text.inspect}: not one of #{choices.join(', ')}")
+        nil
       end
 
       def parse_protocol(name, text)

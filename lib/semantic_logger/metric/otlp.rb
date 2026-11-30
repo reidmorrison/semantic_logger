@@ -16,7 +16,8 @@
 #
 # Each snapshot of metrics (see Metric::Snapshots) is posted as one ExportMetricsServiceRequest to
 # `<url>/v1/metrics`: counters as monotonic sums, and histograms as base-2 exponential histograms, both
-# with delta temporality, with one ScopeMetrics for each logger that recorded metrics, its
+# with delta temporality, whatever the OpenTelemetry environment variables prefer (see
+# #warn_of_preferences), with one ScopeMetrics for each logger that recorded metrics, its
 # instrumentation scope (the meter) named after it, such as "MyApp::Orders", as the log records of
 # `appender: :otlp` are. Semantic Logger's own metrics are in the scope "SemanticLogger", with the gem's
 # version. See Otlp::Encoder.
@@ -64,8 +65,11 @@ module SemanticLogger
       # of SemanticLogger::Otlp::Exporter, with METRICS for SIGNAL, such as
       # OTEL_EXPORTER_OTLP_METRICS_ENDPOINT, and posted to `v1/metrics` under `url:`.
       def initialize(interval: nil, **args, &)
-        interval ||= SemanticLogger::Otlp::Environment.new(logger, otlp_signal).export_interval
+        otel       = SemanticLogger::Otlp::Environment.new(logger, otlp_signal)
+        interval ||= otel.export_interval
         super
+        # After super, so that options it refuses raise without the warnings as well.
+        warn_of_preferences(otel)
       end
 
       # Returns [true]: each logger's metrics are sent with the logger's name as their instrumentation
@@ -87,6 +91,27 @@ module SemanticLogger
       # SemanticLogger::Otlp::Exporter#wrote_nothing?).
       def metrics_retryable?(exception)
         wrote_nothing?(exception)
+      end
+
+      private
+
+      # Warns when the environment prefers what the appender does not send, since a receiver that needs
+      # it drops the metrics: cumulative temporality, such as for Prometheus, or histograms with explicit
+      # buckets.
+      def warn_of_preferences(otel)
+        if otel.temporality_preference == "cumulative"
+          logger.warn(
+            "Ignoring #{otel.class::TEMPORALITY_PREFERENCE}=cumulative: counters and histograms are sent with " \
+            "delta temporality, which the receiver must support or convert. Prometheus drops them unless " \
+            "they are converted."
+          )
+        end
+        return unless otel.histogram_aggregation == "explicit_bucket_histogram"
+
+        logger.warn(
+          "Ignoring #{otel.class::HISTOGRAM_AGGREGATION}=explicit_bucket_histogram: histograms are sent as base-2 " \
+          "exponential histograms, which the receiver must support."
+        )
       end
     end
   end

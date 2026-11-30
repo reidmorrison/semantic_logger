@@ -13,6 +13,8 @@ module Metric
       OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE OTEL_EXPORTER_OTLP_METRICS_CLIENT_CERTIFICATE
       OTEL_EXPORTER_OTLP_CLIENT_KEY OTEL_EXPORTER_OTLP_METRICS_CLIENT_KEY
       OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_PROTOCOL
+      OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE
+      OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION
     ].freeze
 
     describe SemanticLogger::Metric::Otlp do
@@ -1306,6 +1308,63 @@ module Metric
               assert_equal 1, warnings.size
               assert_match(/Ignoring OTEL_METRIC_EXPORT_INTERVAL/, warnings.first)
             end
+          end
+        end
+
+        describe "temporality and histogram aggregation" do
+          let(:temporality) { "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE" }
+          let(:aggregation) { "OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION" }
+
+          it "warns once, when it is created, that it does not send cumulative metrics, in any case" do
+            ENV[temporality] = " Cumulative "
+            appender = new_logged_appender
+
+            assert_equal 1, warnings.size
+            assert_includes warnings.first, "Ignoring #{temporality}=cumulative: "
+            2.times { write(on: appender) }
+
+            assert_equal 1, warnings.size
+          end
+
+          it "warns that it does not send histograms with explicit buckets" do
+            ENV[aggregation] = "explicit_bucket_histogram"
+            new_logged_appender
+
+            assert_equal 1, warnings.size
+            assert_includes warnings.first, "Ignoring #{aggregation}=explicit_bucket_histogram: "
+          end
+
+          it "does not warn about what it sends, or what is not set" do
+            new_logged_appender
+            ENV[aggregation] = "base2_exponential_bucket_histogram"
+            %w[delta LowMemory].each do |preference|
+              ENV[temporality] = preference
+              new_logged_appender
+            end
+
+            assert_empty warnings
+          end
+
+          it "ignores a value that it does not know, with a warning" do
+            ENV[temporality] = "both"
+            ENV[aggregation] = "none"
+            new_logged_appender
+
+            assert_equal(
+              [
+                "Ignoring #{temporality}=\"both\": not one of cumulative, delta, lowmemory",
+                "Ignoring #{aggregation}=\"none\": not one of explicit_bucket_histogram, " \
+                "base2_exponential_bucket_histogram"
+              ],
+              warnings
+            )
+          end
+
+          it "does not warn when its options are refused" do
+            ENV[temporality] = "cumulative"
+            assert_raises(ArgumentError) { new_logged_appender(protocol: "grpc") }
+
+            assert_empty warnings
           end
         end
 
