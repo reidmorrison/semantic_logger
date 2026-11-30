@@ -18,6 +18,10 @@ module SemanticLogger
       # environment.
       DEFAULT_URL = "http://localhost:4318".freeze
 
+      # Seconds that each export may take in all, unless `export_timeout:` or the signal's variable says
+      # otherwise: 30, the default of the OpenTelemetry SDK for metrics and for logs.
+      DEFAULT_EXPORT_TIMEOUT = 30.0
+
       # The options of `ssl:` that say which certificates to trust, so that the certificate variable
       # neither replaces nor adds to them, such as by loading its file into a shared `cert_store:`.
       TRUST_OPTIONS = %i[ca_file ca_path cert_store].freeze
@@ -105,14 +109,23 @@ module SemanticLogger
       #     in milliseconds, 0 meaning no limit, only when neither option is given, so that one given
       #     keeps the default of Appender::Http for the other (see #otel_timeouts). Each bounds one wait,
       #     connecting or one read of the response, not the whole export. An appender that bounds the
-      #     whole export gives #export a deadline, as Metric::Otlp does from `export_timeout:`.
+      #     whole export gives #export a deadline (see #export_deadline).
+      #
+      #   export_timeout: [Numeric]
+      #     Seconds that each export may take in all, to the end of the response; 0 for no limit. Each
+      #     wait on the server is bounded by the time left, as well as by its own timeout (see
+      #     Appender::Http#post).
+      #     Default: the signal's variable, OTEL_METRIC_EXPORT_TIMEOUT or OTEL_BLRP_EXPORT_TIMEOUT, in
+      #     milliseconds, 0 meaning no limit, or else 30
       #
       # Every request also holds the `process.pid` of the process that sends it, so that the data of
       # each process, such as forked workers of the same application on the same host, are kept apart.
-      def initialize(url: nil, endpoint: nil, application: nil, resource_attributes: nil, protocol: nil, **args, &)
+      def initialize(url: nil, endpoint: nil, application: nil, resource_attributes: nil, protocol: nil,
+                     export_timeout: nil, **args, &)
         raise(ArgumentError, "Supply either url: or endpoint:, not both") if url && endpoint
 
-        otel          = Environment.new(logger, otlp_signal)
+        otel = Environment.new(logger, otlp_signal)
+        @export_timeout = export_timeout_option(export_timeout, otel)
         @protocol     = Protocol[protocol || otel.protocol]
         endpoint    ||= otel.endpoint unless url
         url         ||= otel.base_url || DEFAULT_URL
@@ -135,6 +148,10 @@ module SemanticLogger
         )
       end
 
+      # Returns [Float|nil] the seconds that each export may take in all, nil for no limit (see
+      # `export_timeout:`).
+      attr_reader :export_timeout
+
       # Returns [Hash] the attributes of the resource, other than process.pid, which is the process's
       # own when each request is sent (see #request_resource).
       def resource_attributes = resource.attributes
@@ -153,6 +170,25 @@ module SemanticLogger
       # Returns [Hash] the attributes of the resource of a request: #resource_attributes, with the
       # `process.pid` of the process that sends it, unless `resource_attributes:` gave one.
       def request_resource = resource.process_attributes
+
+      # Returns [Float|nil] the deadline of an export that starts now (see #export), nil for no limit.
+      def export_deadline
+        export_timeout && (::Process.clock_gettime(::Process::CLOCK_MONOTONIC) + export_timeout)
+      end
+
+      # Returns [Float|nil] the export timeout in seconds, nil for no limit: that given, 0 meaning no
+      # limit, or else that of the environment (see Otlp::Environment#export_timeout), or else
+      # DEFAULT_EXPORT_TIMEOUT. Raises ArgumentError for one given that is not a Numeric of 0 or more.
+      def export_timeout_option(given, otel)
+        if given.nil?
+          return otel.export_timeout? ? otel.export_timeout : DEFAULT_EXPORT_TIMEOUT
+        end
+        unless given.is_a?(Numeric) && given.real? && given.finite? && !given.negative?
+          raise(ArgumentError, "export_timeout: must be a number of seconds, 0 or more: #{given.inspect}")
+        end
+
+        given.zero? ? nil : given.to_f
+      end
 
       # Posts the request of the signal, the Hash of its message, in the protocol. Returns true once the
       # server accepted it, and raises when it did not, or could not be reached (see Appender::Http).

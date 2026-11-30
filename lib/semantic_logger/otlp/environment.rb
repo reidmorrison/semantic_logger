@@ -35,9 +35,6 @@ module SemanticLogger
       # The variable of the seconds between exports, in milliseconds (see #export_interval).
       EXPORT_INTERVAL = "OTEL_METRIC_EXPORT_INTERVAL".freeze
 
-      # The variable of the timeout of a whole export of metrics, in milliseconds (see #export_timeout).
-      EXPORT_TIMEOUT = "OTEL_METRIC_EXPORT_TIMEOUT".freeze
-
       # The timeout when it is not set, or ignored (see #timeout?).
       UNSET = Object.new.freeze
       private_constant :UNSET
@@ -172,16 +169,16 @@ module SemanticLogger
         @export_interval = text && parse_export_interval(text)
       end
 
-      # Returns [true|false] whether OTEL_METRIC_EXPORT_TIMEOUT is set, to a value that can be used (see
-      # #export_timeout).
+      # Returns [true|false] whether the variable of the signal's export timeout (see Signal#timeout) is
+      # set, to a value that can be used (see #export_timeout).
       def export_timeout?
         !export_timeout_seconds.equal?(UNSET)
       end
 
-      # Returns [Float|nil] the seconds that a whole export of metrics may take, of
-      # OTEL_METRIC_EXPORT_TIMEOUT, given in milliseconds: a variable of the metrics SDK, whatever the
-      # signal; nil when it is 0, meaning no limit, or when it is not set (see #export_timeout?). A
-      # value that is not a whole number of milliseconds is ignored and reported.
+      # Returns [Float|nil] the seconds that a whole export of the signal may take, of its variable (see
+      # Signal#timeout), given in milliseconds; nil when it is 0, meaning no limit, or when it is not set
+      # (see #export_timeout?). A value that is not a whole number of milliseconds is ignored and
+      # reported.
       def export_timeout
         seconds = export_timeout_seconds
         seconds unless seconds.equal?(UNSET)
@@ -214,8 +211,8 @@ module SemanticLogger
       def export_timeout_seconds
         return @export_timeout_seconds if defined?(@export_timeout_seconds)
 
-        text                    = value(EXPORT_TIMEOUT)
-        @export_timeout_seconds = text ? parse_timeout(EXPORT_TIMEOUT, text) : UNSET
+        text                    = value(signal.timeout)
+        @export_timeout_seconds = text ? parse_timeout(signal.timeout, text) : UNSET
       end
 
       def parse_timeout(name, text)
