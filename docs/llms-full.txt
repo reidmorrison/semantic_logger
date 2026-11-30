@@ -5067,7 +5067,7 @@ A `SemanticLogger::Metric::Snapshot` is frozen, and holds the metrics of one int
 | `start_time`, `end_time` | The start and end of the interval, as `Time`. |
 | `each { \|point\| }`, `points` | Each `Point`, one per series. A snapshot is `Enumerable`. |
 | `size`, `empty?` | The number of series, and whether there are none. |
-| `merged_by { \|point\| key }` | A Hash of `[kind, unit, value]` for each key that the block gives, merging the points with that key: the sum of their counter values, or one histogram merging theirs. The first point of a key gives it its kind and unit; a later point with another kind or unit is left out. For a destination that keys its metrics by less than a series, such as by name alone, as StatsD and New Relic do. |
+| `merged_by { \|point\| key }` | A Hash of `[kind, unit, value]` for each key that the block gives, merging the points with that key: the sum of their counter values, one histogram merging theirs, or for any other kind the value of the last point. The first point of a key gives it its kind and unit; a later point with another kind or unit is left out. For a destination that keys its metrics by less than a series, such as by name alone, as StatsD and New Relic do. |
 
 Each `SemanticLogger::Metric::Snapshot::Point` is frozen too:
 

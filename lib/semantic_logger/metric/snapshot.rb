@@ -220,7 +220,8 @@ module SemanticLogger
       end
 
       # Returns [Hash] for each key that the block gives for a point, such as its name, the kind, unit and
-      # value of its points merged: the sum of their counter values, or one histogram merging theirs. The
+      # value of its points merged: the sum of their counter values, or one histogram merging theirs, and for
+      # any other kind the value of the last of them. The
       # first point of a key gives it its kind and unit: a point of the same key with another kind or unit,
       # possible only once snapshots of several intervals are merged, is left out, as the Aggregator leaves
       # out a record of a name with another kind or unit within one interval.
