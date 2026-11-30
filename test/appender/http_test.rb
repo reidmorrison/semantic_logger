@@ -1184,19 +1184,19 @@ module Appender
           end
         end
 
-        # In a process of its own, since the test frameworks load StringIO.
+        # In a process of its own, since the test frameworks load StringIO. It does not check that
+        # StringIO is not loaded there, since RUBYOPT can load it, such as for a debugger.
         it "compresses a request when the application has not loaded StringIO" do
           script = <<~RUBY
             require "semantic_logger"
-            abort("StringIO is already loaded") if defined?(StringIO)
             compressed = SemanticLogger::Appender::Http.allocate.send(:compress_data, "body" * 100)
             print(Zlib.gunzip(compressed).bytesize)
           RUBY
-          output, status = Open3.capture2e(
+          output, errors, status = Open3.capture3(
             RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script
           )
 
-          assert_predicate status, :success?, output
+          assert_predicate status, :success?, errors
           assert_equal "400", output
         end
 
