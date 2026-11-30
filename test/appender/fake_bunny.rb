@@ -16,8 +16,10 @@ class FakeBunny
       @closed = false
     end
 
-    def queue(name)
+    # Records the options that the queue is declared with, in the connection's queue_options.
+    def queue(name, opts = {})
       raise_if_closed
+      @conn.queue_options << opts
       Queue.new(name, @conn, self)
     end
 
@@ -111,6 +113,11 @@ class FakeBunny
   end
 
   attr_accessor :published, :args
+
+  # Returns [Array<Hash>] the options that each queue was declared with, in order.
+  def queue_options
+    @queue_options ||= []
+  end
 
   def initialize(args)
     @args      = args

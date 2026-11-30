@@ -10,6 +10,9 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Added
 
+- The `:rabbitmq` appender has `queue_options:`, the options that it declares its queue with, such as
+  `{arguments: {"x-queue-type" => "quorum"}}` for a quorum queue, or `{passive: true}` to use a queue
+  as it is.
 - A [ClickHouse guide](https://logger.reidmorrison.com/clickhouse.html), with `examples/clickhouse/`: a
   Docker Compose stack of ClickHouse, the OpenTelemetry Collector, and Grafana, its Collector
   configuration, a sample application, and the test that checks its rows arrive.
@@ -186,6 +189,12 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Changed
 
+- The `:rabbitmq` appender declares its queue as durable, since RabbitMQ 4.3 and later refuse by
+  default the queue that is not durable that it declared before, so that no entry was written. On
+  RabbitMQ 4.2 and earlier, a queue that v5 declared must be deleted first, or kept with
+  `queue_options: {durable: false}`: RabbitMQ otherwise refuses every entry with
+  `PRECONDITION_FAILED`. See
+  [The `:rabbitmq` appender declares a durable queue](https://logger.reidmorrison.com/upgrading.html#the-rabbitmq-appender-declares-a-durable-queue).
 - No backtrace is captured for every entry by default: `backtrace_level` is `nil`, rather than
   `:error`. `call_site_level` is `:error`, rather than `nil`, so the entries at `:error` and above
   still say where they were logged, at a fraction of the cost. `:sentry_ruby`, `:bugsnag`, and

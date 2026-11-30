@@ -46,6 +46,14 @@ module SemanticLogger
       #     This will be a queue bound to AMQP Default exchange
       #     Default: semantic_logger
       #
+      #   queue_options: [Hash]
+      #     Options to declare the queue with, as Bunny::Channel#queue takes them, such as
+      #     `{arguments: {"x-queue-type" => "quorum"}}`. They must match those of a queue that exists, or
+      #     RabbitMQ refuses every entry with PRECONDITION_FAILED, unless they include `passive: true`, which
+      #     uses the queue as it is, and needs it to exist.
+      #     The queue is durable unless they include `durable: false`, which RabbitMQ 4.3 and later refuse by default.
+      #     Default: {durable: true}
+      #
       #   level: [:trace | :debug | :info | :warn | :error | :fatal]
       #     Override the log level for this appender.
       #     Default: none (:trace), so it writes every entry that a logger emits; each logger
@@ -90,10 +98,11 @@ module SemanticLogger
       #     Default: Bunny's default, guest
       #
       #   more parameters supported by Bunny: http://rubybunny.info/articles/connecting.html
-      def initialize(queue_name: "semantic_logger", rabbitmq_host: nil,
+      def initialize(queue_name: "semantic_logger", queue_options: {}, rabbitmq_host: nil,
                      level: nil, formatter: nil, filter: nil, application: nil, environment: nil,
                      host: nil, metrics: false, **args, &)
         @queue_name             = queue_name
+        @queue_options          = {durable: true, **queue_options}
         @rabbitmq_args          = args.dup
         @rabbitmq_args[:host]   = rabbitmq_host
         @rabbitmq_args[:logger] = logger
@@ -172,7 +181,7 @@ module SemanticLogger
       # appender has no channel: after #close, when connecting failed as it was reopened after a fork, or once
       # it forgot a connection that Bunny will not recover (see #restore_publishing).
       def queue
-        @queue ||= (@channel || connect).queue(@queue_name)
+        @queue ||= (@channel || connect).queue(@queue_name, copy_options(@queue_options))
       end
 
       # Only the queue name: the connection options hold the password. See Subscriber#inspect.

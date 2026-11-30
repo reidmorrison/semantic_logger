@@ -1589,6 +1589,24 @@ SemanticLogger.add_appender(
 Pass `metrics: true` to also send metric-only entries, which have a metric but no message and no
 exception.
 
+The appender declares a durable queue, which survives a restart of the broker, as it writes its first
+entry. Pass `queue_options:` to declare it with other options of Bunny's `Channel#queue`, such as for
+a quorum queue, which stays durable:
+
+~~~ruby
+SemanticLogger.add_appender(
+  appender:      :rabbitmq,
+  queue_name:    "semantic_logger",
+  queue_options: {arguments: {"x-queue-type" => "quorum"}}
+)
+~~~
+
+When the queue exists with other options, RabbitMQ refuses to declare it, with `PRECONDITION_FAILED`,
+so no entry is written, and each failure is reported to the internal logger. Pass the options that the
+queue has, or `queue_options: {passive: true}` to use it as it is, which fails when it does not exist.
+To use a queue that is not durable, pass `queue_options: {durable: false}`: RabbitMQ 4.2 and earlier
+accept it, while 4.3 and later refuse to declare one by default.
+
 When it is reopened, such as with `SemanticLogger.reopen(force: true)`, it connects to RabbitMQ again,
 publishes the next entries on a new channel, and closes the connection it replaced. When it cannot
 connect, it keeps the connection it has. In a forked child, it leaves the connection it inherited to
