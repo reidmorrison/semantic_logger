@@ -1292,6 +1292,38 @@ module Appender
         assert posted
       end
 
+      it "does not connect again at once when the body of a request with a timeout cannot be compressed" do
+        on = stub_http_start do
+          SemanticLogger::Appender::Http.new(url: "http://localhost:8088/path", compress: true)
+        end
+        reconnected = false
+        on.stub(:reconnect, -> { reconnected = true }) do
+          on.stub(:compress_data, ->(_data) { raise "failed" }) do
+            assert_raises(RuntimeError) { on.send(:post, "body", timeout: 5) }
+          end
+        end
+
+        refute reconnected
+      end
+
+      it "starts the timeout of a request once its body is compressed" do
+        on   = stub_http_start { SemanticLogger::Appender::Http.new(url: "http://localhost:8088/path", compress: true) }
+        slow = lambda { |_data|
+          sleep(0.6)
+          "compressed"
+        }
+        read = nil
+        on.http.stub(:request, lambda { |_request|
+          read = on.http.read_timeout
+          http_success
+        }) do
+          on.stub(:compress_data, slow) { assert on.send(:post, "body", timeout: 0.5) }
+        end
+
+        assert_operator read, :<=, 0.5
+        assert_operator read, :>, 0
+      end
+
       describe "a request with a deadline" do
         # Returns the time on the monotonic clock the given seconds from now.
         def deadline_in(seconds)

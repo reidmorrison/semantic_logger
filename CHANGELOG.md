@@ -107,10 +107,6 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `OTEL_EXPORTER_OTLP_[METRICS_]PROTOCOL=http/json`, sends OTLP/JSON. The environment's `grpc` sends
   `http/protobuf`, with a warning, since the appender speaks OTLP/HTTP only. A partial success is read
   from a response in either encoding.
-- `appender: :otlp` bounds the whole export of each batch with `export_timeout:`, in seconds, from
-  `OTEL_BLRP_EXPORT_TIMEOUT` (in milliseconds), or else 30, as `metric: :otlp` does; `0` means no
-  limit. A batch whose time ran out before its request was sent is sent again after the back-off; once
-  sent, it is discarded, since the server may have stored it.
 - `add_appender(appender: :otlp)` sends log entries to an OpenTelemetry collector, or any other
   OTLP/HTTP receiver, as OTLP log records posted to `<url>/v1/logs`, in batches, without any
   OpenTelemetry gems or `google-protobuf`, as `http/protobuf` by default or `http/json`. Each logger
@@ -122,6 +118,10 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `metric: :otlp` and reads the same variables in their `OTEL_EXPORTER_OTLP_LOGS_*` form, and sends a
   batch again after a 502 or 504, as OTLP/HTTP asks. Its formatter is
   `SemanticLogger::Formatters::Otlp`, or a subclass of it.
+- `appender: :otlp` bounds the whole export of each batch with `export_timeout:`, in seconds, from
+  `OTEL_BLRP_EXPORT_TIMEOUT` (in milliseconds), or else 30; `0` means no limit. The time starts once
+  the request is ready to send. A batch whose time ran out before it was sent is handled as one that could
+  not be sent; once sent, it is discarded, since the server may have stored it.
 - `metric: :otlp` sends the metrics of each logger in an instrumentation scope named after the logger,
   as `appender: :otlp` sends its log records. The scope `SemanticLogger` holds Semantic Logger's own
   metrics, with the gem's version. A name recorded by the

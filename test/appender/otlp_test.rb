@@ -233,10 +233,10 @@ module Appender
       describe "export_timeout:" do
         let(:logs) { [entry("Orders", :info, "Shipped")] }
 
-        # Returns the deadline that the appender gives the export of the log entries.
-        def deadline_of_export(on)
+        # Returns the timeout that the appender gives the export of the log entries.
+        def timeout_of_export(on)
           given = :not_called
-          on.stub(:export, ->(_request, deadline:) { given = deadline }) { on.batch(logs) }
+          on.stub(:export, ->(_request, timeout:) { given = timeout }) { on.batch(logs) }
           given
         end
 
@@ -250,27 +250,23 @@ module Appender
           assert_match(/export_timeout:/, error.message)
         end
 
-        it "gives the export a deadline that long after it starts" do
-          before = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-
-          assert_in_delta before + 2, deadline_of_export(new_appender(export_timeout: 2)), 0.5
+        it "gives the export that timeout" do
+          assert_in_delta 2.0, timeout_of_export(new_appender(export_timeout: 2))
         end
 
-        it "gives the export no deadline for 0" do
-          assert_nil deadline_of_export(new_appender(export_timeout: 0))
+        it "gives the export no timeout for 0" do
+          assert_nil timeout_of_export(new_appender(export_timeout: 0))
         end
 
-        it "starts once the entries are formatted, so that a slow formatter does not use it up" do
-          on        = new_appender(export_timeout: 2)
-          formatted = nil
-          format    = lambda { |_log|
-            sleep(0.05)
-            formatted = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-            {}
+        it "sends a batch that takes longer than it to format, encode, and compress" do
+          on       = new_appender(export_timeout: 0.5, compress: true)
+          slow     = lambda { |_data|
+            sleep(0.6)
+            "compressed"
           }
-          deadline = on.stub(:format_log, format) { deadline_of_export(on) }
+          requests = on.stub(:compress_data, slow) { post(logs, on: on) }
 
-          assert_operator deadline, :>=, formatted + 2
+          assert_equal(["compressed"], requests.map(&:body))
         end
 
         it "bounds the waits of the request by it" do

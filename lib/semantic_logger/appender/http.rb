@@ -524,11 +524,15 @@ module SemanticLogger
       # deadline: [Float|nil]
       #   The time, on Process::CLOCK_MONOTONIC, by which the request must be done, as an exporter
       #   whose whole export has a timeout gives it; nil for none. See #process_request.
-      def post(body, request_uri = path, deadline: nil)
+      #
+      # timeout: [Float|nil]
+      #   Seconds that the request may take once its body is ready to send, in place of a deadline; nil
+      #   for none. See #process_request.
+      def post(body, request_uri = path, **limit)
         request = Net::HTTP::Post.new(uri_with_query(request_uri), @header)
-        # Without a deadline, as #process_request was called before it took one, for a subclass that
+        # Without a limit, as #process_request was called before it took one, for a subclass that
         # overrides it.
-        deadline ? process_request(request, body, deadline: deadline) : process_request(request, body)
+        process_request(request, body, **limit.compact)
       end
 
       # HTTP Put
@@ -592,12 +596,18 @@ module SemanticLogger
       # #limit_timeouts). Net::HTTP has no deadline of its own, so the steps of connecting, or a
       # server that answers a byte at a time, can still take longer in all. Raises DeadlinePassed when
       # it passed before the request was sent. The timeouts of the connection are set back afterwards,
-      # and a request that failed once sent leaves a new connection for the next request to start
-      # under its own deadline, rather than connecting again at once (see #replace_connection).
-      def process_request(request, body = nil, deadline: nil)
+      # and a request that failed once sent, or as its body was prepared, leaves a new connection for
+      # the next request to start under its own deadline, rather than connecting again at once (see
+      # #replace_connection).
+      #
+      # With a timeout instead, the deadline is that many seconds after the body is ready, compressed if
+      # it is to be, so that a body that takes longer than that to prepare can still be sent, rather than
+      # run out of time before it is sent each time it is sent again.
+      def process_request(request, body = nil, deadline: nil, timeout: nil)
         if body
           request.body = compress ? compress_data(body) : body
         end
+        deadline ||= ::Process.clock_gettime(::Process::CLOCK_MONOTONIC) + timeout if timeout
         request.basic_auth(@username, @password) if @username
         # Net::HTTP sends a request on a connection that is not started, such as one that #close
         # closed, on a new connection that it closes after the response. Starting it keeps the
@@ -626,7 +636,7 @@ module SemanticLogger
       rescue RuntimeError => e
         if not_sent?(e)
           # Nothing to do: the connection, if any, was not used.
-        elsif deadline
+        elsif deadline || timeout
           replace_connection
         else
           reconnect
@@ -684,10 +694,11 @@ module SemanticLogger
         true
       end
 
-      # Closes the connection after a request with a deadline failed, and builds a new one, not yet
-      # started, which the next request starts under its own deadline: connecting now would wait for
-      # the open_timeout after the deadline (see #process_request). A failure is reported to the
-      # internal logger, so that the request raises its own error, as for #reconnect.
+      # Closes the connection after a request with a deadline failed, or one with a timeout, even before
+      # its deadline was set, as its body was prepared, and builds a new one, not yet started, which the
+      # next request starts under its own deadline: connecting now would wait for the open_timeout after
+      # the deadline (see #process_request). A failure is reported to the internal logger, so that the
+      # request raises its own error, as for #reconnect.
       def replace_connection
         finish_connection
         build_http

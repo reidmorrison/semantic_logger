@@ -109,10 +109,11 @@ module SemanticLogger
       #     in milliseconds, 0 meaning no limit, only when neither option is given, so that one given
       #     keeps the default of Appender::Http for the other (see #otel_timeouts). Each bounds one wait,
       #     connecting or one read of the response, not the whole export. An appender that bounds the
-      #     whole export gives #export a deadline (see #export_deadline).
+      #     whole export gives #export a deadline (see #export_deadline) or a timeout.
       #
       #   export_timeout: [Numeric]
-      #     Seconds that each export may take in all, to the end of the response; 0 for no limit. Each
+      #     Seconds that each export may take in all, to the end of the response; 0 for no limit. The
+      #     appender decides when the time starts: see Metric::Otlp and Appender::Otlp#batch. Each
       #     wait on the server is bounded by the time left, as well as by its own timeout (see
       #     Appender::Http#post).
       #     Default: the signal's variable, OTEL_METRIC_EXPORT_TIMEOUT or OTEL_BLRP_EXPORT_TIMEOUT, in
@@ -193,12 +194,13 @@ module SemanticLogger
       # Posts the request of the signal, the Hash of its message, in the protocol. Returns true once the
       # server accepted it, and raises when it did not, or could not be reached (see Appender::Http).
       # With a deadline, a time on Process::CLOCK_MONOTONIC, each wait on the server is bounded by the
-      # time left before it too (see Appender::Http#post).
-      def export(request, deadline: nil)
+      # time left before it too (see Appender::Http#post). With a timeout instead, in seconds, the
+      # deadline is that long after the request is encoded and compressed, ready to send.
+      def export(request, **limit)
         logger.trace { JSON.generate(request) }
         body = protocol.encode(request, otlp_signal.request)
-        # Without a deadline, as #post was called before it took one, for a subclass that overrides it.
-        deadline ? post(body, full_path, deadline: deadline) : post(body, full_path)
+        # Without a limit, as #post was called before it took one, for a subclass that overrides it.
+        post(body, full_path, **limit.compact)
       end
 
       # Reports a partial success, where the server stored only some of the request, from the body of a
