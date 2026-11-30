@@ -1,5 +1,6 @@
 require_relative "../test_helper"
 
+require "open3"
 require "opentelemetry-logs-sdk"
 require "semantic_logger/appender/open_telemetry"
 
@@ -40,6 +41,22 @@ module Appender
         appender.instance_eval(&block)
         provider.force_flush
         exporter.emitted_log_records
+      end
+
+      # In a new process, since this file loads the SDK itself, as an application may not.
+      it "can be added when the application has not loaded the SDK" do
+        script = <<~RUBY
+          require "semantic_logger"
+          SemanticLogger.sync!
+          SemanticLogger.add_appender(appender: :open_telemetry)
+          puts "added \#{OpenTelemetry.logger_provider.respond_to?(:logger)}"
+        RUBY
+        output, status = Open3.capture2e(
+          RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script
+        )
+
+        assert_predicate status, :success?, output
+        assert_includes output, "added true"
       end
 
       describe "initialize" do

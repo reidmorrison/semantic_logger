@@ -1,5 +1,7 @@
+# The SDK rather than only the API, "opentelemetry/logs": as of opentelemetry-logs-api 0.6, loading
+# "opentelemetry/logs" no longer defines OpenTelemetry.logger_provider, which the SDK loads.
 begin
-  require "opentelemetry/logs"
+  require "opentelemetry-logs-sdk"
 rescue LoadError
   raise LoadError,
         "Gem opentelemetry-logs-sdk is required for logging to Open Telemetry. " \
