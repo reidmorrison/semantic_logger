@@ -32,9 +32,8 @@ module SemanticLogger
       # waits for another thread: this one may hold a lock that a block needs, such as that of a pool.
       # What they report is then in the next collection.
       #
-      # any_exception: whether a block that raises an exception of any class but SystemExit is reported
-      # (see Observer#observe).
-      def observe(recorder, any_exception: false)
+      # only_raise: the only exceptions of a block to raise, rather than report (see Observer#observe).
+      def observe(recorder, only_raise: nil)
         observers = @observers
         return false if observers.empty? || TrapSafe.in_trap?
 
@@ -43,7 +42,7 @@ module SemanticLogger
         return false unless reading.try_lock
 
         begin
-          readings = observers.map { |observer| [observer, observer.observe(any_exception: any_exception)] }
+          readings = observers.map { |observer| [observer, observer.observe(only_raise: only_raise)] }
           readings.each { |observer, values| observer.record(values, recorder) }
         ensure
           reading.unlock

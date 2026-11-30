@@ -697,6 +697,23 @@ class SemanticLoggerTest < Minitest::Test
         RUBY
       end
 
+      it "writes the queued entries and the metrics when a block of observe_metrics raises or exits" do
+        {"raise(Class.new(Exception))" => "#<Class:", "exit(3)" => "SystemExit"}.each_pair do |failure, name|
+          output = run_ruby(<<~RUBY)
+            require "semantic_logger"
+            SemanticLogger.add_appender(io: $stdout, formatter: :json)
+            SemanticLogger.add_appender(metric: :summary)
+            SemanticLogger["Pool"].observe_metrics { #{failure} }
+            SemanticLogger["Pool"].increment("pool.reads")
+            500.times { |i| SemanticLogger["Exit"].info("entry \#{i}") }
+          RUBY
+
+          assert_equal 500, output.scan(/"message":"entry \d+"/).size, failure
+          assert_includes output, '"message":"pool.reads"'
+          assert_match(/The observe_metrics block of Pool .* raised #{Regexp.escape(name)}/, output)
+        end
+      end
+
       it "exits within seconds during an outage, discarding the queued entries after one more write fails" do
         result = JSON.parse(run_ruby(script).lines.last, symbolize_names: true)
 

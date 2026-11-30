@@ -234,7 +234,7 @@ module Metric
           assert_raises(error) { failing.observe }
           assert_empty capture.events
           SemanticLogger::Logger.stub(:processor, Struct.new(:logger).new(capture)) do
-            2.times { assert_nil failing.observe(any_exception: true) }
+            2.times { assert_nil failing.observe(only_raise: SystemExit) }
           end
 
           assert_equal 1, capture.events.size
@@ -243,11 +243,18 @@ module Metric
         end
       end
 
-      it "always raises SystemExit" do
-        ending = observer { raise SystemExit }
+      it "raises only the exceptions it is given, of that class or a subclass" do
+        ending      = observer { raise SystemExit }
+        interrupted = observer { raise Interrupt }
 
         assert_raises(SystemExit) { ending.observe }
-        assert_raises(SystemExit) { ending.observe(any_exception: true) }
+        assert_raises(SystemExit) { ending.observe(only_raise: SystemExit) }
+        assert_raises(Interrupt) { interrupted.observe(only_raise: SignalException) }
+        SemanticLogger::Logger.stub(:processor, Struct.new(:logger).new(capture)) do
+          assert_nil ending.observe(only_raise: SignalException)
+        end
+
+        assert_match(/ raised SystemExit\./, capture.events.first.message)
       end
 
       it "reports that its block raised the next time when reporting it raised" do

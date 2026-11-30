@@ -342,6 +342,73 @@ module Metric
           assert_equal 2, processor.logger.events.size
         end
 
+        describe "while the process exits" do
+          let(:unusual) { Class.new(Exception) } # rubocop:disable Lint/InheritException
+
+          def observe(&block)
+            collector.register_observer(SemanticLogger::Metric::Observer.new("Pool", &block))
+          end
+
+          before { collector.process_exiting = true }
+
+          it "reports what an observer's block raises, gives the other metrics, and flushes" do
+            observe { raise unusual, "s3cret" }
+            observe { exit 3 }
+            observe { |metrics| metrics.gauge("size", 1) }
+            with_processor do
+              collector.start
+
+              assert_equal(:flushed, collector.flushing { :flushed })
+            end
+
+            assert_equal ["size"], processor.snapshots.pop(timeout: 0)&.map(&:name)
+            assert_equal 2, processor.logger.events.size
+            refute_match(/s3cret/, processor.logger.events.inspect)
+          end
+
+          it "flushes when collecting the metrics raises otherwise, reporting only the class" do
+            processor.define_singleton_method(:log_metrics) { |_snapshot| raise NotImplementedError, "s3cret" }
+            with_processor do
+              collector.start
+
+              assert_equal(:flushed, collector.flushing { :flushed })
+            end
+
+            assert_equal ["Failed to collect metrics at exit: NotImplementedError"],
+                         processor.logger.events.map(&:message)
+            assert_nil processor.logger.events.first.exception
+          end
+
+          it "raises the exception of a signal, without flushing" do
+            observe { raise Interrupt }
+            flushed = false
+            with_processor do
+              collector.start
+
+              assert_raises(Interrupt) { collector.flushing { flushed = true } }
+            end
+
+            refute flushed
+          end
+
+          it "raises any other exception on another thread, and on this one once it has flushed" do
+            observe { raise unusual }
+            with_processor do
+              collector.start
+              other = Thread.new do
+                collector.flushing { :flushed }
+              rescue Exception => e
+                e.class
+              end
+
+              assert_equal unusual, other.value
+              collector.process_exiting = false
+
+              assert_raises(unusual) { collector.flushing { :flushed } }
+            end
+          end
+        end
+
         it "gives the snapshot to whichever processor is current, such as after sync!" do
           sync_processor = FakeProcessor.new(60)
           with_processor do

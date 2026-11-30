@@ -62,11 +62,17 @@ Warning.singleton_class.prepend(SemanticLogger::CoreExt::Warning) if SemanticLog
 # thread wait while each message failed in turn instead, so once its destination fails a write, it is
 # given no more messages (see SemanticLogger::Appenders#process_exiting=). They are told again once
 # the flush has returned, since a test framework can run its tests in a later at_exit hook.
+#
+# So is the metrics collector, so that failing to collect the metrics, such as a block of
+# observe_metrics that raises, does not keep the flush from writing the messages (see
+# SemanticLogger::Metric::Collector#process_exiting=).
 at_exit do
   appenders = SemanticLogger.appenders
   appenders.process_exiting = true
+  SemanticLogger::Metric.collector.process_exiting = true
   # Cannot close since test frameworks only run at exit, at which point the logging would already be closed.
   SemanticLogger.flush
 ensure
+  SemanticLogger::Metric.collector.process_exiting = false
   appenders&.process_exiting = false
 end

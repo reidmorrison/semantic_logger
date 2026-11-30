@@ -297,8 +297,13 @@ While a thread other than `SL Metrics` calls the block, such as for a flush, so 
 not a `StandardError`, `ScriptError`, `SystemStackError`, `SecurityError`, or `NoMemoryError`, since it
 can be a signal, such as `Interrupt`, or a timeout of the application. On `SL Metrics`, only its class
 is reported. Rescue such an exception in the block when the block itself can raise it: a flush that
-raises it, such as the one at exit, does not write the log entries still waiting, `SemanticLogger.close`
-closes nothing, and removing a metric appender does not remove it.
+raises it does not write the log entries still waiting, `SemanticLogger.close` closes nothing, and
+removing a metric appender does not remove it.
+
+In the flush at exit, no exception of a block, not even `SystemExit`, keeps the log entries or the other
+metrics from being written, and it does not change the exit status. Only its class is reported. The
+exception of a signal, such as `Interrupt`, is still raised, so that Ctrl-C stops the flush: a block that
+raises one itself at exit loses the log entries still waiting.
 
 **Removing it.** `observe_metrics` returns an object whose `remove` stops the calls to the block and
 lets go of it. Remove it once the component is no longer used, since until then the block keeps it
