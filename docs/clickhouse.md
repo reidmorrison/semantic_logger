@@ -182,17 +182,23 @@ ORDER BY minute
 Each duration, of `time`, or of `measure_*` given `metric:`, arrives as a delta base-2 exponential
 histogram, in seconds.
 Its 95th percentile weights each positive bucket by its count, at the bucket's middle,
-2<sup>(PositiveOffset + i + 0.5) × 2<sup>-Scale</sup></sup>, which is within one bucket of the
-durations recorded:
+2<sup>(PositiveOffset + i + 0.5) × 2<sup>-Scale</sup></sup>, with `i` counted from 0, which is within
+one bucket of the durations recorded. Zeros are in no positive bucket, but counted in `ZeroCount`, so
+the query puts that count first, at 0: without it, a percentile leaves out every zero, and is too high
+for a histogram that has them, such as one of `record` with a count that is often 0:
 
 ~~~sql
 SELECT quantileExactWeighted(0.95)(
-         pow(2, (PositiveOffset + index - 1 + 0.5) * pow(2, -Scale)), count
+         if(index = 1, 0, pow(2, (PositiveOffset + index - 2 + 0.5) * pow(2, -Scale))), count
        ) AS p95_seconds
 FROM otel_metrics_exponential_histogram
-ARRAY JOIN PositiveBucketCounts AS count, arrayEnumerate(PositiveBucketCounts) AS index
+ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS count,
+           arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS index
 WHERE MetricName = 'orders.charge' AND TimeUnix > now() - INTERVAL 1 HOUR
 ~~~
+
+It reads no negative buckets, as a duration has none. A histogram of `record` can have them, in
+`NegativeBucketCounts`, when it is given negative values.
 
 [examples/clickhouse/test.rb](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/test.rb)
 runs this quick start, on ports of its own, and checks the rows with these queries.

@@ -75,6 +75,19 @@ module ClickHouseTest
     rows
   end
 
+  # Returns [Float] the percentile, such as 0.95, of the histogram, with the query of the guide.
+  def percentile(level, metric)
+    query(<<~SQL).first&.fetch("percentile").to_f
+      SELECT quantileExactWeighted(#{level})(
+               if(index = 1, 0, pow(2, (PositiveOffset + index - 2 + 0.5) * pow(2, -Scale))), count
+             ) AS percentile
+      FROM otel_metrics_exponential_histogram
+      ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS count,
+                 arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS index
+      WHERE MetricName = '#{metric}' AND TimeUnix > now() - INTERVAL 1 HOUR
+    SQL
+  end
+
   def check(problems, what, actual, wanted)
     problems << "#{what}: #{actual.inspect}, not #{wanted.inspect}" unless actual == wanted
   end
@@ -100,23 +113,31 @@ module ClickHouseTest
       WHERE MetricName = 'orders.created' AND Attributes['plan'] = 'pro'
     SQL
     check(problems, "orders.created", counter.first&.fetch("created"), 1)
+    check_histograms(problems)
+    problems
+  end
+
+  def check_histograms(problems)
     durations = wait_for(<<~SQL) { |rows| rows.first&.fetch("charges", 0).to_i.positive? }
       SELECT sum(Count) AS charges FROM otel_metrics_exponential_histogram
       WHERE MetricName = 'orders.charge' AND Attributes['gateway'] = 'stripe'
     SQL
     check(problems, "orders.charge count", durations.first&.fetch("charges").to_i, 1)
-    # The 95th percentile query of the guide: the charge sleeps 20 ms, so within a bucket of 0.02 s.
-    p95 = query(<<~SQL).first&.fetch("p95_seconds").to_f
-      SELECT quantileExactWeighted(0.95)(
-               pow(2, (PositiveOffset + index - 1 + 0.5) * pow(2, -Scale)), count
-             ) AS p95_seconds
-      FROM otel_metrics_exponential_histogram
-      ARRAY JOIN PositiveBucketCounts AS count, arrayEnumerate(PositiveBucketCounts) AS index
-      WHERE MetricName = 'orders.charge' AND TimeUnix > now() - INTERVAL 1 HOUR
-    SQL
+    # The charge sleeps 20 ms, so within a bucket of 0.02 s.
+    p95 = percentile(0.95, "orders.charge")
     # The middle of the bucket that holds 20 ms can be just below it.
     problems << "orders.charge p95 is #{p95} s, not about 0.02 s" unless p95.between?(0.019, 0.05)
-    problems
+
+    # Of the retries 0, 0, 0, and 2: without its zeros, the median would be about 2. No row at all would
+    # also read as 0, so the 95th percentile checks that the histogram arrived, with its positive bucket.
+    retries = wait_for(<<~SQL) { |rows| rows.first&.fetch("charges", 0).to_i.positive? }
+      SELECT sum(Count) AS charges FROM otel_metrics_exponential_histogram
+      WHERE MetricName = 'orders.charge.retries'
+    SQL
+    check(problems, "orders.charge.retries count", retries.first&.fetch("charges").to_i, 4)
+    check(problems, "orders.charge.retries median", percentile(0.5, "orders.charge.retries"), 0.0)
+    p95 = percentile(0.95, "orders.charge.retries")
+    problems << "orders.charge.retries p95 is #{p95}, not about 2" unless p95.between?(1.9, 2.1)
   end
 
   # Waits until the Collector answers OTLP/HTTP, since its image has nothing for a health check to run,
