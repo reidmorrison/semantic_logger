@@ -105,9 +105,14 @@ module Appender
         # connecting with a timeout does, which Ruby does not allow in a signal trap.
         let(:gated) do
           Class.new(SemanticLogger::Subscriber) do
-            def gate = @gate ||= Queue.new
-            def writing = @writing ||= Queue.new
-            def history = @history ||= []
+            attr_reader :gate, :writing, :history
+
+            def initialize(...)
+              super
+              @gate    = Queue.new
+              @writing = Queue.new
+              @history = []
+            end
 
             def log(log)
               writing << true

@@ -144,14 +144,13 @@ class QueueProcessorTest < Minitest::Test
   # it was called on in `threads`. A reopen locks a Mutex, as connecting with a timeout does, which
   # Ruby does not allow in a signal trap, and raises the `reopen_error` when one is given.
   class ReopeningAppender < GatedAppender
+    attr_reader :history, :threads
     attr_accessor :reopen_error
 
-    def history
-      @history ||= []
-    end
-
-    def threads
-      @threads ||= []
+    def initialize(**)
+      super
+      @history = []
+      @threads = []
     end
 
     # Records the thread first, so that once a test sees the entry in `history`, the thread is there.

@@ -267,6 +267,7 @@ module SemanticLogger
 
         # Another thread holds the processor, writing an entry until #release.
         def hold
+          sync # Created now, with its recorder, since each thread could otherwise create its own: `let` takes no lock.
           holder = Thread.new { sync.log(entry("hold")) }
           recorder.entered.pop
           holder

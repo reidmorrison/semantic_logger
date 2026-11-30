@@ -212,8 +212,11 @@ module SemanticLogger
         # does, which Ruby does not allow in a signal trap.
         let(:reopening) do
           Class.new(SemanticLogger::Test::CaptureLogEvents) do
-            def reopened_on
-              @reopened_on ||= Queue.new
+            attr_reader :reopened_on
+
+            def initialize(...)
+              super
+              @reopened_on = Queue.new
             end
 
             def reopen
