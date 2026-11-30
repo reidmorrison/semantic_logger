@@ -165,11 +165,14 @@ module SemanticLogger
       # Called by the thread at each interval, and by SemanticLogger.flush, so that the flush at exit
       # delivers the last partial interval. The snapshots of two calls at once may reach the appenders
       # in either order, which they allow for (see Snapshots#log_metrics).
-      def deliver(now = nil)
+      #
+      # any_exception: given as true by the thread, so that no exception of an observer's block ends it,
+      # other than SystemExit (see Observer#observe).
+      def deliver(now = nil, any_exception: false)
         return false unless @collecting
 
         renew_after_fork unless @pid == ::Process.pid
-        snapshot = collect(now)
+        snapshot = collect(now, any_exception: any_exception)
         return false unless snapshot
 
         report_dropped(snapshot) if snapshot.dropped?
@@ -270,8 +273,8 @@ module SemanticLogger
       # what the observers report (see Observers#observe) and Semantic Logger's own metrics (see
       # InternalMetrics#record), its dimensions redacted (see #redact), or nil in a signal trap. Each
       # collection of the process runs here, by the thread or a flush.
-      def collect(now)
-        safely { @observers.observe(self) }
+      def collect(now, any_exception: false)
+        safely { @observers.observe(self, any_exception: any_exception) }
         safely { @internal_metrics.record(@aggregator) }
         redact(@aggregator.collect(now || Time.now))
       rescue ThreadError
@@ -412,7 +415,7 @@ module SemanticLogger
           next @wakeup.pop(timeout: remaining) if remaining.positive?
 
           last_tick = monotonic
-          safely { deliver }
+          safely { deliver(any_exception: true) }
         end
       end
 

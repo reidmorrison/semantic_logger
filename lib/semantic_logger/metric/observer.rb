@@ -51,10 +51,10 @@ module SemanticLogger
         end
       end
 
-      # What the block is given, to report the values it reads. Its methods never raise, and return true:
-      # a value that is not valid is dropped, and reported, once the block returns. One whose name or
-      # dimensions are an object without the methods of Object, a BasicObject, is dropped too, but may not
-      # be reported, or as a failure of the collector.
+      # What the block is given, to report the values it reads. Its methods never raise a StandardError,
+      # and return true: a value that is not valid is dropped, and reported, once the block returns. One
+      # whose name or dimensions are an object without the methods of Object, a BasicObject, is dropped
+      # too, but may not be reported, or as a failure of the collector.
       class Readings
         # on_reading: called with each Reading.
         def initialize(&on_reading)
@@ -150,10 +150,14 @@ module SemanticLogger
       # When the block raises, reports that once, and returns nil: what it had reported may be only some
       # of what belongs together, such as the values of a total, so none of it is recorded. Its running
       # totals are kept, so that the next collection includes what was counted meanwhile. It is never
-      # interrupted: once it has taken longer than SLOW_SECONDS, reports that once. Never raises, other
-      # than an exception that ends the process or thread, such as Interrupt. Asked on one thread at a
-      # time (see Observers).
-      def observe
+      # interrupted: once it has taken longer than SLOW_SECONDS, reports that once. Asked on one thread at
+      # a time (see Observers).
+      #
+      # Raises an exception of any other class than those rescued first, since it can be meant for the code
+      # that called it, such as that of a timeout, or Interrupt. Given `any_exception: true`, on the
+      # collector's own thread, which it would end, raises only SystemExit, which ends the process, and
+      # reports only the class of any other, since its message is not known to be safe to write.
+      def observe(any_exception: false)
         block = @block
         return unless block
 
@@ -162,8 +166,15 @@ module SemanticLogger
         begin
           read { |reading| readings << reading }
           readings
-        rescue StandardError, ScriptError, SystemStackError => e
+        rescue StandardError, ScriptError, SystemStackError, SecurityError, NoMemoryError => e
           report(:failed, :error, block, "raised an exception. Further ones are not reported.", e)
+          nil
+        rescue SystemExit
+          raise
+        rescue Exception => e
+          raise unless any_exception
+
+          report(:failed, :error, block, "raised #{Utils.exception_name(e)}. Further exceptions are not reported.")
           nil
         ensure
           report_slow(block, monotonic - start)

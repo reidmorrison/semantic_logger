@@ -4,6 +4,9 @@ require_relative "../forked_child_helper"
 
 module Metric
   class ObserverTest < Minitest::Test
+    # Not a StandardError, as the exception that some timeouts raise.
+    class UnusualError < Exception; end # rubocop:disable Lint/InheritException
+
     # Records what it is given, as the collector does, and the failures reported to it.
     class FakeRecorder
       attr_reader :records, :failures
@@ -193,7 +196,7 @@ module Metric
       end
 
       it "reports once that its block raised, recording nothing that it had reported" do
-        [NotImplementedError, SystemStackError, KeyError].each do |error|
+        [NotImplementedError, SystemStackError, SecurityError, NoMemoryError, KeyError].each do |error|
           capture.clear
           failing = observer do |metrics|
             metrics.gauge("size", 1)
@@ -221,6 +224,30 @@ module Metric
         )
 
         assert_equal [1, 2, 3], recorder.values
+      end
+
+      it "raises any other exception, or reports only its class when asked to" do
+        [UnusualError, Interrupt].each do |error|
+          capture.clear
+          failing = observer { raise error, "s3cret" }
+
+          assert_raises(error) { failing.observe }
+          assert_empty capture.events
+          SemanticLogger::Logger.stub(:processor, Struct.new(:logger).new(capture)) do
+            2.times { assert_nil failing.observe(any_exception: true) }
+          end
+
+          assert_equal 1, capture.events.size
+          assert_match(/ raised #{error.name}\. Further exceptions are not reported\.\z/, capture.events.first.message)
+          assert_nil capture.events.first.exception
+        end
+      end
+
+      it "always raises SystemExit" do
+        ending = observer { raise SystemExit }
+
+        assert_raises(SystemExit) { ending.observe }
+        assert_raises(SystemExit) { ending.observe(any_exception: true) }
       end
 
       it "reports that its block raised the next time when reporting it raised" do

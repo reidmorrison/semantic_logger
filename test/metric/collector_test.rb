@@ -317,6 +317,31 @@ module Metric
           end
         end
 
+        it "keeps collecting on its thread whatever an observer's block raises, but a flush raises it" do
+          unusual = Class.new(Exception) # rubocop:disable Lint/InheritException
+          [
+            ->(_) { raise unusual, "boom" },
+            ->(_) { raise Interrupt, "boom" },
+            ->(metrics) { metrics.gauge("size", 1) }
+          ].each { |block| collector.register_observer(SemanticLogger::Metric::Observer.new("Pool", &block)) }
+          processor.shortest_metrics_interval = 0.01
+          with_processor do
+            collector.start
+            names = Array.new(2) { processor.snapshots.pop(timeout: 5)&.map(&:name) }
+
+            assert_equal [["size"], ["size"]], names
+            assert_predicate collector.thread, :alive?
+          end
+          with_processor do
+            processor.shortest_metrics_interval = 60
+            collector.start
+
+            assert_raises(unusual) { collector.deliver }
+          end
+
+          assert_equal 2, processor.logger.events.size
+        end
+
         it "gives the snapshot to whichever processor is current, such as after sync!" do
           sync_processor = FakeProcessor.new(60)
           with_processor do
