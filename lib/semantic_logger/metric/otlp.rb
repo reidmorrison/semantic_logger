@@ -102,8 +102,8 @@ module SemanticLogger
         if otel.temporality_preference == "cumulative"
           logger.warn(
             "Ignoring #{otel.class::TEMPORALITY_PREFERENCE}=cumulative: counters and histograms are sent with " \
-            "delta temporality, which the receiver must support or convert. Prometheus drops them unless " \
-            "they are converted."
+            "delta temporality, which the receiver must support or convert. Prometheus drops them by " \
+            "default, unless it is configured to convert or accept them."
           )
         end
         return unless otel.histogram_aggregation == "explicit_bucket_histogram"
