@@ -6652,11 +6652,11 @@ config.rails_semantic_logger.metrics = false
 | `db.client.connection.pending_requests` | up-down counter | The threads waiting for a connection from each pool | `db.client.connection.pool.name` |
 | `rails.active_record.strict_loading_violations` | counter | Strict loading violations, with `action_on_strict_loading_violation = :log` | `rails.active_record.model` (`Article`), `rails.active_record.association` (`comments`) |
 | `messaging.client.sent.messages` | counter | Attempts to enqueue a job, including those that failed; see [Jobs enqueued](#jobs-enqueued) | `messaging.system.name` (`active_job`), `messaging.destination.name` (the queue), `active_job.job.class`, `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `error.type` |
-| `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `active_job.adapter.name`, `error.type` |
-| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job` or `sidekiq`), the queue, the job class, `error.type` |
-| `active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | The queue, the job class |
-| `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | The queue, the job class, `error.type` |
-| `active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `active_job.step.name`, `active_job.step.interrupted`, `error.type` |
+| `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `active_job.job.class` |
+| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job` or `sidekiq`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `active_job.job.class` or `sidekiq.job.class`, by the system, `error.type` |
+| `active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class` |
+| `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, and for the first three `error.type` |
+| `active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, `active_job.step.name`, `active_job.step.interrupted`, `error.type` |
 | `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
 | `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
@@ -6665,8 +6665,17 @@ Sidekiq's own metrics are described in [Sidekiq metrics](#sidekiq-metrics). A jo
 runs on Sidekiq is recorded by both, under `messaging.system.name` `active_job` and `sidekiq`: sum
 one system or the other, never both.
 
-`error.type` is set only when the operation failed: the exception's class, or for a request the
-status code of a 5xx response. Every dimension has a small, fixed set of values, so no id, path, or
+`error.type` is set only when the operation did not complete as usual. It is the exception's class, or
+for a request without one, the status code of a 5xx response. These are its other values:
+
+- `failed` and `partial`, when `perform_all_later` enqueued none or only some of its jobs, without
+  raising. A job that it did not enqueue is also counted as `failed` when nothing says why.
+- `aborted`, when a callback halted a job. A job halted as it was enqueued is timed, with `aborted`,
+  but not counted as sent.
+- `enqueue_error`, when Solid Queue could not enqueue a recurring task.
+- `_OTHER`, when the exception's class has no name.
+
+Every dimension has a small, fixed set of values, so no id, path, or
 SQL text becomes a series, as long as the application's own names keep to that too (see
 [Query summaries](#query-summaries)).
 
@@ -6706,8 +6715,13 @@ other name has no summary, as an application can choose that name, which could c
 or hold sensitive data:
 
 ~~~ruby
-Article.where(published: true).to_a                                # "Article Load"
-Article.connection.select_all(sql, "Report for #{customer.email}") # No summary
+# "Article Load"
+Article.where(published: true).to_a
+
+# No summary
+Article.with_connection do |connection|
+  connection.select_all(sql, "Report for #{customer.email}")
+end
 ~~~
 
 Only the shape of the name is checked, so do not put a value that changes in a name of that shape,
@@ -6719,9 +6733,19 @@ their ids, as when there is also a limit on a collection association.
 
 Each process reports its own pools each time the metrics are collected, without checking out a
 connection. `db.client.connection.pool.name` is the name of the database configuration in
-`config/database.yml`, and pools of the same name are added together. Alert when
-`db.client.connection.pending_requests` stays above zero, or when the `used` connections are close to
-the `limit`, for each process.
+`config/database.yml`, and pools of the same name are added together.
+
+Alert when `db.client.connection.pending_requests` stays above zero, or when the `used` connections
+are close to the `limit`, for each process and pool. That needs a destination that keeps the
+dimensions, and tells the processes apart, as `:otlp` does by their `service.instance.id`, unless they
+share one that was set:
+
+- `:statsd` and `:new_relic` have no dimensions, so `db.client.connection.count` is the total of the
+  used and idle connections of every pool. The total `limit` leaves out the pools without a limit, so
+  do not compare the two when there are any.
+- With `:statsd` and `:signalfx`, the processes of a host send the same gauges, so their values cannot
+  be told apart. With `:statsd`, the last one to send replaces the others, which can hide a pool whose
+  threads are waiting.
 
 ### Jobs enqueued
 
@@ -6734,7 +6758,9 @@ the `limit`, for each process.
 - Before Rails 8.1, a job deferred until its transaction commits (`enqueue_after_transaction_commit`)
   is counted as sent when it is deferred, even if the transaction rolls back. A skipped job that failed
   to be enqueued before is counted as failed, as it keeps that error.
-- With `perform_all_later`, every job is counted, as sent or failed. A failed job has the class of its
+- With `perform_all_later`, every job that Rails tries to enqueue is counted, as sent or failed. From
+  Rails 8.1, the jobs deferred until their transaction commits are counted only then, and not at all
+  if it rolls back. A failed job has the class of its
   own `enqueue_error`, else of the exception raised, else `failed`. When it raises, every job not
   marked as enqueued is counted as failed, which can include jobs that the adapter had yet to try, or
   had sent without marking them.
