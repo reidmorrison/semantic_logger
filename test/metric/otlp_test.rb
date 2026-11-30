@@ -575,6 +575,31 @@ module Metric
           assert SemanticLogger::Otlp::Protobuf.encode(request, :ExportMetricsServiceRequest)
         end
 
+        it "sends an up-down counter as a cumulative sum that is not monotonic, without a start time" do
+          set      = start_time + 10
+          snapshot = built(point(:up_down_counter, "pool.connections", 0, unit: "{connection}", time: set))
+
+          assert_equal(
+            [
+              {
+                "name" => "pool.connections",
+                "unit" => "{connection}",
+                "sum"  => {
+                  "dataPoints"             => [
+                    {"timeUnixNano" => (set.to_r * 1_000_000_000).to_i.to_s, "asInt" => "0"}
+                  ],
+                  "aggregationTemporality" => 2,
+                  "isMonotonic"            => false
+                }
+              }
+            ],
+            metrics(snapshot)
+          )
+          request = SemanticLogger::Metric::Otlp::Encoder.request(snapshot, {})
+
+          assert SemanticLogger::Otlp::Protobuf.encode(request, :ExportMetricsServiceRequest)
+        end
+
         it "leaves out a kind that it does not know" do
           snapshot = built(point(:other, "other", 1), point(:counter, "jobs", 1))
 

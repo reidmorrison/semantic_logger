@@ -3,11 +3,13 @@ module SemanticLogger
     # A metric call captured by SemanticLogger::Test::CaptureLogEvents, as it was made, before it is
     # aggregated: one for each `increment`, `time`, `record`, and `gauge` that would be recorded. Frozen.
     #
-    #   kind:       :counter (increment), :histogram (time and record), or :gauge (gauge).
+    #   kind:       :counter (increment), :histogram (time and record), or :gauge (gauge). What
+    #               an observe_metrics block reports is a :gauge, :counter, or :up_down_counter.
     #   name:       [String] the name as it is recorded: frozen, a Symbol converted to a String (see
     #               Metric::Aggregator.metric_name).
     #   value:      [Numeric] the amount of a counter, or the value of a histogram, seconds for
-    #               `time`, or of a gauge.
+    #               `time`, or of a gauge. From an observe_metrics block, the total of a counter or
+    #               up-down counter.
     #   unit:       [String|nil] "s" for `time`, otherwise the unit given to the call.
     #   dimensions: [Hash|nil] the dimensions given, as they are recorded: a frozen copy with String keys,
     #               and Symbol values as Strings (see Metric::Aggregator.normalize_dimensions). nil when

@@ -17,7 +17,8 @@
 # Each snapshot of metrics (see Metric::Snapshots) is posted as one ExportMetricsServiceRequest to
 # `<url>/v1/metrics`: counters as monotonic sums, and histograms as base-2 exponential histograms, both
 # with delta temporality, whatever the OpenTelemetry environment variables prefer (see
-# #warn_of_preferences), and gauges as gauges, with one ScopeMetrics for each logger that recorded metrics, its
+# #warn_of_preferences), gauges as gauges, and up-down counters as cumulative sums,
+# with one ScopeMetrics for each logger that recorded metrics, its
 # instrumentation scope (the meter) named after it, such as "MyApp::Orders", as the log records of
 # `appender: :otlp` are. Semantic Logger's own metrics are in the scope "SemanticLogger", with the gem's
 # version. See Otlp::Encoder.

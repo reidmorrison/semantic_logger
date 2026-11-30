@@ -92,6 +92,16 @@ module Metric
           assert_equal({value: 1024, unit: "By"}, entry("upload.left").payload)
         end
 
+        it "writes an up-down counter as its value" do
+          SemanticLogger.add_appender(metric: :summary)
+          observer = logger.observe_metrics { |metrics| metrics.up_down_counter("pool", 3, unit: "{connection}") }
+          SemanticLogger.flush
+
+          assert_equal({value: 3, unit: "{connection}"}, entry("pool").payload)
+        ensure
+          observer&.remove
+        end
+
         it "writes nothing for a kind that it does not know" do
           summary = SemanticLogger.add_appender(metric: :summary)
           other   = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)

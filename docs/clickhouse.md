@@ -205,7 +205,7 @@ its data.
 | Table | Holds | From Semantic Logger |
 |-------|-------|----------------------|
 | `otel_logs` | One row for each log entry | `Body` the message, or an exception logged without one, as `ArgumentError: the message`; `SeverityText` and `SeverityNumber` the level; `ScopeName` the logger name; `ServiceName` the application; `LogAttributes` the payload, named tags, exception, and call site; `TraceId` and `SpanId` the trace |
-| `otel_metrics_sum` | Counters, as deltas | `increment`, and a log call given `metric:` without a duration |
+| `otel_metrics_sum` | Counters, as deltas, and up-down counters, as their current total | `up_down_counter` in an `observe_metrics` block, `increment`, and a log call given `metric:` without a duration |
 | `otel_metrics_exponential_histogram` | Histograms, as deltas: durations in seconds, and other values | `time`, `measure_*` given `metric:`, and `record` |
 | `otel_metrics_gauge` | Gauges, each with the time that it was set | `gauge` |
 

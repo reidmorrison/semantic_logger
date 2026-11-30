@@ -28,10 +28,10 @@ module SemanticLogger
 
       # Returns [true|false] whether `value` can be recorded as a metric of `kind`: a counter amount must
       # be an Integer, added exactly however large, or finite as a Float; a histogram value must be
-      # finite as a Float, since its histogram records it as one, and so must that of a gauge, so that every
+      # finite as a Float, since its histogram records it as one, and so must that of any other kind, so that every
       # destination can write it. Real Numerics only. Never raises.
       #
-      # kind: :counter, :histogram, or :gauge.
+      # kind: :counter, :histogram, :gauge, or :up_down_counter.
       def self.recordable_value?(kind, value)
         return true if kind == :counter && value.is_a?(Integer)
         return value.finite? if value.is_a?(Float)
@@ -65,7 +65,7 @@ module SemanticLogger
       # Returns [String|nil] the name to record the metric as, a Symbol converted to a String, or nil when
       # the metric is dropped, after warning about it.
       #
-      # kind: :counter, :histogram, or :gauge.
+      # kind: :counter, :histogram, :gauge, or :up_down_counter.
       def accept(kind, name, value, dimensions)
         problem = Validator.problem(kind, name, value, dimensions)
         return name.is_a?(Symbol) ? name.name : name unless problem

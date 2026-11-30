@@ -12,7 +12,9 @@ end
 #   - a histogram with record_metric, as one pre-aggregated value: its count, total, min, max, and
 #     sum of squares. Durations are in seconds, as New Relic expects;
 #   - a gauge with record_metric, as one pre-aggregated value, as if the value of each of its series
-#     had been recorded in a histogram.
+#     had been recorded in a histogram;
+#   - an up-down counter as a gauge with one series, whose value is the total of its series
+#     of the same unit.
 #
 # New Relic metric names have no dimensions, so the series of a metric with dimensions are merged,
 # and recorded under its name alone, once per interval.
@@ -68,6 +70,8 @@ module SemanticLogger
             record(name, value) unless value.empty?
           when :gauge
             record_gauge(name, value)
+          when :up_down_counter
+            record_gauge(name, [value])
           end
         end
         true

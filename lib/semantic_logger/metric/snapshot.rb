@@ -22,7 +22,8 @@ module SemanticLogger
       # A series is identified by its scope, kind, name, unit, dimensions and whether it is internal (see
       # #identity). Within one interval the Aggregator gives a name one kind and one unit, in every scope;
       # points of a name with two kinds, or two units, meet only when snapshots of different intervals are
-      # merged, and stay two series.
+      # merged, and stay two series, apart from an up-down counter, which keeps only the unit of the latest
+      # (see Snapshot#merge).
       class Point
         # The dimensions of the series that holds the values of the dimension sets beyond the cardinality
         # limit of a metric, as OpenTelemetry names it.
@@ -33,8 +34,8 @@ module SemanticLogger
         # scope:      Name of the logger that recorded it, a frozen String, as the instrumentation scope
         #             (the meter) of an OpenTelemetry metric is; nil for Semantic Logger's own metrics, and
         #             once the scopes of a snapshot are merged (see Snapshot#without_scopes).
-        # kind:       :counter, :histogram, or :gauge. A later version may add others, so a metric appender
-        #             checks for each kind that it writes, and skips any other.
+        # kind:       :counter, :histogram, :gauge, or :up_down_counter. A later version may add others, so a
+        #             metric appender checks for each kind that it writes, and skips any other.
         # name:       Name of the metric.
         # unit:       Unit of the values, such as "s" or "By", or nil.
         # dimensions: Frozen Hash of the dimensions of the series, empty when it has none. From the
@@ -42,9 +43,9 @@ module SemanticLogger
         #             Strings (see Aggregator).
         # value:      For a counter the sum of its amounts (Integer while every amount was an Integer,
         #             otherwise a Float); for a histogram a frozen ExponentialHistogram; for a gauge the
-        #             value last set, an Integer or a Float.
+        #             value last set, and for an up-down counter its current total, an Integer or a Float.
         # internal:   Whether it is one of Semantic Logger's own metrics.
-        # time:       For a gauge, when its value was set; otherwise nil.
+        # time:       For a gauge or an up-down counter, when its value was set; otherwise nil.
         attr_reader :scope, :kind, :name, :unit, :dimensions, :value, :internal, :time
 
         # Freezes the value, and takes a frozen copy of the dimensions unless already frozen. An internal
@@ -74,6 +75,12 @@ module SemanticLogger
           @kind == :gauge
         end
 
+        # Whether it is a current total that goes up and down, such as of connections in use, whose values
+        # can be added together, unlike those of a gauge.
+        def up_down_counter?
+          @kind == :up_down_counter
+        end
+
         def internal?
           @internal
         end
@@ -89,6 +96,12 @@ module SemanticLogger
           [@scope, @kind, @name, @unit, @internal, @dimensions]
         end
 
+        # What identifies the metric of this point, in whatever unit: the points of its series differ only
+        # by their dimensions, and by their unit when that changed from one interval to another.
+        def metric
+          [@scope, @kind, @name, @internal]
+        end
+
         # Returns a new point for the same series without its scope, or itself when it has none (see
         # Snapshot#without_scopes).
         def without_scope
@@ -97,7 +110,7 @@ module SemanticLogger
 
         # Returns a new point for the same series, holding the values of this point and of `later`, that of
         # a later interval: counter sums are added, and histograms merged into a copy of this one. Of any
-        # other kind, such as a gauge, returns `later`.
+        # other kind, such as a gauge or an up-down counter, returns `later`.
         def merge(later)
           case @kind
           when :counter
@@ -112,9 +125,17 @@ module SemanticLogger
         # Returns a new point for the same series, holding the values of this point and of `other`, that of
         # another series of the same snapshot that has become the same one, such as once their scopes are
         # left out. Of two gauges, returns the one set last, or `other` when both were set at the same
-        # time. Points of any other kind are combined as #merge does.
+        # time. The totals of up-down counters are added, with the time of the one set last. Points of any
+        # other kind are combined as #merge does.
         def combine(other)
-          gauge? && set_after?(other) ? self : merge(other)
+          case @kind
+          when :gauge
+            set_after?(other) ? self : other
+          when :up_down_counter
+            with(value: @value + other.value, time: set_after?(other) ? @time : other.time)
+          else
+            merge(other)
+          end
         end
 
         # Returns a new point for the series whose dimensions are these with the value of each dimension
@@ -155,8 +176,8 @@ module SemanticLogger
                     internal: @internal, scope: @scope, time: @time, **changes)
         end
 
-        # Whether this gauge was set after the other one. One without a time, such as of a point built
-        # otherwise, was not.
+        # Whether the value of this point was set after that of the other one. One without a
+        # time, such as of a point built otherwise, was not.
         def set_after?(other) = !@time.nil? && !other.time.nil? && @time > other.time
 
         def frozen(dimensions)
@@ -220,7 +241,8 @@ module SemanticLogger
 
       # Returns a new snapshot from the start of this one to the end of `later`, the snapshot of the
       # interval that follows it (or of a later one), with the points of both: the points of a series
-      # are merged (see Point#merge), those of a series in only one are kept as they are. The counts
+      # are merged (see Point#merge), those of a series in only one are kept as they are, other than the
+      # series of an up-down counter that are gone (see #merged_points). The counts
       # of records dropped are added; the first name dropped, and its scope, are the earliest.
       def merge(later)
         Snapshot.new(
@@ -235,13 +257,13 @@ module SemanticLogger
         )
       end
 
-      # Returns [Hash] for each key that the block gives for a point, such as its name, the kind, unit and
-      # value of its points merged: the sum of their counter values, one histogram merging theirs, an
-      # Array of the value of each gauge, since only the destination can tell how to combine them, or for
-      # any other kind the value of the last point. The first point of a key gives it its kind and unit: a
-      # point of the same key with another kind or unit, possible only once snapshots of several intervals
-      # are merged, is left out, as the Aggregator leaves out a record of a name with another kind or unit
-      # within one interval.
+      # Returns [Hash] for each key that the block gives for a point, such as its name, the kind, unit
+      # and value of its points merged: the sum of their counter, or up-down counter, values, one
+      # histogram merging theirs, an Array of the value of each gauge, since only the destination can
+      # tell how to combine them, or for any other kind the value of the last point. The first point of
+      # a key gives it its kind and unit: a point of the same key with another kind or unit, possible
+      # only once snapshots of several intervals are merged, is left out, as the Aggregator leaves out a
+      # record of a name with another kind or unit within one interval.
       #
       # For a destination that keys its metrics by less than the identity of a series (see Point#identity).
       # A histogram is copied once, when a second point merges into it, so that the points are not
@@ -342,7 +364,23 @@ module SemanticLogger
 
       # Returns [Array<Point>] one point per series of both lists of points, those of the same series
       # merged (see Point#merge).
-      def merged_points(points, later) = one_per_series(points + later, :merge)
+      #
+      # Without the series of an up-down counter that the later points do not have, when they have others
+      # of its metric, such as of a pool that was replaced, or of one in another unit: its total would be
+      # added to theirs, such as for a destination without dimensions, or sent in place of theirs. A
+      # series whose observer failed in the later interval is left out too, until the next one, since it
+      # cannot be told apart. Without any other, as when a flush collects while the observers are
+      # being read, the earlier ones are kept.
+      def merged_points(points, later)
+        reported = later.select(&:up_down_counter?)
+        unless reported.empty?
+          # Hashes, so that this takes time in proportion to the number of points.
+          metrics = reported.to_h { |point| [point.metric, true] }
+          series  = reported.to_h { |point| [point.identity, true] }
+          points  = points.reject { |point| metrics.key?(point.metric) && !series.key?(point.identity) }
+        end
+        one_per_series(points + later, :merge)
+      end
 
       # Returns [Array<Point>] one point per series of the points, all of the same snapshot, those of the
       # same series combined (see Point#combine).
@@ -363,7 +401,7 @@ module SemanticLogger
       # The value merged so far for a key of #merged_by, with that of the point.
       def merged_value(value, point)
         case point.kind
-        when :counter
+        when :counter, :up_down_counter
           value + point.value
         when :histogram
           (value.frozen? ? value.dup : value).merge(point.value)

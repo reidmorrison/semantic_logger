@@ -79,6 +79,19 @@ module Metric
           )
         end
 
+        it "sends up-down counters too, adding those sent with the same name and dimensions" do
+          points = [gauge("size", 2, 5, dimensions: {"shard" => "1"}), gauge("size", 1, 3, dimensions: {"shard" => 1})]
+          points << gauge("size", 100, 4, dimensions: {"shard" => "1"}, unit: "By")
+          points = points.map do |point|
+            SemanticLogger::Metric::Snapshot::Point.new(
+              kind: :up_down_counter, name: point.name, value: point.value, time: point.time,
+              dimensions: point.dimensions, unit: point.unit
+            )
+          end
+
+          assert_equal [gauge_datapoint("size", 3, 5, "shard" => "1")], gauges(*points)
+        end
+
         it "sends the one set last of those sent with the same name and dimensions" do
           assert_equal(
             [gauge_datapoint("size", 2, 5, "shard" => "1")],

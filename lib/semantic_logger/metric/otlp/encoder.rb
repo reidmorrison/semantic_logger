@@ -19,7 +19,10 @@ module SemanticLogger
       #
       # Each counter is a monotonic Sum and each histogram an ExponentialHistogram, both with delta
       # temporality, since a snapshot holds what was recorded during its interval only. Each gauge is a
-      # Gauge, with the time that its value was set.
+      # Gauge, and each up-down counter a Sum that is not monotonic, both with the time that its value was
+      # set. The Sum of an up-down counter is cumulative, since its value is the current total, and
+      # receivers do not all take deltas that can be negative. It has no start time, which is optional:
+      # that of what it counts, such as a pool, is not known.
       #
       # The points of an application are in one ScopeMetrics for each scope, the name of the logger
       # that recorded them (see Snapshot::Point#scope), which is the instrumentation scope, without a
@@ -31,10 +34,13 @@ module SemanticLogger
       # in every scope, in an interval, so a snapshot that it collected has one metric per name of a
       # scope. A merged snapshot, holding the points of more than one interval, may hold one name with
       # two units or kinds: each is then a metric of its own, of the same name, rather than one being
-      # left out (see .metrics).
+      # left out (see .metrics). Only an up-down counter keeps just its latest unit (see Snapshot#merge).
       module Encoder
         # AggregationTemporality AGGREGATION_TEMPORALITY_DELTA.
         DELTA = 1
+
+        # AggregationTemporality AGGREGATION_TEMPORALITY_CUMULATIVE.
+        CUMULATIVE = 2
 
         # The instrumentation scope of Semantic Logger's own metrics.
         INTERNAL_SCOPE = {name: "SemanticLogger", version: SemanticLogger::VERSION}.freeze
@@ -99,18 +105,20 @@ module SemanticLogger
             metric[:exponentialHistogram] = {dataPoints: data_points, aggregationTemporality: DELTA}
           elsif point.gauge?
             metric[:gauge] = {dataPoints: data_points}
+          elsif point.up_down_counter?
+            metric[:sum] = {dataPoints: data_points, aggregationTemporality: CUMULATIVE, isMonotonic: false}
           end
           metric
         end
 
-        # Returns [Hash|nil] the NumberDataPoint of a counter or a gauge, or the
-        # ExponentialHistogramDataPoint of a histogram; nil for a counter whose sum is not finite, and for
-        # any other kind.
+        # Returns [Hash|nil] the NumberDataPoint of a counter, a gauge, or an up-down counter, or the
+        # ExponentialHistogramDataPoint of a histogram; nil for a value that is not finite, and for any
+        # other kind.
         def self.data_point(point, start_time, end_time)
           value =
             if point.histogram?
               histogram(point.value)
-            elsif point.counter? || point.gauge?
+            elsif point.counter? || point.gauge? || point.up_down_counter?
               number_value(point.value)
             end
           return unless value
@@ -120,10 +128,10 @@ module SemanticLogger
           data_point.merge!(value)
         end
 
-        # Returns [Hash] the times of the data point: those of the interval, or, for a gauge, which has no
-        # start, when its value was set.
+        # Returns [Hash] the times of the data point: those of the interval, or, for a gauge or an up-down
+        # counter, which have no start, when its value was set.
         def self.times(point, start_time, end_time)
-          return {startTimeUnixNano: start_time, timeUnixNano: end_time} unless point.gauge?
+          return {startTimeUnixNano: start_time, timeUnixNano: end_time} unless point.gauge? || point.up_down_counter?
 
           {timeUnixNano: point.time ? nanoseconds(point.time) : end_time}
         end

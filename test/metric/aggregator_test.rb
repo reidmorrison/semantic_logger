@@ -655,6 +655,18 @@ module Metric
           assert_equal 2, point.value
         end
 
+        it "keeps the last total of an up-down counter, and when it was set" do
+          aggregator.record(:up_down_counter, "pool.connections", 5)
+          in_signal_trap { aggregator.record(:up_down_counter, "pool.connections", -3) }
+          set = Time.now
+          sleep(0.01)
+          point = point()
+
+          assert_predicate point, :up_down_counter?
+          assert_equal(-3, point.value)
+          assert_operator point.time, :<=, set
+        end
+
         it "keeps the time that a gauge was set, rather than when it was added" do
           in_signal_trap { aggregator.record(:gauge, "queue.size", 1) }
           set = Time.now

@@ -47,6 +47,7 @@ module Metric
             metrics.gauge("pool.utilization", 0.5)
             metrics.gauge("pool.size", 5, unit: "{connection}", dimensions: {pool: "main"})
             metrics.counter("pool.checkouts", 7, unit: "{checkout}")
+            metrics.up_down_counter("pool.connections", -3, unit: "{connection}")
           end
         )
 
@@ -54,7 +55,8 @@ module Metric
           [
             [:gauge, "pool.utilization", 0.5, nil, nil, "Pool"],
             [:gauge, "pool.size", 5, "{connection}", {"pool" => "main"}, "Pool"],
-            [:counter, "pool.checkouts", 0, "{checkout}", nil, "Pool"]
+            [:counter, "pool.checkouts", 0, "{checkout}", nil, "Pool"],
+            [:up_down_counter, "pool.connections", -3, "{connection}", nil, "Pool"]
           ],
           recorder.records
         )
