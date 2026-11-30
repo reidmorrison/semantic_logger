@@ -16,7 +16,7 @@ module SemanticLogger
       # otherwise be lost, or replace this formatter's.
       OWN_KEYS = %w[
         metric metric_value dimensions duration duration_human exception_name exception_message
-        stack_trace
+        exception_details stack_trace
       ].freeze
 
       # The labels that `structured_metadata:` can write to the structured metadata instead (see
@@ -406,15 +406,16 @@ module SemanticLogger
       # The exception is named as Utils.exception_name names it, as every formatter does: as Ruby
       # names its class, without asking the class, such as `#<Class:0x000...>` for an anonymous class,
       # which has no name. Its message is read with Utils.exception_message, so that a #message that
-      # raises, or does not return a String, cannot lose the entry.
+      # raises, or does not return a String, cannot lose the entry. With `log_exception_details`, the
+      # detail that Ruby adds to that message, if any, is written too (see Base#initialize).
       def exception
         return unless log.exception
 
-        payload_value.merge!(
-          exception_name:    Utils.exception_name(log.exception),
-          exception_message: Utils.exception_message(log.exception),
-          stack_trace:       exception_backtrace
-        )
+        details = exception_details_for(log.exception)
+        payload_value[:exception_name]    = Utils.exception_name(log.exception)
+        payload_value[:exception_message] = Utils.exception_message(log.exception)
+        payload_value[:exception_details] = details if details
+        payload_value[:stack_trace]       = exception_backtrace
       end
 
       # Writes the process id and the thread name to the structured metadata, the supplied Hash, as

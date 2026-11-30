@@ -7,6 +7,13 @@ module SemanticLogger
     class LokiTest < Minitest::Test
       MOCK_LOGGER = Struct.new(:host, :application, :name, :environment)
 
+      # Supplies its own detail, the same way on every Ruby version.
+      class DetailedError < StandardError
+        def detailed_message(highlight: false, **)
+          "#{super}\nTry again later"
+        end
+      end
+
       describe SemanticLogger::Formatters::Loki do
         let(:log_time) { Time.utc(2017, 1, 14, 8, 32, 5.375276) }
         let(:level) { :debug }
@@ -745,6 +752,41 @@ module SemanticLogger
             assert_equal "Oh no", values_data[2]["exception_message"]
           end
 
+          describe "with exception details" do
+            it "leaves them out by default" do
+              log.exception = DetailedError.new("Declined")
+
+              refute_includes SemanticLogger::Formatters::Loki.new.call(log, logger), "Try again later"
+            end
+
+            it "writes them when log_exception_details is true" do
+              log.exception = DetailedError.new("Declined")
+              formatter     = SemanticLogger::Formatters::Loki.new(log_exception_details: true)
+              metadata      = JSON.parse(formatter.call(log, logger))["streams"][0]["values"][0][2]
+
+              assert_equal "Declined", metadata["exception_message"]
+              assert_equal "Try again later", metadata["exception_details"]
+            end
+
+            it "leaves them out for an exception that has none" do
+              log.exception = RuntimeError.new("Oh no")
+              formatter     = SemanticLogger::Formatters::Loki.new(log_exception_details: true)
+              metadata      = JSON.parse(formatter.call(log, logger))["streams"][0]["values"][0][2]
+
+              refute_includes metadata, "exception_details"
+            end
+
+            it "prefixes a payload key of that name, so that both values are kept" do
+              log.exception = DetailedError.new("Declined")
+              log.payload   = {exception_details: "from the payload"}
+              formatter     = SemanticLogger::Formatters::Loki.new(log_exception_details: true)
+              metadata      = JSON.parse(formatter.call(log, logger))["streams"][0]["values"][0][2]
+
+              assert_equal "Try again later", metadata["exception_details"]
+              assert_equal "from the payload", metadata["payload_exception_details"]
+            end
+          end
+
           it "writes an empty message for an exception whose message is nil" do
             log.exception = Class.new(StandardError) { def message = nil }.new
 
@@ -885,7 +927,8 @@ module SemanticLogger
               log.metric_amount = 3
               log.dimensions    = {region: "us"}
               log.duration      = 1.5
-              set_exception
+              log.exception     = DetailedError.new("Declined")
+              formatter.log_exception_details = true
 
               assert_equal Loki::OWN_KEYS.sort, structured_metadata.keys.sort
             end
@@ -1589,7 +1632,8 @@ module SemanticLogger
               log.metric_amount = 3
               log.dimensions    = {region: "us"}
               log.duration      = 1.5
-              set_exception
+              log.exception     = DetailedError.new("Declined")
+              formatter.log_exception_details = true
 
               assert_equal (Loki::OWN_KEYS + %w[pid thread]).sort, structured_metadata.keys.sort
             end

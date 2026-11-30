@@ -1065,6 +1065,7 @@ structured metadata holds each payload key, and these fields when the entry has 
 | `metric`, `metric_value`, `dimensions` | The metric's name, its amount, and its dimensions as JSON. |
 | `duration`, `duration_human` | The duration in milliseconds, from the `measure_*` methods, and as text. |
 | `exception_name`, `exception_message` | The class and message of the logged exception. |
+| `exception_details` | The detail Ruby adds to its message, with `log_exception_details: true` (off by default); see [Exception details](config.html#exception-details). |
 | `stack_trace` | Its backtrace, followed by each exception that caused it. |
 | `pid`, `thread` | The process id and the thread name, unless [`structured_metadata:`](#pid-and-thread-as-structured-metadata) keeps them as labels. |
 
