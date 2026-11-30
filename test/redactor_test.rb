@@ -411,6 +411,25 @@ class RedactorTest < Minitest::Test
           refute_includes io.string, "secret-value"
         end
 
+        it "replaces the whole value for an error other than a StandardError, without reporting its message" do
+          [NotImplementedError, SecurityError, NoMemoryError].each do |error|
+            redactor = SemanticLogger::Redactor.new(->(_name) { raise error, "secret-value" })
+
+            assert_equal({redaction_failed: error.name}, redact_reporting_to_io({password: "x"}, redactor))
+            assert_includes io.string, "Redacting sensitive keys raised #{error.name} ("
+          end
+          refute_includes io.string, "secret-value"
+        end
+
+        it "raises any other exception, such as that of a timeout, or a stack overflow" do
+          [Interrupt, SystemStackError, Class.new(Exception)].each do |error| # rubocop:disable Lint/InheritException
+            redactor = SemanticLogger::Redactor.new(->(_name) { raise error, "secret-value" })
+
+            assert_raises(error) { redact_reporting_to_io({password: "x"}, redactor) }
+          end
+          assert_empty io.string
+        end
+
         it "names an error class without a name" do
           error_class = Class.new(StandardError)
           redactor    = SemanticLogger::Redactor.new(->(_name) { raise error_class })

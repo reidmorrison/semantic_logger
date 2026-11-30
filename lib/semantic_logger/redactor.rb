@@ -47,6 +47,13 @@ module SemanticLogger
                "#filter_param (such as ActiveSupport::ParameterFilter) or #call".freeze
     private_constant :EXPECTED
 
+    # What the sensitive keys can fail with: the value is then never written, and only the error's
+    # class and where it was raised are reported, never its message (see #report), by whatever asks a
+    # Redactor. Not a SystemStackError, after which the thread must not overflow its stack again: on
+    # macOS, a second stack overflow on the same thread crashes Ruby. Nor any other exception, which can
+    # be meant for the code that called it, such as that of a timeout, or Interrupt.
+    FAILURES = [StandardError, ScriptError, SecurityError, NoMemoryError].freeze
+
     # Returns the sensitive keys, as supplied.
     attr_reader :sensitive_keys
 
@@ -84,15 +91,28 @@ module SemanticLogger
     # in it are never changed, since they can be the application's own, or be shared by other log
     # entries, as named tags are.
     #
-    # Never raises a StandardError: when the value cannot be redacted, such as when the sensitive
+    # Never raises one of the FAILURES: when the value cannot be redacted, such as when the sensitive
     # keys raise, it is replaced whole, and the error is reported to the internal logger.
     def redact(value)
       return value unless structure?(value)
 
       walk(value, {}.compare_by_identity, 0)
-    rescue StandardError => e
-      report(e)
+    rescue *FAILURES => e
+      report(e, "the value was replaced with :redaction_failed")
       {redaction_failed: Utils.exception_name(e)}
+    end
+
+    # Reports an error raised while redacting, and its outcome, to the internal logger. Only its class
+    # and where it was raised: its message, or the exception given to the internal logger, could hold
+    # the data being redacted.
+    def report(exception, outcome)
+      where = exception.backtrace&.first
+      Logger.processor.logger.warn(
+        "Redacting sensitive keys raised #{Utils.exception_name(exception)}" \
+        "#{" (#{where})" if where}, so #{outcome}"
+      )
+    rescue *FAILURES
+      nil
     end
 
     # Returns the value that replaces the value of a sensitive key, or nil when the key is not
@@ -293,18 +313,5 @@ module SemanticLogger
     end
 
     def to_snake_case(words) = words.downcase.gsub(/[^a-z\d]+/, "_")
-
-    # Reports an error raised while redacting to the internal logger. Only its class and where it
-    # was raised: its message, or the exception given to the internal logger, could hold the data
-    # being redacted.
-    def report(exception)
-      where = exception.backtrace&.first
-      Logger.processor.logger.warn(
-        "Redacting sensitive keys raised #{Utils.exception_name(exception)}" \
-        "#{" (#{where})" if where}, so the value was replaced with :redaction_failed"
-      )
-    rescue StandardError
-      nil
-    end
   end
 end

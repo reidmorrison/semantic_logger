@@ -410,6 +410,12 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Fixed
 
+- Logging no longer stops when the `SemanticLogger.sensitive_keys` raise an error that is not a
+  `StandardError`, such as `NotImplementedError`, and its message, which can hold the value being
+  redacted, is no longer written to the internal logger, for log entries, or for nested metric dimensions
+  that `observe_metrics` blocks report. The field, or metric series, that cannot be redacted is never
+  written. After an exception of any other class, other than a stack overflow, a log entry is not
+  written, and those after it are.
 - The `:rabbitmq` appender connects to RabbitMQ over TLS, rather than raising `NoMethodError` for `add`
   once it has opened the connection, with a Bunny version that writes the server's certificate to its
   logger, such as 3.1.0.

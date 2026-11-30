@@ -291,6 +291,38 @@ class AppendersTest < Minitest::Test
           assert_equal "secret", payload[:password]
         end
 
+        it "never writes an entry that cannot be redacted, nor reports the message, and writes the next one" do
+          unusual   = Class.new(Exception) # rubocop:disable Lint/InheritException
+          recording = SemanticLogger::Test::CaptureLogEvents.new
+          internal  = StringIO.new
+          SemanticLogger.sensitive_keys = ->(name) { name == "password" && raise(unusual, "s3cret") }
+          processor = SemanticLogger::Processor.new(max_queue_size: -1)
+          processor.appenders << recording
+          SemanticLogger::Logger.stub(:processor, processor) do
+            processor.logger.stub(:warn, ->(message, *) { internal.puts(message) }) do
+              processor.log(log)
+              processor.log(SemanticLogger::Log.new("Test", :info).tap { |entry| entry.message = "next" })
+
+              assert processor.flush
+            end
+          end
+
+          assert_equal(["next"], recording.events.map(&:message))
+          assert_match(/Redacting sensitive keys raised #<Class:.*, so the log entry was not written$/, internal.string)
+          refute_match(/s3cret/, internal.string)
+        ensure
+          processor&.close
+        end
+
+        it "raises a stack overflow as it redacts the entry, which no appender writes" do
+          recording = SemanticLogger::Test::CaptureLogEvents.new
+          appenders << recording
+          SemanticLogger.sensitive_keys = ->(_name) { raise SystemStackError }
+
+          assert_raises(SystemStackError) { appenders.log(log) }
+          assert_empty recording.events
+        end
+
         it "redacts the entry before an appender's filter reads it" do
           seen = nil
           recording        = SemanticLogger::Test::CaptureLogEvents.new
