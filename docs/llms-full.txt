@@ -5003,7 +5003,7 @@ class MyMetrics < SemanticLogger::Subscriber
     snapshot.each do |point|
       if point.counter?
         @client.count(point.name, point.value, tags: point.dimensions)
-      else
+      elsif point.histogram?
         histogram = point.value
         @client.distribution(
           point.name,
@@ -5041,6 +5041,10 @@ end
 SemanticLogger.add_appender(metric: MyMetrics.new(client: client, interval: 10))
 ~~~
 
+Check for each kind of point that the appender writes, as above, and skip any other, rather than
+treating every point that is not a counter as a histogram: a later version may add a kind of metric,
+whose value is something else.
+
 An appender that defines its own `initialize` passes the `interval:` and `internal_metrics:`
 options on to `super`; one that defines its own `flush`, `close`, or `reopen` calls `super` from it,
 so that a flush writes what the appender holds, and a forked child discards what it inherited. A
@@ -5069,7 +5073,7 @@ Each `SemanticLogger::Metric::Snapshot::Point` is frozen too:
 
 | Method | Returns |
 |--------|---------|
-| `kind`, `counter?`, `histogram?` | `:counter` or `:histogram`. |
+| `kind`, `counter?`, `histogram?`, `gauge?` | `:counter` or `:histogram`. A later version may add others, such as `:gauge`, so skip any other kind. |
 | `name` | The metric name, a String. |
 | `unit` | The unit, such as `"s"` or `"By"`, or `nil`. |
 | `dimensions` | A frozen Hash with String keys, empty when the series has none, with the values of sensitive keys already redacted (see [Metric dimensions](security.html#metric-dimensions)). |

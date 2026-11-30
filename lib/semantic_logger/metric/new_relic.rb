@@ -59,10 +59,11 @@ module SemanticLogger
       # Snapshot#merged_by), without empty histograms.
       def write_metrics(snapshot)
         snapshot.merged_by { |point| metric_name(point.name) }.each do |name, (kind, _unit, value)|
-          if kind == :counter
+          case kind
+          when :counter
             increment(name, value)
-          elsif !value.empty?
-            record(name, value)
+          when :histogram
+            record(name, value) unless value.empty?
           end
         end
         true

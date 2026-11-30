@@ -162,7 +162,8 @@ module SemanticLogger
       end
 
       # Sends the counters and histograms of the snapshot, those of a metric name, whatever their dimensions,
-      # together (see Snapshot#merged_by). Sends the last datagram only once every packet is in one, so that
+      # together (see Snapshot#merged_by), and nothing for any other kind. Sends the last
+      # datagram only once every packet is in one, so that
       # a failure sends none of the rest.
       #
       # Carries the fraction left over by rounding each counter to its next interval once the snapshot is
@@ -174,9 +175,10 @@ module SemanticLogger
         datagrams  = Datagrams.new(@statsd || connect_client)
         remainders = {}
         snapshot.merged_by(&:name).each do |name, (kind, unit, value)|
-          if kind == :counter
+          case kind
+          when :counter
             send_counter(datagrams, name, value, remainders)
-          else
+          when :histogram
             send_histogram(datagrams, name, unit, value)
           end
         end

@@ -544,6 +544,12 @@ module Metric
           assert_equal({"{job}" => %w[1], "s" => %w[2 3]}, by_unit)
         end
 
+        it "leaves out a kind that it does not know" do
+          snapshot = built(point(:other, "other", 1), point(:counter, "jobs", 1))
+
+          assert_equal(%w[jobs], metrics(snapshot).map { |metric| metric["name"] })
+        end
+
         it "sends each kind of one name as a metric of its own, in a snapshot built otherwise" do
           snapshot = built(
             point(:counter, "jobs", 1, unit: "{job}"),

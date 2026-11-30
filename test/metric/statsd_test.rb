@@ -504,6 +504,13 @@ module Metric
         end
       end
 
+      it "sends nothing for a kind that it does not know" do
+        other = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
+        appender.write_metrics(snapshot(other, counter("jobs", 1)))
+
+        assert_equal ["jobs:1|c"], packets
+      end
+
       describe "a metric name" do
         it "is sent with the kind and unit it was first given, when a merged snapshot has another" do
           histogram = SemanticLogger::Metric::ExponentialHistogram.new

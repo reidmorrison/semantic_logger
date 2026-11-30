@@ -76,8 +76,8 @@ module SemanticLogger
         end
 
         # Returns [Array<Hash>] a Metric for each kind, name, and unit of the points of one scope, with a
-        # data point for each of its points. A counter whose sum is not finite has no data point, and a
-        # metric left with none is left out.
+        # data point for each of its points. A counter whose sum is not finite has no data point, nor has
+        # a point of a kind that it does not know, and a metric left with none is left out.
         def self.metrics(points, start_time, end_time)
           groups = points.group_by { |point| [point.kind, text(point.name), point.unit && text(point.unit)] }
           groups.filter_map do |(_kind, name, _unit), metric_points|
@@ -94,21 +94,21 @@ module SemanticLogger
           metric[:unit] = text(point.unit) if point.unit
           if point.counter?
             metric[:sum] = {dataPoints: data_points, aggregationTemporality: DELTA, isMonotonic: true}
-          else
+          elsif point.histogram?
             metric[:exponentialHistogram] = {dataPoints: data_points, aggregationTemporality: DELTA}
           end
           metric
         end
 
         # Returns [Hash|nil] the NumberDataPoint of a counter, or the ExponentialHistogramDataPoint of a
-        # histogram; nil for a counter whose sum is not finite.
+        # histogram; nil for a counter whose sum is not finite, and for any other kind.
         def self.data_point(point, start_time, end_time)
           data_point = {startTimeUnixNano: start_time, timeUnixNano: end_time}
           data_point[:attributes] = attributes(point.dimensions) unless point.dimensions.empty?
           if point.counter?
             value = number_value(point.value)
             value && data_point.merge!(value)
-          else
+          elsif point.histogram?
             data_point.merge!(histogram(point.value))
           end
         end

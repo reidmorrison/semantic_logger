@@ -47,6 +47,16 @@ module Metric
         {"metric" => metric, "value" => value, "dimensions" => dimensions.merge(defaults), "timestamp" => timestamp}
       end
 
+      it "sends nothing for a kind that it does not know" do
+        other    = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
+        known    = snapshot([:counter, "jobs", 1])
+        snapshot = SemanticLogger::Metric::Snapshot.new(
+          start_time: known.start_time, end_time: known.end_time, points: [other, *known.points]
+        )
+
+        assert_equal({"counter" => [datapoint("jobs", 1)]}, body(snapshot))
+      end
+
       describe "counters" do
         it "sends each series as a counter of what was added in the interval, with its dimensions" do
           data = body(

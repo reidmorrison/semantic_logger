@@ -56,7 +56,7 @@ module SemanticLogger
       # Writes one log entry for each point of the snapshot, handing them all to the processor at once,
       # in order.
       def write_metrics(snapshot)
-        logs = snapshot.map { |point| entry(point) }
+        logs = snapshot.filter_map { |point| entry(point) }
         Logger.processor.log_aside(logs) unless logs.empty?
         true
       end
@@ -66,13 +66,16 @@ module SemanticLogger
       # Takes level:, the level of the log entries that it writes, which other metric appenders refuse.
       def refused_log_entry_options = super - [:level]
 
-      # Returns [Log] the log entry for the point, without the tags or named tags of the thread that
-      # writes it.
+      # Returns [Log|nil] the log entry for the point, without the tags or named tags of the thread that
+      # writes it, or nil for a point of a kind that it does not know.
       def entry(point)
+        payload = payload(point)
+        return unless payload
+
         log            = Log.new(name, level)
         log.tags       = []
         log.named_tags = {}
-        log.assign(message: point.name, payload: payload(point))
+        log.assign(message: point.name, payload: payload)
         log
       end
 
@@ -84,10 +87,20 @@ module SemanticLogger
       def fallback_level_index = INFO_INDEX
 
       def payload(point)
-        payload              = point.counter? ? {sum: rounded(point.value)} : histogram_payload(point.value)
+        payload = value_payload(point)
+        return unless payload
+
         payload[:unit]       = point.unit if point.unit
         payload[:dimensions] = point.dimensions unless point.dimensions.empty?
         payload
+      end
+
+      def value_payload(point)
+        if point.counter?
+          {sum: rounded(point.value)}
+        elsif point.histogram?
+          histogram_payload(point.value)
+        end
       end
 
       def histogram_payload(histogram)

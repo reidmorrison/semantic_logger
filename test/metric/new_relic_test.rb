@@ -246,6 +246,12 @@ module Metric
           assert_in_delta 12.5, calls.first[2][:sum_of_squares]
         end
 
+        it "records nothing for a kind that it does not know" do
+          other = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
+
+          assert_empty(agent_calls { appender.write_metrics(snapshot_of(other)) })
+        end
+
         it "records nothing for an empty histogram" do
           empty = SemanticLogger::Metric::ExponentialHistogram.new
           point = SemanticLogger::Metric::Snapshot::Point.new(kind: :histogram, name: "Order/value", value: empty)
