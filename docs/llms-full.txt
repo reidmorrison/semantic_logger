@@ -1866,7 +1866,8 @@ every other formatter, including `:one_line` and the syslog formatters, so their
 change. The syslog appender also turns it off for the formatter it uses with a local syslog daemon.
 When enabled, `:one_line` joins the detail onto the same line, after ` -- `. With the `:json`
 formatter and the others built on `:raw`, it adds an `exception.details` field (and `details`
-within each `cause`), which `:logfmt` writes as `exception_details`:
+within each `cause`), which `:logfmt` writes as `exception_details`. `:loki` writes the logged
+exception's detail as `exception_details` in the structured metadata:
 
 ```ruby
 # Include the error_highlight source snippet in development:
@@ -3364,6 +3365,7 @@ structured metadata holds each payload key, and these fields when the entry has 
 | `metric`, `metric_value`, `dimensions` | The metric's name, its amount, and its dimensions as JSON. |
 | `duration`, `duration_human` | The duration in milliseconds, from the `measure_*` methods, and as text. |
 | `exception_name`, `exception_message` | The class and message of the logged exception. |
+| `exception_details` | The detail Ruby adds to its message, with `log_exception_details: true` (off by default); see [Exception details](config.html#exception-details). |
 | `stack_trace` | Its backtrace, followed by each exception that caused it. |
 | `pid`, `thread` | The process id and the thread name, unless [`structured_metadata:`](#pid-and-thread-as-structured-metadata) keeps them as labels. |
 
@@ -8660,6 +8662,22 @@ SemanticLogger.add_appender(appender: :loki, url: "https://logs-prod-001.grafana
 
 A `structured_metadata: [:pid, :thread]` added to silence the v5.3 warning can stay, or be removed.
 See [pid and thread as structured metadata](appenders.html#pid-and-thread-as-structured-metadata).
+
+#### Loki prefixes the payload key `exception_details`
+
+The `:loki` formatter now writes the detail Ruby adds to an exception's message as
+`exception_details`, with `log_exception_details: true`. So that a payload cannot replace it, a payload
+key of that name, or that Loki stores under it, such as `exception.details`, is written with a
+`payload_` prefix, as for the formatter's other fields, whether or not the option is on. Update the
+queries and alerts that use it:
+
+~~~text
+# Before:
+{application="shop"} | exception_details="declined"
+
+# After:
+{application="shop"} | payload_exception_details="declined"
+~~~
 
 #### `semantic_logger_events` takes the class as `klass:`
 
