@@ -332,7 +332,11 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `:statsd` out of that range.
 - The `:rabbitmq` appender no longer waits for as long as RabbitMQ is down when Bunny fails to write
   as it connects, such as to a load balancer with no broker behind it: Bunny recovers a connection
-  from network failures only once it has started. It also closes a connection that could not start.
+  from network failures only once it has opened a channel. It also closes a connection that could not
+  start.
+- The `:rabbitmq` appender no longer leaves a connection and its threads behind each time that it
+  connects to RabbitMQ and cannot open a channel, such as when RabbitMQ does not answer. When RabbitMQ
+  dropped such a connection, Bunny also kept connecting again.
 - Over TCP, the `:graylog` appender connects to an IPv6 address in brackets, such as
   `tcp://[::1]:12201`.
 

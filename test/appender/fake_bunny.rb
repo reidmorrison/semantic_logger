@@ -153,6 +153,20 @@ class FakeBunny
     self
   end
 
+  # Loses the connection as soon as its first channel is open.
+  def lose_once_channel_opened
+    @lose_once_channel_opened = true
+    self
+  end
+
+  # Like Bunny::Transport, whose #close closes only the socket of the given connection.
+  Transport = Struct.new(:conn) do
+    def close = conn.close_transport
+  end
+
+  # Like Bunny::Session#transport.
+  def transport = Transport.new(self)
+
   # Like Bunny::Session#recoverable_exceptions, the errors that the connection recovers from.
   attr_writer :recoverable_exceptions
 
@@ -239,6 +253,7 @@ class FakeBunny
 
     channel = Channel.new(self)
     channels << channel
+    close_transport if @lose_once_channel_opened
     channel
   end
 
