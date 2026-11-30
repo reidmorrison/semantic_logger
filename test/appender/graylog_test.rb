@@ -278,6 +278,41 @@ module Appender
           end
         end
 
+        it "connects to an IPv6 address without its brackets" do
+          hosts = []
+          GELF::Notifier.stub(:new, ->(host, *) { (hosts << host) && raise(Errno::ECONNREFUSED) }) do
+            SemanticLogger::Processor.stub(:logger, SemanticLogger::Test::CaptureLogEvents.new) do
+              SemanticLogger::Appender::Graylog.new(url: "tcp://[::1]:12201")
+            end
+          end
+
+          assert_equal ["::1"], hosts
+        end
+
+        %w[tcp://127.0.0.1 tcp://127.0.0.1:0 tcp://127.0.0.1:99999].each do |invalid|
+          it "raises ArgumentError for the port of #{invalid} as it is added" do
+            error = assert_raises(ArgumentError) { SemanticLogger::Appender::Graylog.new(url: invalid) }
+
+            assert_includes error.message, "Invalid port"
+          end
+        end
+
+        it "raises ArgumentError for a missing port when the gelf_options choose TCP" do
+          assert_raises(ArgumentError) do
+            SemanticLogger::Appender::Graylog.new(
+              url: "udp://127.0.0.1", gelf_options: {protocol: GELF::Protocol::TCP}
+            )
+          end
+        end
+
+        it "does not check the port when the gelf_options choose UDP" do
+          added = SemanticLogger::Appender::Graylog.new(
+            url: "tcp://127.0.0.1", gelf_options: {protocol: GELF::Protocol::UDP}
+          )
+
+          refute_nil added.notifier
+        end
+
         it "raises for an invalid protocol as it is added" do
           assert_raises(ArgumentError) { SemanticLogger::Appender::Graylog.new(url: "http://127.0.0.1:12201") }
         end

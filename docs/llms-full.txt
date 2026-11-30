@@ -3285,7 +3285,9 @@ the next write connects. That includes a misspelled host name: check the interna
 do not arrive. An entry is discarded when its write cannot connect. Until one can, each write tries
 again, which can hold up the thread that writes every appender's entries: pass `async: true` and
 `non_blocking: true` when the server may be down, as for [UDP](#udp-appender), which also describes the retry
-limit. A TLS failure, such as a certificate that does not verify, still raises as it is added.
+limit. A TLS failure, such as a certificate that does not verify, or a server that closes the
+connection during the TLS handshake, still raises as it is added. So does a url without a port from 1
+to 65535, over TCP, whether the url or the `protocol:` of `gelf_options:` chooses it.
 
 ### Splunk HTTP
 
@@ -3921,9 +3923,16 @@ the next write connects. That includes a misspelled host name: check the interna
 do not arrive. An entry is discarded when its write cannot connect. Until one can, each write tries
 again, which can hold up the thread that writes every appender's entries: pass `async: true` and
 `non_blocking: true` when RabbitMQ may be down, as for [UDP](#udp-appender), which also describes the retry
-limit. Credentials or a vhost that RabbitMQ refuses, and a TLS failure, still raise as it is added,
-except that RabbitMQ 3.1 and earlier do not say that they refused the credentials, so that is
-reported as a failure to connect.
+limit. Credentials or a vhost that RabbitMQ refuses, and a TLS failure, including a server that closes
+the connection during the TLS handshake, still raise as it is added, except that RabbitMQ 3.1 and
+earlier do not say that they refused the credentials, so that is reported as a failure to connect. A
+broker that ends the connection itself while it is being opened, such as one that is shutting down,
+can still raise too.
+
+With several `hosts:`, Bunny tries the next one when it cannot connect to one. When a host accepts the
+connection and then resets it, the appender tries again only at its next write, starting with any of
+them. With a `hosts_shuffle_strategy:` that always puts that host first, every write starts with it,
+so the others are not used, and the entries are lost, until it recovers or refuses connections.
 
 When it is reopened, such as with `SemanticLogger.reopen(force: true)`, it connects to RabbitMQ again,
 publishes the next entries on a new channel, and closes the connection it replaced. When it cannot
@@ -4718,7 +4727,8 @@ Sends the metrics of each interval to a [StatsD](https://github.com/statsd/stats
 SemanticLogger.add_appender(metric: :statsd, url: "udp://localhost:8125", interval: 10)
 ~~~
 
-The `url:` must be `udp://`, or `add_appender` raises. When the appender cannot connect as it is
+The `url:` must be `udp://`, with a port from 1 to 65535, or none for the client's default, `8125`,
+or `add_appender` raises. When the appender cannot connect as it is
 added, such as while its host does not resolve, it reports `Could not connect` to the internal logger
 rather than raising, and the next write connects. Until one can, the metrics of each interval are
 discarded, and reported to the internal logger. That includes a misspelled host: check the internal
@@ -8827,9 +8837,18 @@ logging; see [Drop messages instead of blocking](operations.html#drop-messages-i
 including a misspelled one. They report `Could not connect` to the internal logger instead, and the
 next write connects. Code that rescued these errors from `add_appender` no longer sees them. A
 mistake in the options that shows as they connect, such as RabbitMQ credentials that are refused, or
-a TLS certificate that does not verify, still raises. Without `async: true`, the appender's own
-`reopen` still raises when it cannot connect; `SemanticLogger.reopen` still reports that to the
-internal logger.
+a TLS certificate that does not verify, still raises, and so does a server that closes the connection
+during the TLS handshake. Without `async: true`, the appender's own `reopen` still raises when it
+cannot connect; `SemanticLogger.reopen` still reports that to the internal logger.
+
+With `async: true`, the thread of `:graylog` or `:rabbitmq` stops for good after `async_max_retries`
+(default `100`) failures in a row. To keep trying through a long outage, pass `async_max_retries: -1`,
+always with `non_blocking: true`, as for `:udp` above.
+
+Over TCP, whether its url or the `protocol:` of its `gelf_options:` chooses it, a url of `:graylog`
+without a port from 1 to 65535 now raises `ArgumentError`, rather than the error from connecting, and
+so does a port of `:statsd` out of that range. Over TCP, the `:graylog` appender now also connects to
+an IPv6 address in brackets, such as `tcp://[::1]:12201`.
 
 #### The `benchmark_*` methods have been removed
 

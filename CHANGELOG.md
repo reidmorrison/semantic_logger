@@ -327,7 +327,14 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   that a server that is down, or a host name that does not resolve, does not stop the application
   from starting. The next write connects. A mistake in the options that shows as they connect, such
   as RabbitMQ credentials that are refused, or a TLS certificate that does not verify, still raises,
-  and so does their own `reopen`, without `async: true`, when it cannot connect.
+  and so does their own `reopen`, without `async: true`, when it cannot connect. Over TCP, a
+  url of `:graylog` without a port from 1 to 65535 raises `ArgumentError`, and so does a port of
+  `:statsd` out of that range.
+- The `:rabbitmq` appender no longer waits for as long as RabbitMQ is down when Bunny fails to write
+  as it connects, such as to a load balancer with no broker behind it: Bunny recovers a connection
+  from network failures only once it has started. It also closes a connection that could not start.
+- Over TCP, the `:graylog` appender connects to an IPv6 address in brackets, such as
+  `tcp://[::1]:12201`.
 
 ### Deprecated
 

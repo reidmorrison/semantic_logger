@@ -348,7 +348,7 @@ module Appender
             connections_json
           end
 
-          assert_equal({"published" => [%w[one two], []], "closed" => [true, false]}, JSON.parse(output))
+          assert_equal({"published" => [%w[one two], []], "closed" => [true, true]}, JSON.parse(output))
         end
 
         # What Bunny raises while RabbitMQ is down, or a load balancer has no broker behind it.
@@ -395,6 +395,86 @@ module Appender
             closer&.join
             server&.close
           end
+        end
+
+        # Bunny otherwise recovers on the calling thread, for as long as RabbitMQ is down.
+        [{}, {threaded: false}, {automatically_recover: false}, {write_timeout: 2}].each do |options|
+          it "reports, without waiting, a connection reset before Bunny first writes to it, with #{options}" do
+            server = TCPServer.new("127.0.0.1", 0)
+            reset  = Thread.new do
+              loop do
+                connection = server.accept
+                connection.setsockopt(Socket::SOL_SOCKET, Socket::SO_LINGER, [1, 0].pack("ii"))
+                connection.close
+              end
+            end
+            preamble        = Bunny::Session.instance_method(:send_preamble)
+            internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+            new             = Bunny.method(:new)
+            # Waits for the reset to arrive before Bunny writes.
+            late            = lambda do |*args|
+              new.call(*args).tap do |session|
+                session.define_singleton_method(:send_preamble) do
+                  sleep(0.05)
+                  preamble.bind_call(self)
+                end
+              end
+            end
+            Timeout.timeout(10) do
+              SemanticLogger::Processor.stub(:logger, internal_logger) do
+                Bunny.stub(:new, late) do
+                  @appender = SemanticLogger::Appender::Rabbitmq.new(
+                    rabbitmq_host: "127.0.0.1", port: server.addr[1], **options
+                  )
+                end
+              end
+            end
+
+            messages = internal_logger.events.map(&:message)
+
+            assert_includes messages, "Could not connect to RabbitMQ: the next write connects"
+          ensure
+            reset&.kill
+            reset&.join
+            server&.close
+          end
+        end
+
+        it "lets Bunny recover the connection from network failures once it has started, but not before" do
+          during = nil
+          FakeBunny.stub_any_instance(:start, -> { during = recoverable_exceptions }) { with_appender { nil } }
+
+          assert_empty during
+          assert_equal [StandardError], bunnies.last.recoverable_exceptions
+        end
+
+        it "closes the socket, without a report, when the TLS handshake fails" do
+          server          = TlsServer.new
+          session         = nil
+          new             = Bunny.method(:new)
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          SemanticLogger::Processor.stub(:logger, internal_logger) do
+            Bunny.stub(:new, ->(*args) { session = new.call(*args) }) do
+              assert_raises(OpenSSL::SSL::SSLError) do
+                SemanticLogger::Appender::Rabbitmq.new(
+                  rabbitmq_host: "127.0.0.1", port: server.port, tls: true, tls_silence_warnings: true
+                )
+              end
+            end
+          end
+
+          refute_predicate session.transport, :open?
+          assert_empty(internal_logger.events.map(&:message).grep(/Could not close/))
+        ensure
+          server&.close
+        end
+
+        it "closes a connection that could not be started" do
+          FakeBunny.stub_any_instance(:start, -> { raise Bunny::AuthenticationFailureError.new("user", "/", 6) }) do
+            assert_raises(Bunny::AuthenticationFailureError) { with_appender { nil } }
+          end
+
+          assert_equal [true], bunnies.map(&:closed?)
         end
 
         it "reports a broker too busy to open a channel as it is added, closing the connection" do
@@ -467,7 +547,7 @@ module Appender
             end
           end
 
-          expected = {"published" => [["parent"], [], ["child"]], "closed" => [false, false, false]}
+          expected = {"published" => [["parent"], [], ["child"]], "closed" => [false, true, false]}
 
           assert_equal expected, JSON.parse(output)
         end
@@ -651,7 +731,7 @@ module Appender
               connections_json
             end
 
-            expected = {"published" => [["one"], [], ["three"]], "closed" => [true, false, false]}
+            expected = {"published" => [["one"], [], ["three"]], "closed" => [true, true, false]}
 
             assert_equal expected, JSON.parse(output)
           end

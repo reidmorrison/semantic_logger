@@ -153,11 +153,19 @@ class FakeBunny
     self
   end
 
+  # Like Bunny::Session#recoverable_exceptions, the errors that the connection recovers from.
+  attr_writer :recoverable_exceptions
+
+  def recoverable_exceptions
+    @recoverable_exceptions ||= [StandardError]
+  end
+
   def start
     raise Bunny::TCPConnectionFailedForAllHosts if @refuse_connections
   end
 
-  def close
+  # Like Bunny::Session#close, which waits for RabbitMQ to answer unless await_response is false.
+  def close(*)
     @closed = true
   end
 

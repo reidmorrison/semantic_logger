@@ -130,12 +130,20 @@ module SemanticLogger
         forget_inherited
 
         uri       = Utils.parse_url(@url)
-        @server   = uri.host
+        # Without the brackets of an IPv6 address.
+        @server   = uri.hostname
         @port     = uri.port
         @protocol = uri.scheme.to_sym
 
         unless %i[udp tcp].include?(@protocol)
           raise(ArgumentError, "Invalid protocol value: #{@protocol}. Must be :udp or :tcp")
+        end
+
+        # Over TCP, which the gelf_options can choose too, connecting with such a port fails as though the server
+        # were down.
+        if notifier_options[:protocol] == GELF::Protocol::TCP && !(1..65_535).cover?(@port)
+          raise(ArgumentError, "Invalid port: #{@port.inspect}. Over TCP, the url must have a port from 1 to " \
+                               '65535, such as "tcp://localhost:12201"')
         end
 
         replaced = @notifier

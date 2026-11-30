@@ -88,6 +88,12 @@ module Metric
           assert_equal ["my_app.user/login:2|c"], packets
         end
 
+        it "raises ArgumentError for a port out of range" do
+          error = assert_raises(ArgumentError) { SemanticLogger::Metric::Statsd.new(url: "udp://127.0.0.1:99999") }
+
+          assert_includes error.message, "Invalid port: 99999"
+        end
+
         it "connects to an IPv6 address without its brackets" do
           hosts = []
           ::Statsd.stub(:new, lambda { |host, _port|

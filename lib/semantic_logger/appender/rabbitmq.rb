@@ -42,7 +42,9 @@ module SemanticLogger
       # TCPConnectionFailed when it cannot open the connection, whatever the reason, such as a name that does
       # not resolve. Once open, such as to a load balancer with no broker behind it, it raises the others when the
       # connection ends, or no answer arrives in time (Bunny::ClientTimeout is a Timeout::Error). With automatic
-      # recovery off, a connection that ends raises EmptyResponseError or NetworkFailure.
+      # recovery off, a connection that ends raises EmptyResponseError or NetworkFailure, and with threaded: false,
+      # NetworkErrorWrapper, which Bunny marks as private, though it raises it to its caller. A broker that is
+      # shutting down can raise ConnectionForced.
       #
       # Any other error is raised, such as refused credentials, a vhost that does not exist, a TLS failure, or a file
       # that cannot be read. By default, Bunny keeps the NotAllowedError of a refused vhost to itself, and opening the
@@ -50,7 +52,8 @@ module SemanticLogger
       # the connection when they refuse the credentials, which Bunny raises as a TCPConnectionFailed too.
       CONNECT_ERRORS = [
         Bunny::TCPConnectionFailed, Bunny::NetworkFailure, Bunny::ConnectionClosedError,
-        AMQ::Protocol::EmptyResponseError, Timeout::Error, EOFError,
+        Bunny::NetworkErrorWrapper, Bunny::ConnectionForced,
+        AMQ::Protocol::EmptyResponseError, Timeout::Error, IOError,
         Errno::ECONNRESET, Errno::ECONNABORTED, Errno::EPIPE, Errno::ETIMEDOUT
       ].freeze
 
@@ -236,7 +239,7 @@ module SemanticLogger
       # it had.
       def connect
         connection = Bunny.new(@rabbitmq_args)
-        connection.start
+        start_connection(connection)
         channel, closes = create_channel(connection)
         @connection     = connection
         @channel        = channel
@@ -244,6 +247,39 @@ module SemanticLogger
         @queue          = nil
         @pid            = ::Process.pid
         channel
+      end
+
+      # Starts the given new connection, with Bunny's recovery from network failures off until it has started.
+      # When Bunny fails to write as it starts a connection, such as to a load balancer with no broker behind it
+      # that resets it, it otherwise recovers on the calling thread, where it tries again for as long as RabbitMQ is
+      # down (with no recovery_attempts), so that the application could not start. It now raises instead. With
+      # several hosts, Bunny then does not try the next one, as it still does for one that it cannot connect to. The
+      # next write builds a new connection, for which Bunny puts the hosts in a random order by default.
+      #
+      # When starting it raises, closes it before raising, since Bunny leaves its socket open, such as when RabbitMQ
+      # refuses the credentials.
+      def start_connection(connection)
+        recoverable                       = connection.recoverable_exceptions
+        connection.recoverable_exceptions = []
+        connection.start
+      rescue StandardError
+        close_unstarted(connection)
+        raise
+      ensure
+        connection.recoverable_exceptions = recoverable
+      end
+
+      # Closes a connection that could not be started, without waiting for an answer, which nothing would read.
+      # Bunny first tells RabbitMQ, which raises when the TLS handshake failed, and leaves the socket open: then
+      # closes only the socket. Reports an error closing it, rather than raising it, as #close_unused does.
+      def close_unstarted(connection)
+        begin
+          connection.close(false)
+        rescue StandardError
+          connection.transport.close
+        end
+      rescue StandardError => e
+        logger.warn("Could not close the RabbitMQ connection that could not be started", e)
       end
 
       # Returns [Array(Bunny::Channel, Thread::Queue)] a new channel on the given connection, which has

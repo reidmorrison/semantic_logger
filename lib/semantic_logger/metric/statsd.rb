@@ -199,6 +199,11 @@ module SemanticLogger
         uri = Utils.parse_url(@url)
         raise('Statsd only supports udp. Example: "udp://localhost:8125"') if uri.scheme != "udp"
 
+        # Connecting with such a port fails as though the host did not resolve. Without one, the client uses its own.
+        unless uri.port.nil? || (1..65_535).cover?(uri.port)
+          raise(ArgumentError, "Invalid port: #{uri.port}. It must be from 1 to 65535.")
+        end
+
         # The host without the brackets of an IPv6 address.
         host      = uri.hostname
         path      = uri.path.chomp("/")
