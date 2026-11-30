@@ -481,8 +481,9 @@ only those logged in a signal trap that another thread has yet to write.
 For a fuller operational picture, including per-appender queues, use `SemanticLogger.stats`. It
 returns a Hash describing the main pipeline and every appender, handy for exporting Semantic Logger's
 own health to a monitoring system such as Prometheus or statsd. A metric appender added with
-`internal_metrics: true` sends the counts of the log entries processed, dropped, and failed for you
-(see [Internal metrics](metrics.html#internal-metrics)).
+`internal_metrics: true` sends the size and capacity of each queue of log entries, and the counts of
+the log entries processed, dropped, and failed, for you (see
+[Internal metrics](metrics.html#internal-metrics)).
 
 ~~~ruby
 SemanticLogger.stats

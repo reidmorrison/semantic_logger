@@ -148,6 +148,13 @@ module SemanticLogger
       nil
     end
 
+    # Returns [Hash|nil] how full this appender's own queue is now (see Appender::Async#queue_usage), or nil
+    # for an appender without one, or whose queue holds no log entries. Read for Semantic
+    # Logger's own metrics, as #queue_log_counts is.
+    def queue_usage
+      nil
+    end
+
     # The console stream this appender writes to, if any.
     # Returns one of :stdout, :stderr, or nil when not writing to a console stream.
     def console_stream

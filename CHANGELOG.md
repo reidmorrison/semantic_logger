@@ -75,7 +75,9 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   the name of an appender added with `async: true` or in batches, as `"<name>#2"` for a second one with
   the same name) and, for the entries dropped because a queue was full or discarded because they could
   not be written, `error.type` set to `"dropped"` or `"failed"`, as OpenTelemetry counts the log records
-  of its own processors. They are read from `SemanticLogger.stats` at each collection, only while a
+  of its own processors; and the up-down counters `semantic_logger.log.queue.size` and
+  `semantic_logger.log.queue.capacity` (left out for a queue without a limit), of each queue of log
+  entries, with the same `appender`. They are read from `SemanticLogger.stats` at each collection, only while a
   metric appender writes them, so logging pays nothing for them. Metric appenders without the option
   never see them.
 - `SemanticLogger.add_appender(metric: :summary)` writes the metrics of each interval (`interval:`,

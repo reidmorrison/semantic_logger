@@ -955,21 +955,37 @@ Metric appenders without it never see them, and logging pays nothing for them un
 SemanticLogger.add_appender(metric: :otlp, internal_metrics: true)
 ~~~
 
-There is one counter, named as OpenTelemetry names the counter of its own log processors:
+They are named as OpenTelemetry names the metrics of its own log processors, with the same types. The
+unit of each is `{log_record}`:
 
-| Name | Unit | Dimensions |
-|------|------|------------|
-| `semantic_logger.log.processed` | `{log_record}` | `appender`, and `error.type` for the entries not written |
+| Name | Type | Value | Dimensions |
+|------|------|-------|------------|
+| `semantic_logger.log.processed` | counter | The log entries that each queue finished with in the interval | `appender`, and `error.type` for the entries not written |
+| `semantic_logger.log.queue.size` | up-down counter | The log entries waiting on each queue, when the metrics are collected | `appender` |
+| `semantic_logger.log.queue.capacity` | up-down counter | The most log entries that each queue can hold, left out for a queue without a limit | `appender` |
 
-It counts the log entries that each queue finished with in the interval:
+The dimensions are:
 
 * `appender`: `"main"` for the main queue, otherwise the name of an appender with a queue of its
   own, added with `async: true` or in batches, as `"<name>#2"` for a second one with the same name.
 * `error.type`: `"dropped"` for the entries dropped because the queue was full, `"failed"` for
   those discarded because they could not be written. Absent for the entries written.
 
-They are read from [`SemanticLogger.stats`](operations.html#monitoring-the-background-thread) at
-each collection.
+The queue of a metric appender added with `async: true` holds metrics rather than log entries, so its
+size and capacity are left out.
+
+`:statsd` and `:new_relic` have no dimensions, so they write only the totals of all the queues, which
+do not show that one of them is full. The total size includes the queues without a limit, and the
+total capacity does not, so do not compare the two when there are any. To see how full each queue is,
+use a destination with dimensions, such as `:otlp`.
+
+Each process reports its own queues. `:otlp` tells them apart, by their `service.instance.id`, unless
+they share one that was set. With `:statsd` and `:signalfx`, the processes of a host, such as the
+workers of a web server, all send the same gauges, so their values cannot be told apart: with
+`:statsd`, the last one to send replaces the others. The values are those of
+[`SemanticLogger.stats`](operations.html#monitoring-the-background-thread), read at each collection.
+In synchronous mode, there is no main queue: its size is that of the entries logged in a signal trap
+that are still to be written, and it has no capacity.
 
 ## Write a custom metric appender
 
