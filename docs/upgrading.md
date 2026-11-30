@@ -70,7 +70,10 @@ v6 is a pre-release, `6.0.0.beta1`, which Bundler and RubyGems only install when
 gem "semantic_logger", "~> 6.0.0.beta1"
 ~~~
 
-In a Rails application, wait for a pre-release of `rails_semantic_logger` v6, see
+In a Rails application, wait for a pre-release of `rails_semantic_logger` v6. Until there is one, Bundler
+chooses `rails_semantic_logger` 5.3 with this pre-release, without an error, when the `Gemfile` gives
+`rails_semantic_logger` no version, or one that allows 5.3. The two are not supported together. To have
+Bundler fail instead, require `gem "rails_semantic_logger", "~> 5.4"`. See
 [Rails Semantic Logger](#rails-semantic-logger).
 
 These notes cover its metrics changes, and the removal of what v5

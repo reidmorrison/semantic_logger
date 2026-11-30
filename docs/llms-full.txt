@@ -81,6 +81,8 @@ search, filter, and build dashboards on those fields directly, no log parsing re
 > These pages describe v6, which is a pre-release. The commands below install the latest release, v5.
 > For v6, use `gem install semantic_logger --pre`, or `gem "semantic_logger", "~> 6.0.0.beta1"` in your
 > `Gemfile`, and see [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6).
+> In a Rails application, wait for a pre-release of `rails_semantic_logger` v6: its v5 releases do not
+> support Semantic Logger v6.
 > For v5, see [its documentation](https://github.com/reidmorrison/semantic_logger/tree/v5.4.0/docs).
 
 Install the gem:
@@ -8408,7 +8410,10 @@ v6 is a pre-release, `6.0.0.beta1`, which Bundler and RubyGems only install when
 gem "semantic_logger", "~> 6.0.0.beta1"
 ~~~
 
-In a Rails application, wait for a pre-release of `rails_semantic_logger` v6, see
+In a Rails application, wait for a pre-release of `rails_semantic_logger` v6. Until there is one, Bundler
+chooses `rails_semantic_logger` 5.3 with this pre-release, without an error, when the `Gemfile` gives
+`rails_semantic_logger` no version, or one that allows 5.3. The two are not supported together. To have
+Bundler fail instead, require `gem "rails_semantic_logger", "~> 5.4"`. See
 [Rails Semantic Logger](#rails-semantic-logger).
 
 These notes cover its metrics changes, and the removal of what v5
