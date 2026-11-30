@@ -291,6 +291,9 @@ module SemanticLogger
       #   metrics = capture_semantic_logger_metrics { Signup.new.call(user) }
       #   expect(metrics).to include(a_semantic_logger_metric(name: "users.signup", kind: :counter, value: 1))
       #
+      # Each `observe_metrics` block registered meanwhile is called once, after the supplied block, and
+      # the values it reports are captured too (see CaptureLogEvents#read_observers).
+      #
       # Pass a class to capture only the metric calls made through that class's logger. They then have
       # no scope (see SemanticLogger::Test::MetricEvent), the name of the logger that made each call,
       # which the metric calls captured without it have.
@@ -300,8 +303,13 @@ module SemanticLogger
         if klass
           allow(klass).to receive(:logger).and_return(logger)
           block.call
+          logger.read_observers
         else
-          stub_processor(logger, &block)
+          stub_processor(logger) do
+            block.call
+            # Still stubbed, so that what the blocks record or log otherwise is captured too.
+            logger.read_observers
+          end
         end
 
         logger.metric_events

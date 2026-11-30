@@ -197,6 +197,39 @@ RSpec.describe SemanticLogger::Test::RSpec do
       expect(metrics.map(&:name)).to eq(%w[users.signup users.signup.time users.signup.size])
     end
 
+    context "with an observe_metrics block" do
+      let(:metrics) do
+        size = 0
+        capture_semantic_logger_metrics do
+          SemanticLogger["Pool"].observe_metrics do |observed|
+            observed.gauge("pool.size", size)
+            SemanticLogger["Pool"].increment("pool.reads")
+          end
+          size = 5
+        end
+      end
+
+      it "captures what it reports, once the supplied block returns" do
+        expect(metrics).to include(a_semantic_logger_metric(name: "pool.size", kind: :gauge, value: 5, scope: "Pool"))
+      end
+
+      it "calls it once" do
+        expect(metrics.map(&:name)).to contain_exactly("pool.size", "pool.reads")
+      end
+
+      it "captures what it records otherwise" do
+        expect(metrics).to include(a_semantic_logger_metric(name: "pool.reads", kind: :counter, value: 1))
+      end
+    end
+
+    it "captures what the observe_metrics blocks of the supplied class report" do
+      metrics = capture_semantic_logger_metrics(RSpecMatcherSignup) do
+        RSpecMatcherSignup.logger.observe_metrics { |observed| observed.gauge("signups.waiting", 3) }
+      end
+
+      expect(metrics).to contain_exactly(a_semantic_logger_metric(name: "signups.waiting", value: 3))
+    end
+
     it "restores the original processor afterwards" do
       capture_semantic_logger_metrics { signup.call("free") }
 

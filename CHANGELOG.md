@@ -47,6 +47,15 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   on the internal logger, and `:new_relic` records the values of all its series as one pre-aggregated value. A
   custom metric appender is given points that answer `gauge?`, and should skip any kind of point that
   it does not know.
+- Every logger has `observe_metrics { |metrics| ... }`, which registers a block that reports the current
+  values of a component, such as a pool, once for each interval, while a metric appender is present.
+  It can report any number of values, with `metrics.gauge(name, value, unit:, dimensions:)`, and
+  `metrics.counter(name, total, unit:, dimensions:)`, which adds the increase of a running total since
+  the previous collection. It returns an object whose `remove` stops the calls. A block that raises, or
+  takes longer than a second, is reported once on the internal logger, and is never interrupted. When
+  it raises, none of what it reported in that call is recorded. A
+  forked child calls the blocks that its parent registered. The test helpers that capture metric calls
+  call the blocks registered meanwhile once, at the end, and capture what they report.
 - `SemanticLogger::Test::CaptureLogEvents` captures these metric calls in `metric_events`, as they are
   made, both when it stands in for a logger and for the processor, with their dimensions as they are
   recorded (String keys, Symbol values as Strings); an expected `dimensions:` is compared the same

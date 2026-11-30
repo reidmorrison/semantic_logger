@@ -29,15 +29,19 @@ module SemanticLogger
       #   metrics = semantic_logger_metrics { Signup.new.call(user) }
       #   assert_metric(metrics, name: "users.signup", kind: :counter, value: 1)
       #
+      # Each `observe_metrics` block registered meanwhile is called once, after the supplied block, and the
+      # values it reports are captured too (see CaptureLogEvents#read_observers).
+      #
       # Pass `klass:` to capture only the metric calls made through that class's logger. They then have
       # no scope (see SemanticLogger::Test::MetricEvent), the name of the logger that made each call,
       # which the metric calls captured without it have.
-      def semantic_logger_metrics(klass: nil, &)
+      def semantic_logger_metrics(klass: nil)
         logger = SemanticLogger::Test::CaptureLogEvents.new
-        if klass
-          klass.stub(:logger, logger, &)
-        else
-          SemanticLogger::Logger.stub(:processor, logger, &)
+        target = klass ? [klass, :logger] : [SemanticLogger::Logger, :processor]
+        target.first.stub(target.last, logger) do |stubbed|
+          yield(stubbed)
+          # Still stubbed, so that what the blocks record or log otherwise is captured too.
+          logger.read_observers
         end
         logger.metric_events
       end

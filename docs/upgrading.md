@@ -179,7 +179,8 @@ A negative `metric_amount`, deprecated in v5.3, is now dropped: the log entry is
 it, but its metric is not recorded, and the internal logger warns once per metric name. So is a
 negative amount given to `logger.increment`. Count what goes down as a metric of its own, such as
 `cart.items_removed`, or set a value that goes up and down with
-[`logger.gauge`](metrics.html#set-a-value-that-goes-up-and-down-gauge).
+[`logger.gauge`](metrics.html#set-a-value-that-goes-up-and-down-gauge), or
+[`logger.observe_metrics`](metrics.html#report-the-state-of-a-component-observe_metrics).
 
 #### A failed `measure_*` call adds `error.type` to its metric
 
