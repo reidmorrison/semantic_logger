@@ -335,6 +335,7 @@ module Metric
       end
 
       it "adds every observer added by several threads" do
+        observers # Created now, since each thread could otherwise create its own: `let` takes no lock.
         Array.new(10) { Thread.new { 20.times { add(&:itself) } } }.each(&:join)
 
         assert_equal 200, observers.instance_variable_get(:@observers).size
