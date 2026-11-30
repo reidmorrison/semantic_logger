@@ -107,7 +107,11 @@ module SemanticLogger
       # While already collecting, it does not start a new interval: the appender added is given the
       # snapshot of the current interval at its end, which holds what was recorded since it started,
       # before the appender was added.
+      #
+      # In a forked child that was not reopened, first discards what was inherited from the parent, as
+      # #record does, which would otherwise forget the thread that this starts.
       def start
+        renew_after_fork unless @pid == ::Process.pid
         restarted = false
         exclusively do
           restarted = !@collecting

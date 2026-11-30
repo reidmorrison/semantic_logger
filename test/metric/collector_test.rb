@@ -570,6 +570,19 @@ module Metric
             end
           end
 
+          it "keeps the thread it starts in a child that was not reopened, such as for its first appender" do
+            with_processor do
+              ::Process.stub(:pid, ::Process.pid + 1) do
+                collector.start
+                thread = collector.thread
+                collector.record(:counter, "in.child", 1)
+
+                assert_predicate thread, :alive?
+                assert_same thread, collector.thread
+              end
+            end
+          end
+
           it "discards them as it delivers too" do
             with_processor do
               collector.start
