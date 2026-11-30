@@ -492,7 +492,8 @@ Notes:
   counted in the record's `droppedAttributesCount`.
 * The resource takes `application:`, `host:`, `environment:`, and `resource_attributes:` given to the
   formatter over `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, which win over the appender's own
-  application, host, and environment. Each line holds the `process.pid` of the process that wrote it.
+  application, host, and environment. Each line holds the `process.pid` and the
+  `service.instance.id` of the process that wrote it.
 * The resource follows the appender's application, host, and environment as they change, such as
   when a framework sets `SemanticLogger.application` after the first line.
 * Hashes in the payload and named tags are flattened into dotted attribute names, as for `:otlp`;
@@ -1232,8 +1233,9 @@ SemanticLogger.add_appender(
 
 It is batched by default: each batch of entries is posted as one `ExportLogsServiceRequest` to
 `<url>/v1/logs`. Its resource is that of the [`metric: :otlp` appender](metrics.html#opentelemetry-otlp):
-`service.name`, `host.name`, `deployment.environment.name`, and the `process.pid` of the process that
-sends it, so that each forked worker reports its own. Each logger name in the batch is an
+`service.name`, `host.name`, `deployment.environment.name`, the `telemetry.sdk.*` attributes, and the
+`process.pid` and `service.instance.id` of the process that sends it, so that each forked worker
+reports its own, the same ones as with its metrics. Each logger name in the batch is an
 instrumentation scope of its own, such as `MyApp::Orders`, holding the records it logged.
 
 Each entry is a log record with the time it was logged, its level as the severity number and text,

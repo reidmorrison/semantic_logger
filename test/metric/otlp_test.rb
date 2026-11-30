@@ -322,7 +322,11 @@ module Metric
 
           assert_equal(
             {
+              "telemetry.sdk.name"          => {"stringValue" => "SemanticLogger"},
+              "telemetry.sdk.language"      => {"stringValue" => "ruby"},
+              "telemetry.sdk.version"       => {"stringValue" => SemanticLogger::VERSION},
               "process.pid"                 => {"intValue" => Process.pid.to_s},
+              "service.instance.id"         => {"stringValue" => SemanticLogger::Otlp::InstanceId.current},
               "service.name"                => {"stringValue" => "shop"},
               "host.name"                   => {"stringValue" => "web1"},
               "deployment.environment.name" => {"stringValue" => "production"}

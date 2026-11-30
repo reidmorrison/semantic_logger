@@ -127,8 +127,14 @@ module Appender
           resource = body([entry("A", :info, "hello")]).dig("resourceLogs", 0, "resource", "attributes")
           keys     = resource.map { |attribute| attribute["key"] }
 
-          assert_equal ["service.name", "host.name", "process.pid"], keys - ["deployment.environment.name"]
+          assert_equal(
+            ["telemetry.sdk.name", "telemetry.sdk.language", "telemetry.sdk.version", "service.name", "host.name",
+             "process.pid", "service.instance.id"],
+            keys - ["deployment.environment.name"]
+          )
           assert_includes resource, {"key" => "process.pid", "value" => {"intValue" => Process.pid.to_s}}
+          assert_includes resource, {"key"   => "service.instance.id",
+                                     "value" => {"stringValue" => SemanticLogger::Otlp::InstanceId.current}}
         end
 
         it "has one ScopeLogs for each logger name, in the order of the batch" do

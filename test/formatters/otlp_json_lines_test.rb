@@ -70,6 +70,11 @@ module SemanticLogger
           assert_equal "1.2", attributes["service.version"]
         end
 
+        it "has the service.instance.id of the process" do
+          assert_equal SemanticLogger::Otlp::InstanceId.current,
+                       resource(parse(formatter.call(log, appender)))["service.instance.id"]
+        end
+
         it "uses the global settings without an appender" do
           assert_equal SemanticLogger.host, resource(parse(formatter.call(log, nil)))["host.name"]
         end

@@ -209,7 +209,8 @@ its data.
 | `otel_metrics_exponential_histogram` | Histograms, as deltas: durations in seconds, and other values | `time`, `measure_*` given `metric:`, and `record` |
 
 Every row also has the resource of the process: `ServiceName`, and `ResourceAttributes` with
-`host.name`, `deployment.environment.name`, and `process.pid`.
+`host.name`, `deployment.environment.name`, `process.pid`, `service.instance.id`, and the
+`telemetry.sdk.*` attributes.
 
 ## In production
 

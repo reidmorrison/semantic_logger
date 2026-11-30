@@ -1,8 +1,13 @@
+# Loaded now rather than autoloaded, since a request can be written in a signal trap, where Ruby does
+# not allow a require.
+require "semantic_logger/otlp/instance_id"
+
 module SemanticLogger
   module Otlp
     # The resource of OTLP data: the attributes that say which process sent it, such as its service,
     # host, and environment, from the values given, the OpenTelemetry environment variables, and
-    # Semantic Logger's own settings, and the `process.pid` of the process that writes each request.
+    # Semantic Logger's own settings, those that say that Semantic Logger sent it (see SDK), and the
+    # `process.pid` and `service.instance.id` of the process that writes each request.
     #
     # It knows which of these wins over which, and which attribute each one is. Whoever writes OTLP data,
     # such as Exporter, or Formatters::OtlpJsonLines, decides which values it was given.
@@ -17,8 +22,16 @@ module SemanticLogger
         environment: "deployment.environment.name"
       }.freeze
 
-      # Returns [Hash<String, Object>] the attributes of the resource, other than `process.pid`, which is
-      # that of the process that writes each request, unless `attributes:` gave one (see
+      # The attributes of the telemetry SDK that records and sends the data, as OpenTelemetry names them.
+      # The name "opentelemetry" is reserved for its own SDKs.
+      SDK = {
+        "telemetry.sdk.name"     => "SemanticLogger",
+        "telemetry.sdk.language" => "ruby",
+        "telemetry.sdk.version"  => SemanticLogger::VERSION
+      }.freeze
+
+      # Returns [Hash<String, Object>] the attributes of the resource, other than the `process.pid` and
+      # `service.instance.id` of the process that writes each request, unless they were given (see
       # #process_attributes).
       attr_reader :attributes
 
@@ -39,14 +52,21 @@ module SemanticLogger
       #     More attributes, which replace all of the above with the same key.
       #
       #   logger: [SemanticLogger::Logger]
-      #     Warns about a `process.pid` in OTEL_RESOURCE_ATTRIBUTES, which it leaves out.
+      #     Warns about a `process.pid` in OTEL_RESOURCE_ATTRIBUTES, which it leaves out, and about a
+      #     `service.instance.id` that forked processes share (see #process_attributes).
+      #
+      #   pid: [Integer]
+      #     The process in which `attributes:` was given.
+      #     Default: this process
       #
       # Highest first: `attributes:`; `given:`, and OTEL_SERVICE_NAME; OTEL_RESOURCE_ATTRIBUTES; then
-      # `defaults:`. The environment has no deployment environment when none is given or defaulted.
-      def initialize(otel:, defaults:, given: {}, attributes: nil, logger: nil)
+      # `defaults:`, and SDK. The resource has no deployment environment when none is given or defaulted.
+      def initialize(otel:, defaults:, given: {}, attributes: nil, logger: nil, pid: ::Process.pid)
+        @logger        = logger
+        @pid           = pid
         given          = given.merge(application: given[:application] || otel.service_name)
         from_env       = otel.resource_attributes
-        resource       = named(defaults)
+        resource       = SDK.merge(named(defaults))
         if from_env.key?(PID_ATTRIBUTE)
           logger&.warn("Ignoring #{PID_ATTRIBUTE} in OTEL_RESOURCE_ATTRIBUTES: each process sends its own")
         end
@@ -57,14 +77,26 @@ module SemanticLogger
       end
 
       # Returns [Hash<String, Object>] the attributes of the resource of a request: #attributes, with the
-      # `process.pid` of the process that writes it, unless `attributes:` gave one, so that the data of
-      # each process, such as forked workers of the same application on the same host, are kept apart.
-      # Since every process of a deployment shares its environment, OTEL_RESOURCE_ATTRIBUTES cannot.
+      # `process.pid` and `service.instance.id` (see InstanceId) of the process that writes it, so that the
+      # data of each process, such as forked workers of the same application on the same host, are kept
+      # apart.
+      #
+      # A `process.pid` in `attributes:` is kept. Since every process of a deployment shares its
+      # environment, OTEL_RESOURCE_ATTRIBUTES cannot give one. A `service.instance.id` in either is kept,
+      # since a platform may identify each instance that way, such as a container by the name of its pod.
+      # A process forked since it was given warns about it once (see InstanceId.report_shared).
       def process_attributes
-        attributes.merge(PID_ATTRIBUTE => ::Process.pid) { |_key, given, _pid| given }
+        InstanceId.report_shared(@logger) if attributes[InstanceId::ATTRIBUTE] && forked?
+        attributes.merge(PID_ATTRIBUTE => ::Process.pid, InstanceId::ATTRIBUTE => InstanceId.current) do |_, given, _|
+          given
+        end
       end
 
       private
+
+      # Whether this process was forked since the attributes were given, other than by Process.daemon,
+      # which leaves no other process to share them with.
+      def forked? = @pid != ::Process.pid && !CoreExt::Process.daemon?
 
       # Returns [Hash<String, Object>] the attributes of the values that are not nil, by their names.
       def named(values)
