@@ -179,6 +179,11 @@ module SemanticLogger
           assert_equal [[], [aside]], flushed, "the flush should write the entries, then flush them"
         end
 
+        it "returns true from a flush and a close, as the asynchronous processor does" do
+          assert_same true, processor.flush
+          assert_same true, processor.close
+        end
+
         it "has a flush flush again once entries were logged aside as it flushed, at most FLUSHES times" do
           sync    = processor
           flushes = 0

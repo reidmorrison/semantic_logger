@@ -180,6 +180,7 @@ module SemanticLogger
     end
 
     # Flush every appender. An appender that fails is reported, and the others are still flushed.
+    # Returns true, as the worker thread of a queue processor replies once a flush has run.
     #
     # While the process exits, an appender that is skipped (see #process_exiting=) is first reported,
     # with the number of log messages it has not been given since it was last reported, then flushed
@@ -195,10 +196,11 @@ module SemanticLogger
         logger.error "Failed to flush appender: #{appender.name}", e
       end
       logger.trace "All appenders flushed"
+      true
     end
 
     # Flush and close every appender, then remove those closed. An appender that fails is reported,
-    # and the others are still closed.
+    # and the others are still closed. Returns true, as for #flush.
     #
     # A stack overflow is raised at once, as #log raises it, since the thread must not carry on: on
     # macOS a second stack overflow on the same thread crashes Ruby. The appenders already closed are
@@ -217,6 +219,7 @@ module SemanticLogger
         logger.error "Failed to close appender: #{appender.name}", e
       end
       logger.trace "All appenders closed and removed from appender list"
+      true
     ensure
       # Delete appenders outside the #each above which prevents changes during iteration.
       closed_appenders&.each { |appender| delete(appender) }

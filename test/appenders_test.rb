@@ -199,6 +199,14 @@ class AppendersTest < Minitest::Test
     end
 
     describe "#close" do
+      it "returns true once every appender was asked to close, when the internal logger writes no traces" do
+        capture_logger.level = :warn
+        appenders << SemanticLogger::Test::CaptureLogEvents.new
+
+        assert_same true, appenders.close
+        assert_empty appenders
+      end
+
       it "closes appenders" do
         appenders.add(file_name: "test.log")
 
@@ -314,6 +322,13 @@ class AppendersTest < Minitest::Test
         appenders.flush
 
         assert(capture_logger.events.any? { |it| it.message.include?("Failed to flush appender") })
+      end
+
+      it "returns true once every appender was asked to flush, when the internal logger writes no traces" do
+        capture_logger.level = :warn
+        appenders << RaisingFlushAppender.new
+
+        assert_same true, appenders.flush
       end
     end
 
