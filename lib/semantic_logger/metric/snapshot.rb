@@ -33,21 +33,23 @@ module SemanticLogger
         # scope:      Name of the logger that recorded it, a frozen String, as the instrumentation scope
         #             (the meter) of an OpenTelemetry metric is; nil for Semantic Logger's own metrics, and
         #             once the scopes of a snapshot are merged (see Snapshot#without_scopes).
-        # kind:       :counter or :histogram. A later version may add others, such as :gauge, so a metric
-        #             appender checks for each kind that it writes, and skips any other.
+        # kind:       :counter, :histogram, or :gauge. A later version may add others, so a metric appender
+        #             checks for each kind that it writes, and skips any other.
         # name:       Name of the metric.
         # unit:       Unit of the values, such as "s" or "By", or nil.
         # dimensions: Frozen Hash of the dimensions of the series, empty when it has none. From the
         #             Aggregator, normalized: frozen String keys, Symbol and non-scalar values as
         #             Strings (see Aggregator).
         # value:      For a counter the sum of its amounts (Integer while every amount was an Integer,
-        #             otherwise a Float); for a histogram a frozen ExponentialHistogram.
+        #             otherwise a Float); for a histogram a frozen ExponentialHistogram; for a gauge the
+        #             value last set, an Integer or a Float.
         # internal:   Whether it is one of Semantic Logger's own metrics.
-        attr_reader :scope, :kind, :name, :unit, :dimensions, :value, :internal
+        # time:       For a gauge, when its value was set; otherwise nil.
+        attr_reader :scope, :kind, :name, :unit, :dimensions, :value, :internal, :time
 
         # Freezes the value, and takes a frozen copy of the dimensions unless already frozen. An internal
         # point has no scope.
-        def initialize(kind:, name:, value:, unit: nil, dimensions: nil, internal: false, scope: nil)
+        def initialize(kind:, name:, value:, unit: nil, dimensions: nil, internal: false, scope: nil, time: nil)
           @scope      = internal || scope.nil? ? nil : Aggregator.frozen(scope)
           @kind       = kind
           @name       = name
@@ -55,6 +57,7 @@ module SemanticLogger
           @dimensions = dimensions.nil? || dimensions.empty? ? EMPTY_DIMENSIONS : frozen(dimensions)
           @value      = value.freeze
           @internal   = internal ? true : false
+          @time       = time
           freeze
         end
 
@@ -89,25 +92,23 @@ module SemanticLogger
         # Returns a new point for the same series without its scope, or itself when it has none (see
         # Snapshot#without_scopes).
         def without_scope
-          return self if @scope.nil?
-
-          Point.new(kind: @kind, name: @name, unit: @unit, dimensions: @dimensions, value: @value, internal: @internal)
+          @scope.nil? ? self : with(scope: nil)
         end
 
         # Returns a new point for the same series, holding the values of this point and of `later`:
-        # counter sums are added, histograms merged into a copy of this one, and for any other kind the
-        # value of `later` is kept.
+        # counter sums are added, and histograms merged into a copy of this one. Of two gauges, returns the
+        # one set last, or `later` when both were set at the same time, and of any other kind, `later`.
         def merge(later)
-          value =
-            if counter?
-              @value + later.value
-            elsif histogram?
-              @value.dup.merge(later.value)
-            else
-              later.value
-            end
-          Point.new(kind: @kind, name: @name, unit: @unit, dimensions: @dimensions, value: value, internal: @internal,
-                    scope: @scope)
+          case @kind
+          when :counter
+            with(value: @value + later.value)
+          when :histogram
+            with(value: @value.dup.merge(later.value))
+          when :gauge
+            set_after?(later) ? self : later
+          else
+            later
+          end
         end
 
         # Returns a new point for the series whose dimensions are these with the value of each dimension
@@ -132,8 +133,7 @@ module SemanticLogger
           end
           return self unless redacted
 
-          Point.new(kind: @kind, name: @name, unit: @unit, dimensions: Aggregator.normalize_dimensions(redacted),
-                    value: @value, internal: @internal, scope: @scope)
+          with(dimensions: Aggregator.normalize_dimensions(redacted))
         end
 
         def inspect
@@ -142,6 +142,16 @@ module SemanticLogger
         end
 
         private
+
+        # Returns a new point like this one, with the given attributes instead.
+        def with(**changes)
+          Point.new(kind: @kind, name: @name, unit: @unit, dimensions: @dimensions, value: @value,
+                    internal: @internal, scope: @scope, time: @time, **changes)
+        end
+
+        # Whether this gauge was set after the other one. One without a time, such as of a point built
+        # otherwise, was not.
+        def set_after?(other) = !@time.nil? && !other.time.nil? && @time > other.time
 
         def frozen(dimensions)
           dimensions.frozen? ? dimensions : dimensions.dup.freeze
@@ -220,11 +230,12 @@ module SemanticLogger
       end
 
       # Returns [Hash] for each key that the block gives for a point, such as its name, the kind, unit and
-      # value of its points merged: the sum of their counter values, or one histogram merging theirs, and for
-      # any other kind the value of the last of them. The
-      # first point of a key gives it its kind and unit: a point of the same key with another kind or unit,
-      # possible only once snapshots of several intervals are merged, is left out, as the Aggregator leaves
-      # out a record of a name with another kind or unit within one interval.
+      # value of its points merged: the sum of their counter values, one histogram merging theirs, an
+      # Array of the value of each gauge, since only the destination can tell how to combine them, or for
+      # any other kind the value of the last point. The first point of a key gives it its kind and unit: a
+      # point of the same key with another kind or unit, possible only once snapshots of several intervals
+      # are merged, is left out, as the Aggregator leaves out a record of a name with another kind or unit
+      # within one interval.
       #
       # For a destination that keys its metrics by less than the identity of a series (see Point#identity).
       # A histogram is copied once, when a second point merges into it, so that the points are not
@@ -235,7 +246,7 @@ module SemanticLogger
           key    = yield(point)
           metric = merged[key]
           if metric.nil?
-            merged[key] = [point.kind, point.unit, point.value]
+            merged[key] = [point.kind, point.unit, point.gauge? ? [point.value] : point.value]
           elsif metric[0] == point.kind && metric[1] == point.unit
             metric[2] = merged_value(metric[2], point)
           end
@@ -339,10 +350,16 @@ module SemanticLogger
 
       # The value merged so far for a key of #merged_by, with that of the point.
       def merged_value(value, point)
-        return value + point.value if point.counter?
-        return point.value unless point.histogram?
-
-        (value.frozen? ? value.dup : value).merge(point.value)
+        case point.kind
+        when :counter
+          value + point.value
+        when :histogram
+          (value.frozen? ? value.dup : value).merge(point.value)
+        when :gauge
+          value << point.value
+        else
+          point.value
+        end
       end
 
       def add_counts(counts, more)

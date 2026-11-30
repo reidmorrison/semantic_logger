@@ -246,6 +246,19 @@ module Metric
           assert_in_delta 12.5, calls.first[2][:sum_of_squares]
         end
 
+        it "records the values of the series of a gauge as one pre-aggregated value" do
+          points = [3, -1.0].map do |value|
+            SemanticLogger::Metric::Snapshot::Point.new(
+              kind: :gauge, name: "queue.size", value: value, dimensions: {id: value}
+            )
+          end
+
+          assert_equal(
+            [[:record_metric, "Custom/queue.size", {count: 2, total: 2.0, min: -1.0, max: 3.0, sum_of_squares: 10.0}]],
+            agent_calls { appender.write_metrics(snapshot_of(*points)) }
+          )
+        end
+
         it "records nothing for a kind that it does not know" do
           other = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
 

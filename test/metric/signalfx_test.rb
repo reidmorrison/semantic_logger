@@ -47,6 +47,27 @@ module Metric
         {"metric" => metric, "value" => value, "dimensions" => dimensions.merge(defaults), "timestamp" => timestamp}
       end
 
+      it "sends each series of a gauge as a gauge, in the unit it was set in" do
+        data = body(
+          snapshot(
+            [:gauge, "queue.latency", 2, {unit: "s", dimensions: {queue: "mail"}}],
+            [:gauge, "queue.latency", -1.5, {unit: "s", dimensions: {queue: "reports"}}],
+            [:gauge, "Import/rows", 7]
+          )
+        )
+
+        assert_equal(
+          {
+            "gauge" => [
+              datapoint("queue.latency", 2, "queue" => "mail"),
+              datapoint("queue.latency", -1.5, "queue" => "reports"),
+              datapoint("Application.gauge", 7, "class" => "Import", "action" => "rows")
+            ]
+          },
+          data
+        )
+      end
+
       it "sends nothing for a kind that it does not know" do
         other    = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
         known    = snapshot([:counter, "jobs", 1])

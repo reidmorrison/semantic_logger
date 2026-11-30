@@ -20,11 +20,19 @@ module SemanticLogger
     # its percentiles). A bucket with a count of 1 has no sample rate. Durations, recorded in seconds,
     # are sent in milliseconds, as StatsD timers are; any other histogram is sent in its own unit.
     #
+    # Gauges: one gauge packet, `name:value|g`, in the unit it was set in. One that has more than one
+    # series is left out, with a warning on the internal logger once per name, since sending the value
+    # of one series, or their sum, as that of the gauge would be misleading. It warns about at most
+    # WARNINGS_LIMIT names.
+    #
     # statsd-ruby has no tags, so the series of a metric name that differ only by their dimensions are
     # added together (counters) or merged (histograms), and the name is sent once per interval. A line
     # break, or a character that is not ASCII, in a name is sent as "_".
     class Statsd < Subscriber
       include Snapshots
+
+      # Most gauge names that it warns about, each once.
+      WARNINGS_LIMIT = 1000
 
       # Builds and sends the lines of StatsD packets, as many in each UDP datagram as fit in DATAGRAM_SIZE
       # bytes, with the namespace of the Statsd client it sends them with.
@@ -62,6 +70,15 @@ module SemanticLogger
           add("#{stat(name)}:#{number(value)}|ms#{"|@#{rate(count)}" unless count == 1}")
         end
 
+        # Adds a gauge packet: `name:value|g`. StatsD takes a value with a sign as a change to the gauge, so a
+        # negative one follows a packet that sets the gauge to zero, in the same datagram, since datagrams
+        # may be lost, or arrive out of order.
+        def gauge(name, value)
+          line = "#{stat(name)}:#{exact(value)}|g"
+          line = "#{stat(name)}:0|g\n#{line}" if value.negative?
+          add(line)
+        end
+
         private
 
         # Sends the line in the datagram being filled, sending that datagram first when the line does not fit.
@@ -96,6 +113,18 @@ module SemanticLogger
           digits = SIGNIFICANT_DIGITS - 1 - Math.log10(value.abs).floor
           text   = format("%.*f", digits.clamp(0, nil), value.round(digits))
           text.include?(".") ? text.sub(/\.?0+\z/, "") : text
+        end
+
+        # The finite value in full, in fixed-point notation, since StatsD servers do not all read an exponent.
+        # Without a sign for zero, which a negative zero has.
+        def exact(value)
+          return "0" if value.zero?
+
+          text = value.to_s
+          return text unless text.include?("e")
+          return value.to_i.to_s if value.abs >= 1
+
+          format("%.#{Float::DIG - Math.log10(value.abs).floor}f", value).sub(/\.?0+\z/, "")
         end
 
         # The sample rate for `count` timings: 1 / count with RATE_DIGITS significant digits, rounded down, and lowered
@@ -144,6 +173,7 @@ module SemanticLogger
       def initialize(url: "udp://localhost:8125", **args, &)
         @url        = url
         @remainders = {}
+        @warned     = {}
         super(**args, &)
         begin
           reopen
@@ -162,9 +192,8 @@ module SemanticLogger
       end
 
       # Sends the counters and histograms of the snapshot, those of a metric name, whatever their dimensions,
-      # together (see Snapshot#merged_by), and nothing for any other kind. Sends the last
-      # datagram only once every packet is in one, so that
-      # a failure sends none of the rest.
+      # together (see Snapshot#merged_by), its gauges (see #send_gauge), and nothing for any other kind.
+      # Sends the last datagram only once every packet is in one, so that a failure sends none of the rest.
       #
       # Carries the fraction left over by rounding each counter to its next interval once the snapshot is
       # sent, forgetting those of the names it does not hold, so that they cannot grow without bound. When
@@ -180,6 +209,8 @@ module SemanticLogger
             send_counter(datagrams, name, value, remainders)
           when :histogram
             send_histogram(datagrams, name, unit, value)
+          when :gauge
+            send_gauge(datagrams, name, value)
           end
         end
         datagrams.flush
@@ -245,6 +276,18 @@ module SemanticLogger
           value = (lower + ((upper - lower) / 2.0)) * scale
           datagrams.timer(name, value, count) if value.finite?
         end
+      end
+
+      # A single gauge packet, or none when the gauge has more than one series, each with its own value.
+      def send_gauge(datagrams, name, values)
+        return datagrams.gauge(name, values.first) if values.one?
+        return if @warned.key?(name) || @warned.size >= WARNINGS_LIMIT
+
+        @warned[name] = true
+        logger.warn(
+          "Left out the gauge #{name.inspect}: it has more than one series, and StatsD has no dimensions to tell " \
+          "them apart. Further intervals of it with more than one series are left out without a warning."
+        )
       end
 
       # In a forked child, forgets the fractions of the counters left over in the parent, which carries them

@@ -144,7 +144,7 @@ module SemanticLogger
       end
     end
 
-    # Metrics: increment, time, and record.
+    # Metrics: increment, time, record, and gauge.
     #
     # They do not depend on the log level, and log nothing. Once a metric appender is present, such as
     # `SemanticLogger.add_appender(metric: :statsd)`, each call is aggregated on the calling thread, and
@@ -280,6 +280,31 @@ module SemanticLogger
     # Returns [true|false] whether it was recorded: false without a metric appender, or when dropped.
     def record(name, value, unit: nil, dimensions: nil)
       record_metric(:histogram, name, value, unit: unit, dimensions: dimensions)
+    end
+
+    # Sets the gauge `name` to `value`, such as a temperature, or how much of a job is left, whose values
+    # must not be added together.
+    #
+    #   logger.gauge("import.rows_left", rows.size)
+    #   logger.gauge("room.temperature", 21.5, unit: "Cel", dimensions: {room: "server"})
+    #
+    # The metric appenders write the value last set in each interval, and nothing for an interval in
+    # which it is not set.
+    #
+    # Parameters:
+    #   name [String|Symbol]
+    #     Name of the gauge.
+    #   value [Numeric]
+    #     Value to set it to. May be negative.
+    #   unit [String]
+    #     Unit of the value, in the notation of OpenTelemetry (UCUM), such as "Cel" or "By". Part of the
+    #     identity of the series, as for #record.
+    #   dimensions [Hash]
+    #     Dimensions of the series to set.
+    #
+    # Returns [true|false] whether it was recorded: false without a metric appender, or when dropped.
+    def gauge(name, value, unit: nil, dimensions: nil)
+      record_metric(:gauge, name, value, unit: unit, dimensions: dimensions)
     end
 
     # Log a thread backtrace
@@ -479,7 +504,7 @@ module SemanticLogger
     # replaces the exception of its block: when the processor raises, such as a stand-in for it in a
     # test, the failure is reported once for the metric name (see Metric::Collector#report_failure).
     #
-    # kind: :counter or :histogram.
+    # kind: :counter, :histogram, or :gauge.
     #
     # Returns [true|false] whether it was recorded.
     def record_metric(kind, name, value, unit:, dimensions:)

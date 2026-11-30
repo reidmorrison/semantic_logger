@@ -34,6 +34,47 @@ module Metric
           refute_predicate point, :histogram?
         end
 
+        it "merges gauges into the one set last, whatever their order" do
+          first  = new_point(kind: :gauge, name: "queue.size", value: 5, time: Time.at(10))
+          second = new_point(kind: :gauge, name: "queue.size", value: 3, time: Time.at(20))
+
+          assert_same second, first.merge(second)
+          assert_same second, second.merge(first)
+        end
+
+        it "merges gauges set at the same time, or without a time, into the later one" do
+          [nil, Time.at(10)].each do |time|
+            first  = new_point(kind: :gauge, name: "queue.size", value: 5, time: time)
+            second = new_point(kind: :gauge, name: "queue.size", value: 3, time: time)
+
+            assert_same second, first.merge(second)
+          end
+        end
+
+        it "keeps the time of a gauge without its scope" do
+          point = new_point(kind: :gauge, name: "queue.size", value: 5, time: Time.at(10), scope: "Jobs").without_scope
+
+          assert_nil point.scope
+          assert_equal Time.at(10), point.time
+        end
+
+        it "gives the value of each gauge, without adding them, or changing the points" do
+          points = [1, 2].map { |id| new_point(kind: :gauge, name: "size", value: id, dimensions: {id: id}) }
+          merged = snapshot(0, 60, *points).merged_by(&:name)
+
+          assert_equal({"size" => [:gauge, nil, [1, 2]]}, merged)
+          assert_equal([1, 2], points.map(&:value))
+        end
+
+        it "keeps the gauge set last when merging the scopes of a snapshot" do
+          points = [
+            new_point(kind: :gauge, name: "size", value: 1, time: Time.at(20), scope: "A"),
+            new_point(kind: :gauge, name: "size", value: 2, time: Time.at(10), scope: "B")
+          ]
+
+          assert_equal([1], snapshot(0, 60, *points).without_scopes.map(&:value))
+        end
+
         it "keeps the later value of a kind that it does not know" do
           first  = new_point(kind: :other, name: "other", value: "first")
           second = new_point(kind: :other, name: "other", value: "second")

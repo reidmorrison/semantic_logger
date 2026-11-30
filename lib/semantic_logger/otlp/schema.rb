@@ -70,9 +70,11 @@ module SemanticLogger
           name:                 [1, :string],
           description:          [2, :string],
           unit:                 [3, :string],
+          gauge:                [5, :Gauge],
           sum:                  [7, :Sum],
           exponentialHistogram: [10, :ExponentialHistogram]
         },
+        Gauge:                         {dataPoints: [1, :NumberDataPoint, :repeated]},
         Sum:                           {
           dataPoints:             [1, :NumberDataPoint, :repeated],
           aggregationTemporality: [2, :enum],

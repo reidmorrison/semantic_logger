@@ -544,6 +544,37 @@ module Metric
           assert_equal({"{job}" => %w[1], "s" => %w[2 3]}, by_unit)
         end
 
+        it "sends a gauge as a Gauge, with the time that each value was set" do
+          set      = start_time + 10
+          snapshot = built(
+            point(:gauge, "queue.size", -5, unit: "{item}", dimensions: {"queue" => "a"}, time: set),
+            point(:gauge, "queue.size", 1.5, unit: "{item}")
+          )
+
+          assert_equal(
+            [
+              {
+                "name"  => "queue.size",
+                "unit"  => "{item}",
+                "gauge" => {
+                  "dataPoints" => [
+                    {
+                      "timeUnixNano" => (set.to_r * 1_000_000_000).to_i.to_s,
+                      "attributes"   => [{"key" => "queue", "value" => {"stringValue" => "a"}}],
+                      "asInt"        => "-5"
+                    },
+                    {"timeUnixNano" => (end_time.to_r * 1_000_000_000).to_i.to_s, "asDouble" => 1.5}
+                  ]
+                }
+              }
+            ],
+            metrics(snapshot)
+          )
+          request = SemanticLogger::Metric::Otlp::Encoder.request(snapshot, {})
+
+          assert SemanticLogger::Otlp::Protobuf.encode(request, :ExportMetricsServiceRequest)
+        end
+
         it "leaves out a kind that it does not know" do
           snapshot = built(point(:other, "other", 1), point(:counter, "jobs", 1))
 

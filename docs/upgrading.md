@@ -178,7 +178,8 @@ replaced. See [Metric dimensions](security.html#metric-dimensions).
 A negative `metric_amount`, deprecated in v5.3, is now dropped: the log entry is still written with
 it, but its metric is not recorded, and the internal logger warns once per metric name. So is a
 negative amount given to `logger.increment`. Count what goes down as a metric of its own, such as
-`cart.items_removed`. v6.0 has no gauge for a value that goes up and down.
+`cart.items_removed`, or set a value that goes up and down with
+[`logger.gauge`](metrics.html#set-a-value-that-goes-up-and-down-gauge).
 
 #### A failed `measure_*` call adds `error.type` to its metric
 
@@ -193,7 +194,7 @@ no longer counts the failures. The log entry keeps its own dimensions.
 
 A metric subscriber of your own that implements `#log`, as in v5, is a log appender in v6: it still
 receives the log entries that pass its level and filters, so its metrics still follow the log level,
-and it is never given the metrics of `increment`, `time`, and `record`. To receive every metric,
+and it is never given the metrics of `increment`, `time`, `record`, and `gauge`. To receive every metric,
 include `SemanticLogger::Metric::Snapshots` and implement `write_metrics(snapshot)` instead. See
 [Write a custom metric appender](metrics.html#write-a-custom-metric-appender).
 
@@ -816,9 +817,8 @@ logger.info(message: "Item removed", metric: "cart/items", metric_amount: -1)
 logger.info(message: "Item removed", metric: "cart/items_removed")
 ~~~
 
-To record a value that goes up and down, such as the number of items in a cart, a `gauge` is planned
-for the metrics API of v6. (It is not in v6.0; see
-[Negative metric amounts are dropped](#negative-metric-amounts-are-dropped).)
+To record a value that goes up and down, such as the number of items left to import, v6 has
+[`logger.gauge`](metrics.html#set-a-value-that-goes-up-and-down-gauge).
 
 #### Choose where Loki writes `pid` and `thread`
 

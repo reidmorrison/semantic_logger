@@ -10,7 +10,9 @@ end
 # Records the metrics of each interval as New Relic custom metrics, through the agent's metric API:
 #   - a counter with increment_metric, by the sum of its amounts;
 #   - a histogram with record_metric, as one pre-aggregated value: its count, total, min, max, and
-#     sum of squares. Durations are in seconds, as New Relic expects.
+#     sum of squares. Durations are in seconds, as New Relic expects;
+#   - a gauge with record_metric, as one pre-aggregated value, as if the value of each of its series
+#     had been recorded in a histogram.
 #
 # New Relic metric names have no dimensions, so the series of a metric with dimensions are merged,
 # and recorded under its name alone, once per interval.
@@ -64,6 +66,8 @@ module SemanticLogger
             increment(name, value)
           when :histogram
             record(name, value) unless value.empty?
+          when :gauge
+            record_gauge(name, value)
           end
         end
         true
@@ -107,6 +111,21 @@ module SemanticLogger
         ::NewRelic::Agent.record_metric(
           name,
           {count: histogram.count, total: total, min: histogram.min, max: histogram.max, sum_of_squares: sum_of_squares}
+        )
+      end
+
+      # Records the value of each series of the gauge as one pre-aggregated value, its sum of squares
+      # limited as that of a histogram is.
+      def record_gauge(name, values)
+        values = values.map(&:to_f)
+        total  = values.sum
+        return not_finite(name) unless total.finite?
+
+        sum_of_squares = values.sum { |value| value * value }
+        sum_of_squares = Float::MAX unless sum_of_squares.finite?
+        ::NewRelic::Agent.record_metric(
+          name,
+          {count: values.size, total: total, min: values.min, max: values.max, sum_of_squares: sum_of_squares}
         )
       end
 

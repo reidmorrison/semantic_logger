@@ -25,7 +25,7 @@ module SemanticLogger
     #     log_semantic_logger_event(level: :info, message: "User enabled")
     #   )
     #
-    # Likewise for metric calls (`increment`, `time`, and `record`):
+    # Likewise for metric calls (`increment`, `time`, `record`, and `gauge`):
     #
     #   metrics = capture_semantic_logger_metrics { Signup.new.call(user) }
     #   expect(metrics).to include(a_semantic_logger_metric(name: "users.signup", kind: :counter, value: 1))
@@ -284,7 +284,7 @@ module SemanticLogger
       end
 
       # Returns [Array<SemanticLogger::Test::MetricEvent>] the metric calls
-      # (`increment`, `time`, and `record`) captured whilst running the supplied
+      # (`increment`, `time`, `record`, and `gauge`) captured whilst running the supplied
       # block, as they were made, before they are aggregated, whether or not a
       # metric appender is present.
       #

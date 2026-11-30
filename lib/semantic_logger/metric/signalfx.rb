@@ -14,6 +14,9 @@ module SemanticLogger
     #
     # Each counter series is sent as a `counter` datapoint holding what was added to it in the interval.
     #
+    # Each gauge series is sent as a `gauge` datapoint holding the value last set in the interval, in the
+    # unit it was set in.
+    #
     # SignalFx takes no exponential histograms in this API, so each histogram series is sent as:
     #   <name>        gauge    the mean
     #   <name>.count  counter  the number of values recorded in the interval
@@ -43,7 +46,7 @@ module SemanticLogger
     # "Application". For example a counter "Common/User/authorize" is sent as the counter
     # "Application.counter", with the dimensions `class: "Common::User", action: "authorize"`; a histogram
     # of that name as "Application.counter" (the count), "Application.average" (the mean), and
-    # "Application.sum", "Application.min", ... "Application.p99".
+    # "Application.sum", "Application.min", ... "Application.p99"; and a gauge as "Application.gauge".
     #
     # Counters with the same name and dimensions are added together, so a counter named as one of the
     # names that a histogram is sent as, such as a counter "latency.count" and a histogram "latency", is
@@ -244,8 +247,8 @@ module SemanticLogger
 
       private
 
-      # Returns [Datapoints] the datapoints of the snapshot. Its counters are added to the datapoints as
-      # they come; its histograms are merged by the name and dimensions that they are sent with first.
+      # Returns [Datapoints] the datapoints of the snapshot. Its counters and gauges are added to the
+      # datapoints as they come; its histograms are merged by the name and dimensions that they are sent with first.
       def datapoints(snapshot)
         datapoints = Datapoints.new(snapshot.end_time)
         histograms = {}
@@ -257,6 +260,8 @@ module SemanticLogger
             datapoints.counter(class_action ? "#{name}.counter" : name, point.value, dimensions)
           elsif point.histogram?
             add_to_histograms(histograms, point, [name, dimensions, class_action])
+          elsif point.gauge?
+            datapoints.gauge(class_action ? "#{name}.gauge" : name, point.value, dimensions)
           end
         end
         histograms.each_pair { |series, (unit, histogram)| add_histogram(datapoints, series, unit, histogram) }

@@ -39,6 +39,14 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   Like log calls they never raise: a negative counter amount, a value that is NaN, Infinite, or not a
   Numeric, or a name that is not a String or Symbol, is dropped, with a warning on the internal logger
   once per metric name, as is a call that fails as it is recorded.
+- Every logger has `gauge(name, value, unit: nil, dimensions: nil)`, for a value that goes up and down.
+  Each metric appender writes the value last set in each interval, once, and nothing for an interval in
+  which it was not set. `metric: :otlp` sends a gauge, with the time that it was set, `:signalfx` a
+  `gauge` datapoint, and `:summary` its `value`. The other two have no dimensions: `:statsd` sends a gauge
+  packet, but leaves out a gauge with more than one series, with a warning on the internal logger once
+  per name, and `:new_relic` records the values of all its series as one pre-aggregated value. A
+  custom metric appender is given points that answer `gauge?`, and should skip any kind of point that
+  it does not know.
 - `SemanticLogger::Test::CaptureLogEvents` captures these metric calls in `metric_events`, as they are
   made, both when it stands in for a logger and for the processor, with their dimensions as they are
   recorded (String keys, Symbol values as Strings); an expected `dimensions:` is compared the same

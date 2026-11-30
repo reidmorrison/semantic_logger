@@ -504,6 +504,52 @@ module Metric
         end
       end
 
+      describe "gauges" do
+        def gauge(name, value, **args)
+          SemanticLogger::Metric::Snapshot::Point.new(kind: :gauge, name: name, value: value, **args)
+        end
+
+        it "are sent in full, without an exponent, in the unit they were set in" do
+          values = [5, 12_345_678.25, 0.00001234, 1.5e20, 10**20, 0, -0.0]
+          points = values.each_with_index.map { |value, index| gauge("g#{index}", value, unit: "s") }
+          appender.write_metrics(snapshot(*points))
+
+          assert_equal(
+            %w[g0:5|g g1:12345678.25|g g2:0.00001234|g g3:150000000000000000000|g g4:100000000000000000000|g
+               g5:0|g g6:0|g],
+            packets
+          )
+        end
+
+        it "set a negative value after zero, in the same datagram" do
+          appender.write_metrics(snapshot(*Array.new(200) { |i| gauge("gauge.number.#{i}", -i - 1) }))
+          sent = datagrams
+
+          assert_operator sent.size, :>, 1
+          sent.each do |datagram|
+            lines = datagram.split("\n")
+
+            assert_predicate lines.size, :even?
+            lines.each_slice(2) do |zero, negative|
+              assert_equal "#{negative.split(':').first}:0|g", zero
+              assert_match(/:-\d+\|g\z/, negative)
+            end
+          end
+        end
+
+        it "are left out with more than one series, with a warning once per name" do
+          points   = [1, 2].map { |i| gauge("size", i, dimensions: {queue: i}) }
+          messages = []
+          appender.logger.stub(:warn, ->(message) { messages << message }) do
+            2.times { appender.write_metrics(snapshot(*points, gauge("other", 3))) }
+          end
+
+          assert_equal %w[other:3|g other:3|g], packets
+          assert_equal 1, messages.size
+          assert_includes messages.first, 'Left out the gauge "size"'
+        end
+      end
+
       it "sends nothing for a kind that it does not know" do
         other = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
         appender.write_metrics(snapshot(other, counter("jobs", 1)))
