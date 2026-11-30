@@ -289,7 +289,15 @@ running on the `SL Metrics` thread, the values of the blocks that had already re
 that it had reported in that call are recorded, since they may be only some of those that belong
 together. The other blocks are still called, and it is called again at the next collection, whose
 counters include what they went up by meanwhile. Its `gauge`, `counter`, and
-`up_down_counter` never raise: a value that is not valid is dropped, as it is for `logger.gauge` and `logger.increment`.
+`up_down_counter` never raise a `StandardError`: a value that is not valid is dropped, as it is for
+`logger.gauge` and `logger.increment`.
+
+Two kinds of exception are raised instead of reported. `SystemExit`, which ends the process, always is.
+While a thread other than `SL Metrics` calls the block, such as for a flush, so is any other that is
+not a `StandardError`, `ScriptError`, `SystemStackError`, `SecurityError`, or `NoMemoryError`, since it
+can be a signal, such as `Interrupt`, or a timeout of the application. On `SL Metrics`, only its class
+is reported. Rescue such an exception in the block when the block itself can raise it: a flush that
+raises it, such as the one at exit, does not write the log entries still waiting.
 
 **Removing it.** `observe_metrics` returns an object whose `remove` stops the calls to the block and
 lets go of it. Remove it once the component is no longer used, since until then the block keeps it
