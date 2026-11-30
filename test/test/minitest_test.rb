@@ -185,6 +185,30 @@ class MinitestHelpersTest < Minitest::Test
       assert_equal 1, metrics.size
     end
 
+    it "captures what an observe_metrics block records and logs otherwise" do
+      metrics = semantic_logger_metrics do
+        SemanticLogger["Pool"].observe_metrics { SemanticLogger["Pool"].increment("pool.reads") }
+      end
+
+      assert_metric(metrics, name: "pool.reads", kind: :counter, scope: "Pool")
+    end
+
+    it "does not call the observe_metrics blocks that a block registers" do
+      calls    = 0
+      register = lambda do
+        SemanticLogger["Pool"].observe_metrics do |observed|
+          calls += 1
+          raise "called again" if calls > 1
+
+          observed.gauge("pool.size", 1)
+          register.call
+        end
+      end
+      metrics = semantic_logger_metrics { register.call }
+
+      assert_equal 1, metrics.size
+    end
+
     it "raises what an observe_metrics block raises" do
       assert_raises(KeyError) do
         semantic_logger_metrics { SemanticLogger["Pool"].observe_metrics { {}.fetch(:size) } }

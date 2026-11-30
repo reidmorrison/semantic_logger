@@ -35,14 +35,15 @@ module SemanticLogger
       # Pass `klass:` to capture only the metric calls made through that class's logger. They then have
       # no scope (see SemanticLogger::Test::MetricEvent), the name of the logger that made each call,
       # which the metric calls captured without it have.
-      def semantic_logger_metrics(klass: nil, &)
+      def semantic_logger_metrics(klass: nil)
         logger = SemanticLogger::Test::CaptureLogEvents.new
-        if klass
-          klass.stub(:logger, logger, &)
-        else
-          SemanticLogger::Logger.stub(:processor, logger, &)
+        target = klass ? [klass, :logger] : [SemanticLogger::Logger, :processor]
+        target.first.stub(target.last, logger) do |stubbed|
+          yield(stubbed)
+          # Still stubbed, so that what the blocks record or log otherwise is captured too.
+          logger.read_observers
         end
-        logger.read_observers
+        logger.metric_events
       end
 
       # Verify that one of the captured metric calls has all the given attributes, and return it.

@@ -22,8 +22,10 @@ module SemanticLogger
         observer
       end
 
-      # Has each observer call its block, in the order that they were added, and record what it reports
-      # with the recorder (see Observer#observe).
+      # Has each observer call its block, in the order that they were added, then records what they all
+      # reported with the recorder (see Observer#observe and Observer#record). Only then, so that a flush
+      # while a block is called collects none of it. One made while they are recorded, which takes
+      # microseconds, can still collect only some of it, and the next collection the rest.
       #
       # Returns false without calling any in a signal trap, where their blocks may need a lock, or while
       # they are already being read, on another thread, or on this one by a block that flushes. It never
@@ -38,7 +40,8 @@ module SemanticLogger
         return false unless reading.try_lock
 
         begin
-          observers.each { |observer| observer.observe(recorder) }
+          readings = observers.map { |observer| [observer, observer.observe] }
+          readings.each { |observer, values| observer.record(values, recorder) }
         ensure
           reading.unlock
         end

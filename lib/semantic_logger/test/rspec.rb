@@ -303,11 +303,16 @@ module SemanticLogger
         if klass
           allow(klass).to receive(:logger).and_return(logger)
           block.call
+          logger.read_observers
         else
-          stub_processor(logger, &block)
+          stub_processor(logger) do
+            block.call
+            # Still stubbed, so that what the blocks record or log otherwise is captured too.
+            logger.read_observers
+          end
         end
 
-        logger.read_observers
+        logger.metric_events
       end
 
       # Matcher for a single captured metric call. An expected value may be :nil,

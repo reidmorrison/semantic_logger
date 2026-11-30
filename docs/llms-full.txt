@@ -4404,7 +4404,7 @@ zero, such as when a pool was replaced, so all of it is added. Report each serie
 
 **When it is called.** The block is never called as it is registered, nor while no metric appender is
 present. It is called on the thread that collects the metrics, `SL Metrics`, or the one that calls
-`SemanticLogger.flush`, including at exit, or removes a metric appender. Only one block is called at a
+`SemanticLogger.flush` (including at exit) or `SemanticLogger.close`, or removes a metric appender. Only one block is called at a
 time. A flush made while another thread is calling the blocks does not wait for it: what they report
 is in the next interval. So the block must be thread-safe, and quick: read values that the process
 already holds, rather than ask a database or another service. It is never interrupted, since that
@@ -4412,10 +4412,15 @@ could leave the component in a broken state: one that never returns stops the co
 and can hold up a flush, including the one at exit. The internal logger reports, once for each block,
 that it took longer than a second.
 
-**Errors.** The internal logger reports once that the block raised an exception. The values that it
-had reported are kept, the other blocks are still called, and it is called again at the next
-collection. Its `gauge` and `counter` never raise: a value that is not valid is dropped, as it is for
-`logger.gauge` and `logger.increment`.
+The values of every block are recorded together, as of then, once all of the blocks have returned, so
+that a flush while one of them is running does not split them. If the process exits while a block is
+running on the `SL Metrics` thread, the values of the blocks that had already returned are lost.
+
+**Errors.** The internal logger reports once that the block raised an exception. None of the values
+that it had reported in that call are recorded, since they may be only some of those that belong
+together. The other blocks are still called, and it is called again at the next collection, whose
+counters include what they went up by meanwhile. Its `gauge` and `counter` never raise: a value that
+is not valid is dropped, as it is for `logger.gauge` and `logger.increment`.
 
 **Removing it.** `observe_metrics` returns an object whose `remove` stops the calls to the block and
 lets go of it. Remove it once the component is no longer used, since until then the block keeps it
@@ -8414,7 +8419,7 @@ These are written as they are, so keep secrets out of them:
   includes all of their attributes: for example a JSON formatter writes an Active Record model with
   `as_json`. Log a Hash of the values you need instead.
 * The keys of the dimensions of the metrics that the metric appenders write, from
-  `logger.increment`, `time`, `record`, and `gauge`, or the `metric:` of a log call: only the values of
+  `logger.increment`, `time`, `record`, `gauge`, and `observe_metrics`, or the `metric:` of a log call: only the values of
   sensitive keys are replaced (see [Metric dimensions](#metric-dimensions)). A dimension should hold
   only a small, fixed set of values, never a secret (see
   [Keep the values of each dimension bounded](metrics.html#keep-the-values-of-each-dimension-bounded)).
@@ -8443,7 +8448,7 @@ raised, are reported to the internal logger, but not its message, which could ho
 
 #### Metric dimensions
 
-The dimensions of the metrics given to metric appenders, from `increment`, `time`, `record`, `gauge`, and the
+The dimensions of the metrics given to metric appenders, from `increment`, `time`, `record`, `gauge`, `observe_metrics`, and the
 `metric:` of log calls, are redacted too: the value of a dimension whose key is sensitive is replaced,
 such as with `[FILTERED]`. Only values are replaced, never the keys. This happens once per interval,
 as the metrics of the interval are collected, so it costs once per series rather than per call, and

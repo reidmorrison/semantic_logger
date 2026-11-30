@@ -13,11 +13,35 @@ module SemanticLogger
 
       # A value reported by the block: for a counter, its running total.
       Reading = Data.define(:kind, :name, :value, :unit, :dimensions) do
+        # Returns a frozen copy of a String that could change, or the value itself when it is anything
+        # else, without calling any of its methods, which could raise: a Class compares their classes.
+        def self.copy(value)
+          case value
+          when String
+            value.frozen? ? value : value.dup.freeze
+          else
+            value
+          end
+        end
+
+        # Keeps copies of what the block could change before the reading is recorded, such as a Hash of
+        # dimensions that it uses again: the dimensions as they are recorded, or as they are when
+        # reading them raises, which is then reported as they are recorded.
+        def initialize(kind:, name:, value:, unit:, dimensions:)
+          name = Reading.copy(name)
+          unit = Reading.copy(unit)
+          begin
+            dimensions = Aggregator.normalize_dimensions(dimensions) if Hash === dimensions # rubocop:disable Style/CaseEquality
+          rescue StandardError
+            # Kept as they are.
+          end
+          super
+        end
+
         # Returns [true|false] whether it is a running total that is valid, rather than one for the
-        # Collector to drop and report.
+        # Collector to drop and report (see Validator).
         def running_total?
-          kind == :counter && Validator.recordable_value?(:counter, value) && !value.negative? &&
-            (dimensions.nil? || dimensions.is_a?(Hash))
+          kind == :counter && Validator.problem(kind, name, value, dimensions).nil?
         end
 
         # Returns [Array] what identifies its series among those of its observer, whichever way its name
@@ -27,8 +51,10 @@ module SemanticLogger
         end
       end
 
-      # What the block is given, to report the values it reads. Its methods never raise, and return
-      # whether the value was recorded.
+      # What the block is given, to report the values it reads. Its methods never raise, and return true:
+      # a value that is not valid is dropped, and reported, once the block returns. One whose name or
+      # dimensions are an object without the methods of Object, a BasicObject, is dropped too, but may not
+      # be reported, or as a failure of the collector.
       class Readings
         # on_reading: called with each Reading.
         def initialize(&on_reading)
@@ -38,25 +64,27 @@ module SemanticLogger
         # Reports the current value of a gauge, whose values must not be added together, such as how
         # much of a pool is in use. See Base#gauge.
         def gauge(name, value, unit: nil, dimensions: nil)
-          @on_reading.call(Reading.new(:gauge, name, value, unit, dimensions))
+          report(Reading.new(:gauge, name, value, unit, dimensions))
         end
 
         # Reports the running total of a counter, such as the number of times that a pool was used
         # since it was created: its increase since the previous collection is added to the counter.
         # See Base#increment.
         def counter(name, total, unit: nil, dimensions: nil)
-          @on_reading.call(Reading.new(:counter, name, total, unit, dimensions))
+          report(Reading.new(:counter, name, total, unit, dimensions))
+        end
+
+        private
+
+        def report(reading)
+          @on_reading.call(reading)
+          true
         end
       end
 
-      # The running total of each counter series at the previous collection, and at the current one.
-      #
-      # It keeps only those of the previous collection, so that series that are no longer reported cannot
-      # use up the memory, unless the collection failed (see #failed).
+      # The running total of each counter series at the previous collection, and at the current one. It
+      # keeps no others, so that series that are no longer reported cannot use up the memory.
       class Totals
-        # Most running totals that it keeps after a collection that failed (see #failed).
-        LIMIT = 10_000
-
         def initialize
           @previous = {}
           @current  = {}
@@ -77,17 +105,10 @@ module SemanticLogger
           total < before ? total : total - before
         end
 
-        # Ends a collection: the totals of the current one become those of the previous one.
+        # Ends a collection: its totals become those of the previous one.
         def completed
           @previous = @current
           @current  = {}
-        end
-
-        # Ends a collection that failed, as #completed does, but also keeps the totals that the block did
-        # not come to before it raised, unless there are more than LIMIT in all.
-        def failed
-          @current = @previous.merge(@current) if @previous.size + @current.size <= LIMIT
-          completed
         end
       end
 
@@ -118,28 +139,42 @@ module SemanticLogger
         @block&.call(Readings.new(&))
       end
 
-      # Calls the block, and records what it reports with the recorder, the Collector, which drops and
-      # reports a value that is not valid, as it does for any metric call.
+      # Calls the block. Returns [Array<Reading>|nil] what it reported, for #record, or nil once removed.
       #
-      # When the block raises, keeps what it had reported, and reports that once. It is never
-      # interrupted: once it has taken longer than SLOW_SECONDS, reports that once. Asked on one thread
-      # at a time (see Observers).
-      def observe(recorder)
+      # When the block raises, reports that once, and returns nil: what it had reported may be only some
+      # of what belongs together, such as the values of a total, so none of it is recorded. Its running
+      # totals are kept, so that the next collection includes what was counted meanwhile. It is never
+      # interrupted: once it has taken longer than SLOW_SECONDS, reports that once. Never raises, other
+      # than an exception that ends the process or thread, such as Interrupt. Asked on one thread at a
+      # time (see Observers).
+      def observe
         block = @block
         return unless block
 
-        # Those it started with, since they may be forgotten meanwhile (see #forget_totals).
-        totals = @totals
-        start  = monotonic
+        start    = monotonic
+        readings = []
         begin
-          read { |reading| record(recorder, totals, reading) }
-          totals.completed
-        rescue StandardError, ScriptError => e
-          totals.failed
-          report(:failed, :error, "#{describe(block)} raised an exception. Further ones are not reported.", e)
+          read { |reading| readings << reading }
+          readings
+        rescue StandardError, ScriptError, SystemStackError => e
+          report(:failed, :error, block, "raised an exception. Further ones are not reported.", e)
+          nil
         ensure
           report_slow(block, monotonic - start)
         end
+      end
+
+      # Records what the block reported (see #observe), nothing when nil, with the recorder, the
+      # Collector, which drops and reports a value that is not valid, as it does for any metric call.
+      #
+      # It takes its running totals only now, once its block has returned, so that those forgotten while
+      # the block was called (see #forget_totals) are not counted from.
+      def record(readings, recorder)
+        return unless readings
+
+        totals = @totals
+        readings.each { |reading| record_reading(recorder, totals, reading) }
+        totals.completed
       end
 
       # Forgets the running totals, so that the next one of each series is its first (see
@@ -150,9 +185,9 @@ module SemanticLogger
 
       private
 
-      # Records one value, never raising into the block: a failure, such as for a dimension value whose
-      # #hash raises, is reported as it is for any metric call.
-      def record(recorder, totals, reading)
+      # Records one value. A failure, such as for dimensions that raise as they are read, is reported as
+      # it is for any metric call.
+      def record_reading(recorder, totals, reading)
         value = reading.running_total? ? totals.increase(reading) : reading.value
         recorder.record(
           reading.kind, reading.name, value, unit: reading.unit, dimensions: reading.dimensions, scope: scope
@@ -165,23 +200,30 @@ module SemanticLogger
         return unless seconds > SLOW_SECONDS
 
         report(
-          :slow, :warn,
-          "#{describe(block)} took #{seconds.round(1)} seconds. Collecting metrics waits for it, so keep it quick, " \
-          "such as without network calls. Further slow calls are not reported."
+          :slow, :warn, block,
+          "took #{seconds.round(1)} seconds. Collecting metrics waits for it, so keep it quick, such as without " \
+          "network calls. Further slow calls are not reported."
         )
       end
 
-      # Reports the problem to the internal logger, once.
-      def report(problem, level, message, exception = nil)
+      # Reports the problem with the block to the internal logger, once. Best effort, so that failing to
+      # report it never keeps the other observers from being read.
+      def report(problem, level, block, text, exception = nil)
         return if @reported[problem]
 
+        Logger.processor.logger.public_send(level, Utils.join_texts(describe(block), " ", text), exception)
+        # Only now, so that it is reported the next time when reporting it raised.
         @reported[problem] = true
-        Logger.processor.logger.public_send(level, message, exception)
+      rescue StandardError
+        nil
       end
 
       def describe(block)
-        where = block.source_location&.join(":")
-        "The observe_metrics block#{" of #{scope}" if scope}#{" (#{where})" if where}"
+        texts = ["The observe_metrics block"]
+        texts.push(" of ", scope) if scope
+        file, line = block.source_location
+        texts.push(" (", file, ":", line.to_s, ")") if file
+        Utils.join_texts(*texts)
       end
 
       def monotonic = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)

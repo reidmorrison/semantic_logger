@@ -38,7 +38,7 @@ module Metric
       # Has the observer observe, capturing what it reports to the internal logger.
       def observe(observer)
         processor = Struct.new(:logger).new(capture)
-        SemanticLogger::Logger.stub(:processor, processor) { observer.observe(recorder) }
+        SemanticLogger::Logger.stub(:processor, processor) { observer.record(observer.observe, recorder) }
       end
 
       it "records every value that the block reports, with its unit, dimensions, and scope" do
@@ -53,7 +53,7 @@ module Metric
         assert_equal(
           [
             [:gauge, "pool.utilization", 0.5, nil, nil, "Pool"],
-            [:gauge, "pool.size", 5, "{connection}", {pool: "main"}, "Pool"],
+            [:gauge, "pool.size", 5, "{connection}", {"pool" => "main"}, "Pool"],
             [:counter, "pool.checkouts", 0, "{checkout}", nil, "Pool"]
           ],
           recorder.records
@@ -102,7 +102,7 @@ module Metric
           assert_equal [0, 0], recorder.values
         end
 
-        it "keeps the totals that a block did not come to before it raised" do
+        it "includes what it went up by while its block raised" do
           fail_now = false
           total    = 1
           counted  = observer do |metrics|
@@ -117,25 +117,22 @@ module Metric
             observe(counted)
           end
 
-          assert_equal [0, 0, 4, 5, 9], recorder.values
+          assert_equal [0, 0, 9, 9], recorder.values
         end
 
-        it "does not keep the totals that a block did not come to when there are too many" do
-          limit    = SemanticLogger::Metric::Observer::Totals::LIMIT
-          fail_now = false
-          counted  = observer do |metrics|
-            raise "boom" if fail_now
-
-            (limit + 1).times { |i| metrics.counter("jobs", 1, dimensions: {id: i}) }
+        it "starts again from its next total once the totals are forgotten while its block is called" do
+          total   = 1
+          forget  = false
+          counted = observer do |metrics|
+            metrics.counter("jobs", total)
+            counted.forget_totals if forget
           end
           observe(counted)
-          fail_now = true
-          observe(counted)
-          recorder.values
-          fail_now = false
+          total  = 10_000
+          forget = true
           observe(counted)
 
-          assert_equal [0], recorder.values.uniq
+          assert_equal [0, 0], recorder.values
         end
 
         it "starts again from its next total once the totals are forgotten" do
@@ -161,14 +158,14 @@ module Metric
         end
       end
 
-      it "reports a value that cannot be recorded, and carries on with the block" do
+      it "reports a value that cannot be recorded, and records the others" do
         # Raises as its dimensions are read.
         dimensions = Class.new(Hash) { def each_pair = raise("no pairs") }.new
         dimensions[:a] = 1
         observe(
           observer do |metrics|
-            refute metrics.counter("jobs", 1, dimensions: dimensions)
-            metrics.gauge("size", 1)
+            assert metrics.counter("jobs", 1, dimensions: dimensions)
+            assert metrics.gauge("size", 1)
           end
         )
 
@@ -176,20 +173,75 @@ module Metric
         assert_equal [1], recorder.values
       end
 
-      it "reports once that its block raised, keeping what it had reported" do
-        failing = observer do |metrics|
-          metrics.gauge("size", 1)
-          raise NotImplementedError, "boom"
+      it "records what each call was given, whatever the block changes afterwards" do
+        observe(
+          observer do |metrics|
+            name       = +"size"
+            dimensions = {}
+            %w[a b].each do |queue|
+              dimensions[:queue] = queue
+              metrics.gauge(name, 1, dimensions: dimensions)
+            end
+            name << "!"
+          end
+        )
+
+        assert_equal([["size", {"queue" => "a"}], ["size", {"queue" => "b"}]],
+                     recorder.records.map { |record| record.values_at(1, 4) })
+      end
+
+      it "reports once that its block raised, recording nothing that it had reported" do
+        [NotImplementedError, SystemStackError, KeyError].each do |error|
+          capture.clear
+          failing = observer do |metrics|
+            metrics.gauge("size", 1)
+            raise error, "boom"
+          end
+          2.times { observe(failing) }
+
+          assert_empty recorder.values
+          assert_equal 1, capture.events.size
+          event = capture.events.first
+
+          assert_equal :error, event.level
+          assert_match(/\AThe observe_metrics block of Pool \(.*observer_test.rb:\d+\) raised an /, event.message)
+          assert_equal "boom", event.exception.message
         end
+      end
+
+      it "hands over every value when a name, unit, or dimensions is an object that answers nothing" do
+        observe(
+          observer do |metrics|
+            metrics.gauge("size", 1)
+            metrics.gauge("size", 2, unit: BasicObject.new, dimensions: BasicObject.new)
+            metrics.gauge(BasicObject.new, 3)
+          end
+        )
+
+        assert_equal [1, 2, 3], recorder.values
+      end
+
+      it "reports that its block raised the next time when reporting it raised" do
+        failing = observer { raise "boom" }
+        SemanticLogger::Logger.stub(:processor, -> { raise "no processor" }) { failing.observe }
         2.times { observe(failing) }
 
-        assert_equal [1, 1], recorder.values
         assert_equal 1, capture.events.size
-        event = capture.events.first
+      end
 
-        assert_equal :error, event.level
-        assert_match(/\AThe observe_metrics block of Pool \(.*observer_test.rb:\d+\) raised an /, event.message)
-        assert_equal "boom", event.exception.message
+      it "does not raise when it cannot report that its block raised" do
+        failing = observer { raise "boom" }
+
+        SemanticLogger::Logger.stub(:processor, -> { raise "no processor" }) { assert_nil failing.observe }
+      end
+
+      it "reports a block whose scope and file are in different encodings" do
+        failing = observer("Caf\xE9".dup.force_encoding(Encoding::ISO_8859_1)) { raise "boom" }
+        failing.instance_variable_get(:@block).define_singleton_method(:source_location) { ["/tmp/caf\u00E9.rb", 1] }
+        observe(failing)
+
+        assert_equal ["The observe_metrics block of Caf\u00E9 (/tmp/caf\u00E9.rb:1) raised an exception. " \
+                      "Further ones are not reported."], capture.events.map(&:message)
       end
 
       it "reports once that its block was slow, without interrupting it" do
@@ -250,6 +302,23 @@ module Metric
         removed.remove
 
         assert observers.observe(recorder)
+        assert_equal [1, 3], recorder.values
+      end
+
+      it "records what they reported only once all of them were read, even if one raised" do
+        values = []
+        add { |metrics| metrics.gauge("a", 1) }
+        add { raise(SystemStackError, "boom") }
+        add do |metrics|
+          values = recorder.values
+          metrics.gauge("c", 3)
+        end
+
+        SemanticLogger::Logger.stub(:processor, Struct.new(:logger).new(SemanticLogger::Test::CaptureLogEvents.new)) do
+          assert observers.observe(recorder)
+        end
+
+        assert_empty values
         assert_equal [1, 3], recorder.values
       end
 

@@ -159,7 +159,8 @@ module SemanticLogger
       #
       # Called by the helpers of Minitest and RSpec that capture metric calls, once their block returns.
       def read_observers
-        @observers.each do |observer|
+        # Those registered now: as at a collection, one that a block registers is not called yet.
+        @observers.dup.each do |observer|
           observer.read do |reading|
             record_metric(
               reading.kind, reading.name, reading.value,

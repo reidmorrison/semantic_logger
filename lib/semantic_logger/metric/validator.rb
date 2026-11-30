@@ -41,6 +41,21 @@ module SemanticLogger
         false
       end
 
+      # Returns [Symbol|nil] why the metric is dropped, or nil when it can be recorded. Never warns.
+      #
+      # kind: :counter, :histogram, or :gauge.
+      def self.problem(kind, name, value, dimensions)
+        if !(name.is_a?(String) || name.is_a?(Symbol)) || name.empty?
+          :name
+        elsif !recordable_value?(kind, value)
+          :value
+        elsif kind == :counter && value.negative?
+          :negative
+        elsif !(dimensions.nil? || dimensions.is_a?(Hash))
+          :dimensions
+        end
+      end
+
       def initialize(warnings_limit: WARNINGS_LIMIT)
         @warnings_limit = warnings_limit
         @warned         = {}
@@ -52,16 +67,7 @@ module SemanticLogger
       #
       # kind: :counter, :histogram, or :gauge.
       def accept(kind, name, value, dimensions)
-        problem =
-          if !(name.is_a?(String) || name.is_a?(Symbol)) || name.empty?
-            :name
-          elsif !Validator.recordable_value?(kind, value)
-            :value
-          elsif kind == :counter && value.negative?
-            :negative
-          elsif !(dimensions.nil? || dimensions.is_a?(Hash))
-            :dimensions
-          end
+        problem = Validator.problem(kind, name, value, dimensions)
         return name.is_a?(Symbol) ? name.name : name unless problem
 
         warn_once(problem, kind, name, value, dimensions)
