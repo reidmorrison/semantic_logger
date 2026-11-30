@@ -9,7 +9,11 @@ module SemanticLogger
     private_constant :DETAILED_MESSAGE
 
     # Returns [String] the detail that #detailed_message adds to the exception's message, without
-    # the class name that Ruby also adds, or nil when there is none or it cannot be separated.
+    # the class name that Ruby also adds, or nil when there is none or it cannot be separated. It is
+    # valid UTF-8: both texts are converted (see Utils.encode_utf8_string) before they are compared,
+    # since matching against invalid text, or comparing text in encodings that are not compatible,
+    # would raise, so that the detail would be lost, and on Ruby 3.2 String#delete_prefix does not
+    # delete an invalid prefix, so that the message would be returned with it.
     #
     # Never raises, so that an exception's own #detailed_message cannot stop a log entry being
     # written, nor its #message, which Ruby's #detailed_message calls: as Utils.exception_message,
@@ -18,9 +22,12 @@ module SemanticLogger
       detailed = full_detailed_message(exception, source)
       return unless detailed
 
-      base = DETAILED_MESSAGE.bind_call(exception, highlight: false)
+      base = Utils.encode_utf8_string(DETAILED_MESSAGE.bind_call(exception, highlight: false))
+      return unless detailed.is_a?(String)
+
+      detailed = Utils.encode_utf8_string(detailed)
       # An override that does not build on Ruby's message cannot be separated from it.
-      return unless detailed.is_a?(String) && detailed.start_with?(base)
+      return unless detailed.start_with?(base)
 
       details = detailed.delete_prefix(base).sub(/\A\n+/, "").rstrip
       details unless details.empty?

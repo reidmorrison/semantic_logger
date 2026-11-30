@@ -344,6 +344,14 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `measure`, which take the same arguments. An application that uses `net_tcp_client` itself needs
   its version 2.3 or later, which calls `measure_*`.
 
+### Fixed
+
+- The detail that Ruby adds to the message of a logged exception (see `log_exception_details`) is no
+  longer left out when it holds invalid UTF-8, such as when it quotes invalid input, or is in an
+  encoding that cannot be compared with that of the message. `Log#exception_details` always returns
+  valid UTF-8, without any invalid bytes, so a custom formatter that joins it with a message in another
+  encoding needs to convert that message first.
+
 ## [5.4.0] 2026-11-29
 
 ### Deprecated

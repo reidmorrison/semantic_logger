@@ -1171,6 +1171,38 @@ module SemanticLogger
           assert_nil log.exception_details(ex)
         end
 
+        it "returns the detail as valid UTF-8, without its invalid bytes, rather than losing it" do
+          {
+            "bad \xFF caf\u00E9"                     => "bad  caf\u00E9",
+            "bad \xFF caf\u00E9".b                   => "bad  caf\u00E9",
+            "caf\u00E9".encode(Encoding::ISO_8859_1) => "caf\u00E9"
+          }.each_pair do |detail, expected|
+            ex = RuntimeError.new("Declined")
+            ex.define_singleton_method(:detailed_message) { |**options| "#{super(**options)}\n" + detail }
+            details = log.exception_details(ex)
+
+            assert_equal expected, details
+            assert_equal Encoding::UTF_8, details.encoding
+          end
+        end
+
+        it "returns nil for an invalid message without a detail" do
+          ["bad \xFF input", "bad \xFF input".dup.force_encoding(Encoding::US_ASCII)].each do |message|
+            assert_nil log.exception_details(RuntimeError.new(message))
+          end
+        end
+
+        it "returns the detail added to an invalid message, without the message or class name" do
+          assert_equal "  order_id: 42", log.exception_details(detailed_error.new("bad \xFF"))
+        end
+
+        it "returns the detail when #detailed_message is in another encoding than the message" do
+          ex = RuntimeError.new("caf\u00E9")
+          ex.define_singleton_method(:detailed_message) { |**options| super(**options).b + "\nbad\xFF input".b }
+
+          assert_equal "bad input", log.exception_details(ex)
+        end
+
         it "calls #detailed_message once per exception and option" do
           ex    = raised.call { raise detailed_error, "Order rejected" }
           calls = 0

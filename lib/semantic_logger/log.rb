@@ -347,7 +347,8 @@ module SemanticLogger
     # supplied exception, without the class name that Ruby also adds. Since Ruby 3.2 this is where
     # did_you_mean suggestions ("Did you mean?  upcase") and the detail an exception class supplies
     # by overriding #detailed_message appear, rather than in #message.
-    # Returns nil when there is no detail.
+    # Returns nil when there is no detail. The detail is always valid UTF-8, whatever the encoding of the
+    # exception's message.
     #
     # Parameters
     #   exception: [Exception]
