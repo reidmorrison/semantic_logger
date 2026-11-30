@@ -23,6 +23,21 @@ class InternalLoggerCopyTest < Minitest::Test
       assert_includes output.string, "Connection refused"
     end
 
+    # As Bunny does over TLS, with the severities of Ruby's Logger.
+    it "takes the reports of a client library through #add, when its level lets them through" do
+      assert copy.add(Logger::WARN) { "Certificate expires soon" }
+      refute(copy.add(Logger::DEBUG) { flunk "it should not build a report below its level" })
+
+      assert_match(/W \[[^\]]+\] MyAppender -- Certificate expires soon/, output.string)
+    end
+
+    it "does not close the internal logger when a client library closes it" do
+      copy.close
+      copy.warn("Could not connect")
+
+      assert_includes output.string, "Could not connect"
+    end
+
     it "leaves the name of the internal logger as it is" do
       name = internal.name
       copy.warn("Could not connect")
