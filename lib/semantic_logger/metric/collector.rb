@@ -303,7 +303,7 @@ module SemanticLogger
         end
         report_redaction_failure(snapshot, failed, error) if error
         redacted
-      rescue StandardError => e
+      rescue *Redactor::FAILURES => e
         report_redaction_failure(snapshot, snapshot.size, e)
         snapshot.only_internal
       end
@@ -316,7 +316,7 @@ module SemanticLogger
           "#{" (#{where})" if where}, so #{failed} of the #{snapshot.size} metric series from " \
           "#{snapshot.start_time} to #{snapshot.end_time} were not delivered"
         )
-      rescue StandardError
+      rescue *Redactor::FAILURES
         nil
       end
 

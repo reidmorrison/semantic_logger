@@ -314,7 +314,7 @@ module SemanticLogger
           new_point =
             begin
               point.redact(redactor)
-            rescue StandardError => e
+            rescue *Redactor::FAILURES => e
               raise unless block_given?
 
               yield(e)

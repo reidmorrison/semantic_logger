@@ -119,14 +119,15 @@ module SemanticLogger
     # destination has failed, and the message counted as not given to it (see #process_exiting=).
     #
     # The values of the sensitive keys are first replaced, once, so that no appender writes them
-    # (see SemanticLogger.sensitive_keys=).
+    # (see SemanticLogger.sensitive_keys=). A message that cannot be redacted is not written (see #redact).
     #
     # A stack overflow is not a failure of the appender but of the thread, which must not overflow
     # again: on macOS a second stack overflow on the same thread crashes Ruby. It is raised to the
     # processor running this thread instead, and the message goes to no further appenders.
     def log(log)
       redactor = SemanticLogger.redactor
-      log.redact(redactor) if redactor
+      return false if redactor && !redact(log, redactor)
+
       skipped = skipped_appenders
       each do |appender|
         writing = appender.should_log?(log)
@@ -308,6 +309,24 @@ module SemanticLogger
 
       self << appender
       appender
+    end
+
+    # Returns [true|false] whether the message was redacted. A field that raises one of the
+    # Redactor::FAILURES as it is redacted was replaced. Any other exception, which would stop the
+    # processor and be reported with its message, which could hold the data being redacted, is reported
+    # without it, as one that an appender raises is reported, and the message must not be written. A
+    # stack overflow is raised (see #log).
+    #
+    # Also in synchronous mode, on a thread of the application, so an exception meant for its code, such as
+    # that of a timeout, does not reach it when raised here: as while an appender writes (see #log).
+    def redact(log, redactor)
+      log.redact(redactor)
+      true
+    rescue SystemStackError
+      raise
+    rescue Exception => e
+      redactor.report(e, "the log entry was not written")
+      false
     end
 
     # Counts the change, then builds the captures at once, so that a Ractor other than the main one

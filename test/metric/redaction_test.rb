@@ -313,6 +313,38 @@ module Metric
         refute_match(/boom/, errors.first)
       end
 
+      it "leaves out only the points that it could not redact for an error other than a StandardError" do
+        SemanticLogger.sensitive_keys = ->(name) { name == "plan" && raise(NotImplementedError, "s3cret") }
+        logger.increment("users.signup", dimensions: {plan: "free"})
+        logger.increment("users.signup", dimensions: {region: "eu"})
+        errors = []
+
+        SemanticLogger::Logger.processor.logger.stub(:error, ->(*args) { errors << args }) do
+          assert SemanticLogger::Metric.collector.deliver
+        end
+
+        assert_equal([{"region" => "eu"}], points.map(&:dimensions))
+        assert_equal 1, errors.size
+        assert_match(/Redacting the dimensions of metrics raised NotImplementedError /, errors.first.join)
+        refute_match(/s3cret/, errors.first.join)
+      end
+
+      it "never reports the message of an error about a key nested in a dimension that a block reports" do
+        SemanticLogger.sensitive_keys = ->(name) { name == "password" && raise(NotImplementedError, "s3cret") }
+        observer = logger.observe_metrics { |metrics| metrics.gauge("pool", 1, dimensions: {user: {password: "x"}}) }
+        reported = []
+        internal = SemanticLogger::Logger.processor.logger
+        report   = ->(*args) { reported << args }
+        internal.stub(:warn, report) { internal.stub(:error, report) { SemanticLogger::Metric.collector.deliver } }
+
+        assert_match(/Redacting sensitive keys raised NotImplementedError /, reported.inspect)
+        refute_match(/s3cret/, reported.inspect)
+        assert_equal(["pool"], points.map(&:name))
+        refute_match(/password.*x/, points.first.dimensions.inspect)
+      ensure
+        observer&.remove
+      end
+
       it "redacts a sensitive key nested in a dimension value before it becomes text" do
         logger.increment("users.signup", dimensions: {user: {password: "s3cret", name: "jo"}, token: "abc"})
         logger.increment("users.signup", dimensions: {user: {password: "other", name: "jo"}, token: "def"})
