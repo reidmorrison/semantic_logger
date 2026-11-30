@@ -307,6 +307,41 @@ module SemanticLogger
       record_metric(:gauge, name, value, unit: unit, dimensions: dimensions)
     end
 
+    # Registers a block that reports the current values of a component, such as the size of a pool. It is
+    # called once at each collection, only while metrics are collected, never as it is registered.
+    #
+    #   @observer = logger.observe_metrics do |metrics|
+    #     stat = pool.stat
+    #     metrics.gauge("pool.utilization", stat[:busy].fdiv(stat[:size]))
+    #     metrics.counter("pool.checkouts", stat[:checkouts])
+    #   end
+    #
+    #   @observer.remove
+    #
+    # The block is given an object with these methods, which it may call any number of times, each with
+    # an optional `unit:` and `dimensions:`:
+    #   gauge(name, value)
+    #     Sets a gauge, as #gauge does.
+    #   counter(name, total)
+    #     Adds to a counter how much a running total went up since the previous collection. The first
+    #     total of each series adds 0. A total lower than the last one started again from zero.
+    #
+    # The block is called on the thread that collects the metrics, or that flushes (see
+    # SemanticLogger.flush), one block at a time, so it must be quick and thread-safe. It is never
+    # interrupted: one that takes longer than a second is reported once, as is one that raises.
+    #
+    # A forked child calls the blocks that its parent registered.
+    #
+    # Returns [Metric::Observer] whose #remove stops the calls to the block. Raises ArgumentError without
+    # a block. In a Ractor other than the main one, the block is never called.
+    def observe_metrics(&block)
+      raise(ArgumentError, "observe_metrics needs a block, which reports the current values") unless block
+
+      observer = Metric::Observer.new(name, &block)
+      register_observer(observer)
+      observer
+    end
+
     # Log a thread backtrace
     def backtrace(thread: Thread.current,
                   level: :warn,
@@ -511,6 +546,13 @@ module SemanticLogger
       Logger.processor.record_metric(kind, name, value, unit: unit, dimensions: dimensions, scope: self.name)
     rescue StandardError => e
       report_metric_failure(kind, name, e)
+    end
+
+    # Registers the observer with the processor (see ProcessorMethods#register_observer). A processor without
+    # the method, such as a stand-in for it in a test, collects nothing, so never calls its block.
+    def register_observer(observer)
+      processor = Logger.processor
+      processor.register_observer(observer) if processor.respond_to?(:register_observer)
     end
 
     # Reports, once for the metric name, that the metric call failed with `exception` (see

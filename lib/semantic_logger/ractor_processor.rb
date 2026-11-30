@@ -57,6 +57,12 @@ module SemanticLogger
       false
     end
 
+    # Leaves out the observer, whose block is never called: only the main Ractor collects metrics, for
+    # now. Returns the observer.
+    def register_observer(observer)
+      observer
+    end
+
     # Returns [false]: only the main Ractor collects metrics, for now.
     def collecting_metrics?
       false

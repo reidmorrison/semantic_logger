@@ -4187,7 +4187,7 @@ rode along with its log entry, so a metric on a `:debug` call was never sent whi
 `:info`, and each metric appender received one log entry per metric call. In v6:
 
 * Every logger has `increment`, `time`, `record`, and `gauge`, which record a metric without logging
-  anything, whatever the log level.
+  anything, whatever the log level, and `observe_metrics`, for values read once per interval.
 * The `metric:` of a log call or a `measure_*` call is recorded at every level, and whether or not
   its `min_duration:` is met. The log entry itself still follows the log level, as before.
 * Metrics are aggregated in the process, as counters, histograms, and gauges, and each metric appender is
@@ -4255,7 +4255,7 @@ longer collected, and the metric calls return at once again.
 
 ## Record metrics
 
-Every logger has four metric methods. They log nothing, and do not depend on the log level.
+Every logger has five metric methods. They log nothing, and do not depend on the log level.
 
 ### Count something: `increment`
 
@@ -4366,8 +4366,71 @@ When the loggers of two classes set a gauge with the same name and dimensions, a
 without scopes writes the value set last. So does every appender when the dimensions differed only by
 a redacted value.
 
+### Report the state of a component: `observe_metrics`
+
+`observe_metrics { |metrics| ... }` registers a block that reports the current values of a component,
+such as a pool, a queue, or the garbage collector. The block is called once for each interval, as the
+metrics are collected, and can report any number of values, so it reads the component only once:
+
+~~~ruby
+class ConnectionPool
+  include SemanticLogger::Loggable
+
+  def start
+    @observer = logger.observe_metrics do |metrics|
+      stat = self.stat
+      metrics.gauge("pool.utilization", stat[:busy].fdiv(stat[:size]))
+      metrics.counter("pool.checkouts", stat[:checkouts], unit: "{checkout}")
+    end
+  end
+
+  def stop
+    @observer.remove
+  end
+end
+~~~
+
+The block is given an object with these methods:
+
+| Method | Description |
+|--------|-------------|
+| `gauge(name, value, unit: nil, dimensions: nil)` | Sets a gauge, as `logger.gauge` does. |
+| `counter(name, total, unit: nil, dimensions: nil)` | Adds to a counter how much a running total, such as `GC.count`, went up since the previous collection. |
+
+**Counters.** The first total of each series adds `0`, since what it counted before then, such as
+since the process started, did not happen in this interval. That is also so for a series that the
+previous collection left out. A total lower than the previous one is taken to have started again from
+zero, such as when a pool was replaced, so all of it is added. Report each series once in a block.
+
+**When it is called.** The block is never called as it is registered, nor while no metric appender is
+present. It is called on the thread that collects the metrics, `SL Metrics`, or the one that calls
+`SemanticLogger.flush`, including at exit, or removes a metric appender. Only one block is called at a
+time. A flush made while another thread is calling the blocks does not wait for it: what they report
+is in the next interval. So the block must be thread-safe, and quick: read values that the process
+already holds, rather than ask a database or another service. It is never interrupted, since that
+could leave the component in a broken state: one that never returns stops the collection of metrics,
+and can hold up a flush, including the one at exit. The internal logger reports, once for each block,
+that it took longer than a second.
+
+**Errors.** The internal logger reports once that the block raised an exception. The values that it
+had reported are kept, the other blocks are still called, and it is called again at the next
+collection. Its `gauge` and `counter` never raise: a value that is not valid is dropped, as it is for
+`logger.gauge` and `logger.increment`.
+
+**Removing it.** `observe_metrics` returns an object whose `remove` stops the calls to the block and
+lets go of it. Remove it once the component is no longer used, since until then the block keeps it
+from being garbage collected. A call to the block that is under way finishes.
+
+**Forked processes.** A forked child calls the blocks registered before the fork, without registering
+them again. Its counters start from its first total, since the parent reports what was counted before
+the fork.
+
+On Ruby 4.0 and later, a block registered in a Ractor other than the main one is never called.
+
 ### Return values
 
+* `observe_metrics` returns the object that removes its block, and raises `ArgumentError` without a
+  block.
 * `increment`, `record`, and `gauge` return `true` once the metric is recorded, and `false` when no metric
   appender is present, or when the metric is dropped.
 * `time` with a block returns the block's result. Without a block, it returns `true` or `false`, as
@@ -4395,7 +4458,7 @@ main Ractor only, and always for a test logger (see [Testing](testing.html)).
 
 ### They never raise
 
-Like log calls, the metric calls never raise. A metric is dropped, with a warning on Semantic
+Like log calls, the metric calls never raise, other than `observe_metrics` without a block. A metric is dropped, with a warning on Semantic
 Logger's internal logger (which writes warnings and errors to standard error by default), once per
 metric name and problem, when:
 
@@ -5182,6 +5245,11 @@ are recorded: String keys, Symbol values as Strings, `nil` for none, including a
 `scope`, the name of the logger that made the call, such as `"Signup"`, which `metric: :otlp` sends
 as its instrumentation scope. The calls of a logger without a name, and those captured through one
 class's logger, with `klass:`, have no scope (`nil`).
+
+The blocks registered with `observe_metrics` while metric calls are captured are called once, when the
+block given to the helper returns, and what they report is captured too, for a counter its running
+total. What such a block raises is raised by the helper. With `CaptureLogEvents` itself, call
+`read_observers` to call them.
 
 ### Minitest
 
@@ -7399,6 +7467,8 @@ The same helpers capture the metric calls (`increment`, `time`, `record`, `gauge
 and `measure_*` calls) as they are made, whether or not a metric appender is present, and whatever
 the log level. While they capture, `collecting_metrics?` answers `true` on the logger they capture
 from: every logger, or the one of the class given as `klass:`.
+The blocks registered meanwhile with `observe_metrics` are called once, at the end, and what they
+report is captured too.
 `semantic_logger_metrics` and `assert_metric` for Minitest:
 
 ~~~ruby
@@ -8704,7 +8774,8 @@ A negative `metric_amount`, deprecated in v5.3, is now dropped: the log entry is
 it, but its metric is not recorded, and the internal logger warns once per metric name. So is a
 negative amount given to `logger.increment`. Count what goes down as a metric of its own, such as
 `cart.items_removed`, or set a value that goes up and down with
-[`logger.gauge`](metrics.html#set-a-value-that-goes-up-and-down-gauge).
+[`logger.gauge`](metrics.html#set-a-value-that-goes-up-and-down-gauge), or
+[`logger.observe_metrics`](metrics.html#report-the-state-of-a-component-observe_metrics).
 
 #### A failed `measure_*` call adds `error.type` to its metric
 

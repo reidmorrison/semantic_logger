@@ -17,6 +17,12 @@ module SemanticLogger
                                                     scope: scope)
       end
 
+      # Registers the observer with the collector of the process (see Metric::Collector#register_observer).
+      # Returns the observer.
+      def register_observer(observer)
+        Metric.collector.register_observer(observer)
+      end
+
       # Returns [true|false] whether the collector of the process collects the metrics recorded, while a
       # metric appender is present (see Metric::Collector#collecting?). Asked by a log call that has a
       # metric, before it reads it (see Base#collecting_metrics?).

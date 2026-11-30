@@ -60,6 +60,7 @@ module SemanticLogger
         @snapshots        = []
         @metric_events    = []
         @metric_validator = Metric::Validator.new
+        @observers        = []
         @created          = ObjectSpace::WeakMap.new
       end
 
@@ -136,6 +137,39 @@ module SemanticLogger
         @metric_validator.report_failure(kind, name, e)
       end
 
+      # Registers the block, standing in for a logger (see Base#observe_metrics), without a scope, since it
+      # is not told which logger it stands in for.
+      def observe_metrics(&block)
+        raise(ArgumentError, "observe_metrics needs a block, which reports the current values") unless block
+
+        register_observer(Metric::Observer.new(nil, &block))
+      end
+
+      # Keeps the observer, standing in for a logger or for the processor, without calling its block (see
+      # #read_observers). Returns the observer.
+      def register_observer(observer)
+        @observers << observer
+        observer
+      end
+
+      # Calls the block of each observer registered while it stood in, unless removed, as a collection of
+      # the metrics would, and captures each value it reports in #metric_events: for a counter its running
+      # total, rather than its increase. Raises what a block raises, so that the test fails.
+      # Returns [Array<MetricEvent>] the metric calls captured so far.
+      #
+      # Called by the helpers of Minitest and RSpec that capture metric calls, once their block returns.
+      def read_observers
+        @observers.each do |observer|
+          observer.read do |reading|
+            record_metric(
+              reading.kind, reading.name, reading.value,
+              unit: reading.unit, dimensions: reading.dimensions, scope: observer.scope
+            )
+          end
+        end
+        metric_events
+      end
+
       # Returns [true]: it captures the metric calls whether or not a metric appender is present, so a
       # log call that has a metric records it at every level (see Base#collecting_metrics?), when it
       # stands in for a logger or for the processor.
@@ -143,7 +177,7 @@ module SemanticLogger
         true
       end
 
-      # Discards the log events, snapshots, and metric calls captured.
+      # Discards the log events, snapshots, and metric calls captured, but not the observers.
       def clear
         @events.clear
         @snapshots.clear

@@ -160,6 +160,37 @@ class MinitestHelpersTest < Minitest::Test
       assert_equal %w[users.signup users.signup.time users.signup.size], metrics.map(&:name)
     end
 
+    it "captures what the observe_metrics blocks registered meanwhile report, once its block returns" do
+      size     = 0
+      metrics  = semantic_logger_metrics do
+        SemanticLogger["Pool"].observe_metrics do |observed|
+          observed.gauge("pool.size", size)
+          observed.counter("pool.checkouts", 7, dimensions: {pool: "main"})
+        end
+        SemanticLogger["Pool"].observe_metrics { flunk }.remove
+        size = 5
+      end
+
+      assert_equal 2, metrics.size
+      assert_metric(metrics, name: "pool.size", kind: :gauge, value: 5, scope: "Pool")
+      assert_metric(metrics, name: "pool.checkouts", kind: :counter, value: 7, dimensions: {pool: "main"})
+    end
+
+    it "captures what the observe_metrics blocks of the supplied class report, without a scope" do
+      metrics = semantic_logger_metrics(klass: Signup) do
+        Signup.logger.observe_metrics { |observed| observed.gauge("signups.waiting", 3) }
+      end
+
+      assert_metric(metrics, name: "signups.waiting", kind: :gauge, value: 3, scope: :nil)
+      assert_equal 1, metrics.size
+    end
+
+    it "raises what an observe_metrics block raises" do
+      assert_raises(KeyError) do
+        semantic_logger_metrics { SemanticLogger["Pool"].observe_metrics { {}.fetch(:size) } }
+      end
+    end
+
     it "keeps semantic_logger_events returning the log events only" do
       events = semantic_logger_events { Signup.new.call("free") }
 

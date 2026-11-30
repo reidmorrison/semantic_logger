@@ -5,6 +5,8 @@ require "semantic_logger/metric/snapshot"
 require "semantic_logger/metric/aggregator"
 require "semantic_logger/metric/validator"
 require "semantic_logger/metric/internal_metrics"
+require "semantic_logger/metric/observer"
+require "semantic_logger/metric/observers"
 
 module SemanticLogger
   module Metric
@@ -19,7 +21,8 @@ module SemanticLogger
     # Before it records a metric, it asks its Validator whether to drop it, such as a negative counter
     # amount, which warns once on the internal logger.
     #
-    # At each collection it first asks its InternalMetrics to record Semantic Logger's own metrics,
+    # At each collection it first has its Observers report their current values, and then asks its
+    # InternalMetrics to record Semantic Logger's own metrics,
     # which they do only while a metric appender writes them.
     #
     # Its thread ticks at the shortest metrics interval of the appenders, which it asks the processor
@@ -47,10 +50,12 @@ module SemanticLogger
       # reported for each.
       REPORTED_CONFLICTS_LIMIT = 1000
 
-      def initialize(aggregator: Aggregator.new, validator: Validator.new, internal_metrics: InternalMetrics.new)
+      def initialize(aggregator: Aggregator.new, validator: Validator.new, internal_metrics: InternalMetrics.new,
+                     observers: Observers.new)
         @aggregator                  = aggregator
         @validator                   = validator
         @internal_metrics            = internal_metrics
+        @observers                   = observers
         @collecting                  = false
         @thread                      = nil
         @lock                        = Mutex.new
@@ -96,6 +101,12 @@ module SemanticLogger
         @validator.report_failure(kind, name, exception)
       end
 
+      # Registers the observer, whose block is called at each collection (see Observers). Whether or not it
+      # collects: the block is only called while it does. Returns the observer.
+      def register_observer(observer)
+        @observers.add(observer)
+      end
+
       # Starts collecting, and the thread that collects at each interval unless it runs, since a metric
       # appender was added. Wakes the thread up, so that it starts the next interval on the shortest
       # interval now, rather than the one it was waiting for.
@@ -115,7 +126,10 @@ module SemanticLogger
         restarted = false
         exclusively do
           restarted = !@collecting
-          restart_interval if restarted
+          if restarted
+            restart_interval
+            @observers.restart
+          end
           @collecting = true
           spawn unless @thread&.alive?
         end
@@ -140,9 +154,10 @@ module SemanticLogger
         nil
       end
 
-      # Collects the snapshot of the metrics recorded since the last one, up to `now`, and hands it to the
-      # current processor, which gives it to the metric appenders (see Processor#log_metrics). Returns
-      # false without collecting when not collecting.
+      # Collects the snapshot of the metrics recorded since the last one, up to `now`, by default once
+      # the observers have reported their values, and hands it to the current processor, which gives it
+      # to the metric appenders (see Processor#log_metrics). Returns false without collecting when not
+      # collecting.
       #
       # In a signal trap, where the Aggregator cannot lock its Mutex, returns false without collecting:
       # the next tick, or flush, outside the trap, delivers what it holds.
@@ -150,7 +165,7 @@ module SemanticLogger
       # Called by the thread at each interval, and by SemanticLogger.flush, so that the flush at exit
       # delivers the last partial interval. The snapshots of two calls at once may reach the appenders
       # in either order, which they allow for (see Snapshots#log_metrics).
-      def deliver(now = Time.now)
+      def deliver(now = nil)
         return false unless @collecting
 
         renew_after_fork unless @pid == ::Process.pid
@@ -243,6 +258,7 @@ module SemanticLogger
       def renew_after_fork
         kept              = CoreExt::Process.daemon?
         @aggregator       = new_aggregator unless kept
+        @observers.renew_after_fork(keep: kept)
         @internal_metrics = safely(@internal_metrics) { @internal_metrics.for_child(keep: kept) }
         @lock             = Mutex.new
         @wakeup           = Thread::Queue.new
@@ -250,12 +266,14 @@ module SemanticLogger
         @pid              = ::Process.pid
       end
 
-      # Returns [Snapshot|nil] the snapshot collected up to `now`, with Semantic Logger's own metrics
-      # (see InternalMetrics#record), its dimensions redacted (see #redact), or nil in a signal trap. Each
+      # Returns [Snapshot|nil] the snapshot collected up to `now`, or the current time when nil, with
+      # what the observers report (see Observers#observe) and Semantic Logger's own metrics (see
+      # InternalMetrics#record), its dimensions redacted (see #redact), or nil in a signal trap. Each
       # collection of the process runs here, by the thread or a flush.
       def collect(now)
+        safely { @observers.observe(self) }
         safely { @internal_metrics.record(@aggregator) }
-        redact(@aggregator.collect(now))
+        redact(@aggregator.collect(now || Time.now))
       rescue ThreadError
         nil
       end
