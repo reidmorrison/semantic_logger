@@ -20,6 +20,8 @@ SemanticLogger.named_tagged(request_id: "req-1") do
   logger.increment("orders.created", dimensions: {plan: "pro"})
   logger.time("orders.charge", dimensions: {gateway: "stripe"}) { sleep(0.02) }
 end
+# Most charges need no retry: the percentiles of this histogram must count its zeros.
+[0, 0, 0, 2].each { |retries| logger.record("orders.charge.retries", retries, unit: "{retry}") }
 logger.warn("Payment retried", attempt: 2)
 logger.error(ArgumentError.new("no route matches [GET] /missing"))
 
