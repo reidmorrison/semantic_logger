@@ -33,7 +33,8 @@ module SemanticLogger
         # scope:      Name of the logger that recorded it, a frozen String, as the instrumentation scope
         #             (the meter) of an OpenTelemetry metric is; nil for Semantic Logger's own metrics, and
         #             once the scopes of a snapshot are merged (see Snapshot#without_scopes).
-        # kind:       :counter or :histogram.
+        # kind:       :counter or :histogram. A later version may add others, such as :gauge, so a metric
+        #             appender checks for each kind that it writes, and skips any other.
         # name:       Name of the metric.
         # unit:       Unit of the values, such as "s" or "By", or nil.
         # dimensions: Frozen Hash of the dimensions of the series, empty when it has none. From the
@@ -65,6 +66,11 @@ module SemanticLogger
           @kind == :histogram
         end
 
+        # Whether it is a value that goes up and down, whose values must not be added together.
+        def gauge?
+          @kind == :gauge
+        end
+
         def internal?
           @internal
         end
@@ -89,9 +95,17 @@ module SemanticLogger
         end
 
         # Returns a new point for the same series, holding the values of this point and of `later`:
-        # counter sums are added, histograms merged into a copy of this one.
+        # counter sums are added, histograms merged into a copy of this one, and for any other kind the
+        # value of `later` is kept.
         def merge(later)
-          value = counter? ? @value + later.value : @value.dup.merge(later.value)
+          value =
+            if counter?
+              @value + later.value
+            elsif histogram?
+              @value.dup.merge(later.value)
+            else
+              later.value
+            end
           Point.new(kind: @kind, name: @name, unit: @unit, dimensions: @dimensions, value: value, internal: @internal,
                     scope: @scope)
         end
@@ -206,7 +220,8 @@ module SemanticLogger
       end
 
       # Returns [Hash] for each key that the block gives for a point, such as its name, the kind, unit and
-      # value of its points merged: the sum of their counter values, or one histogram merging theirs. The
+      # value of its points merged: the sum of their counter values, or one histogram merging theirs, and for
+      # any other kind the value of the last of them. The
       # first point of a key gives it its kind and unit: a point of the same key with another kind or unit,
       # possible only once snapshots of several intervals are merged, is left out, as the Aggregator leaves
       # out a record of a name with another kind or unit within one interval.
@@ -325,6 +340,7 @@ module SemanticLogger
       # The value merged so far for a key of #merged_by, with that of the point.
       def merged_value(value, point)
         return value + point.value if point.counter?
+        return point.value unless point.histogram?
 
         (value.frozen? ? value.dup : value).merge(point.value)
       end

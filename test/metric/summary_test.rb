@@ -81,6 +81,18 @@ module Metric
           assert_nil log.dimensions
         end
 
+        it "writes nothing for a kind that it does not know" do
+          summary = SemanticLogger.add_appender(metric: :summary)
+          other   = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
+          counter = SemanticLogger::Metric::Snapshot::Point.new(kind: :counter, name: "jobs", value: 1)
+          summary.write_metrics(
+            SemanticLogger::Metric::Snapshot.new(start_time: Time.now, end_time: Time.now, points: [other, counter])
+          )
+          SemanticLogger.flush
+
+          assert_equal(%w[jobs], entries.map(&:message))
+        end
+
         it "writes a histogram as its count, sum, min, max, and percentiles, rounded" do
           SemanticLogger.add_appender(metric: :summary)
           100.times { |i| logger.time("supplier.add_user", duration: (i + 1) * 10.0) }

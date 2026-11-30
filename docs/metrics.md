@@ -850,7 +850,7 @@ class MyMetrics < SemanticLogger::Subscriber
     snapshot.each do |point|
       if point.counter?
         @client.count(point.name, point.value, tags: point.dimensions)
-      else
+      elsif point.histogram?
         histogram = point.value
         @client.distribution(
           point.name,
@@ -888,6 +888,10 @@ end
 SemanticLogger.add_appender(metric: MyMetrics.new(client: client, interval: 10))
 ~~~
 
+Check for each kind of point that the appender writes, as above, and skip any other, rather than
+treating every point that is not a counter as a histogram: a later version may add a kind of metric,
+whose value is something else.
+
 An appender that defines its own `initialize` passes the `interval:` and `internal_metrics:`
 options on to `super`; one that defines its own `flush`, `close`, or `reopen` calls `super` from it,
 so that a flush writes what the appender holds, and a forked child discards what it inherited. A
@@ -910,13 +914,13 @@ A `SemanticLogger::Metric::Snapshot` is frozen, and holds the metrics of one int
 | `start_time`, `end_time` | The start and end of the interval, as `Time`. |
 | `each { \|point\| }`, `points` | Each `Point`, one per series. A snapshot is `Enumerable`. |
 | `size`, `empty?` | The number of series, and whether there are none. |
-| `merged_by { \|point\| key }` | A Hash of `[kind, unit, value]` for each key that the block gives, merging the points with that key: the sum of their counter values, or one histogram merging theirs. The first point of a key gives it its kind and unit; a later point with another kind or unit is left out. For a destination that keys its metrics by less than a series, such as by name alone, as StatsD and New Relic do. |
+| `merged_by { \|point\| key }` | A Hash of `[kind, unit, value]` for each key that the block gives, merging the points with that key: the sum of their counter values, one histogram merging theirs, or for any other kind the value of the last point. The first point of a key gives it its kind and unit; a later point with another kind or unit is left out. For a destination that keys its metrics by less than a series, such as by name alone, as StatsD and New Relic do. |
 
 Each `SemanticLogger::Metric::Snapshot::Point` is frozen too:
 
 | Method | Returns |
 |--------|---------|
-| `kind`, `counter?`, `histogram?` | `:counter` or `:histogram`. |
+| `kind`, `counter?`, `histogram?`, `gauge?` | `:counter` or `:histogram`. A later version may add others, such as `:gauge`, so skip any other kind. |
 | `name` | The metric name, a String. |
 | `unit` | The unit, such as `"s"` or `"By"`, or `nil`. |
 | `dimensions` | A frozen Hash with String keys, empty when the series has none, with the values of sensitive keys already redacted (see [Metric dimensions](security.html#metric-dimensions)). |

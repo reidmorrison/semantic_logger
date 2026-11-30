@@ -26,6 +26,22 @@ module Metric
           refute_predicate point, :histogram?
         end
 
+        it "knows a gauge, which is neither a counter nor a histogram" do
+          point = new_point(kind: :gauge, name: "queue.size", value: 1)
+
+          assert_predicate point, :gauge?
+          refute_predicate point, :counter?
+          refute_predicate point, :histogram?
+        end
+
+        it "keeps the later value of a kind that it does not know" do
+          first  = new_point(kind: :other, name: "other", value: "first")
+          second = new_point(kind: :other, name: "other", value: "second")
+
+          assert_equal "second", first.merge(second).value
+          assert_equal "second", snapshot(0, 60, first, second).merged_by(&:name)["other"].last
+        end
+
         it "is frozen, with a frozen copy of its dimensions and a frozen value" do
           dimensions = {queue: "a"}
           value      = histogram(1)

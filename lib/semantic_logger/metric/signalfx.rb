@@ -255,7 +255,7 @@ module SemanticLogger
 
           if point.counter?
             datapoints.counter(class_action ? "#{name}.counter" : name, point.value, dimensions)
-          else
+          elsif point.histogram?
             add_to_histograms(histograms, point, [name, dimensions, class_action])
           end
         end
