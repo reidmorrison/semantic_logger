@@ -247,8 +247,10 @@ module SemanticLogger
   # assign them again instead.
   #
   # When an entry cannot be redacted, for example because the keys raise an error, the field is
-  # replaced with `{redaction_failed: "ErrorClass"}`, and the error is reported to the internal
-  # logger.
+  # replaced with `{redaction_failed: "ErrorClass"}`, and the class of the error, and where it was
+  # raised, are reported to the internal logger. After an exception that is not one of
+  # Redactor::FAILURES, the whole entry is not written, and is reported in the same way, or, for a
+  # stack overflow, with the exception.
   #
   # Example:
   #   SemanticLogger.sensitive_keys = [:password, :secret, :token, :authorization]

@@ -294,22 +294,30 @@ class AppendersTest < Minitest::Test
         it "never writes an entry that cannot be redacted, nor reports the message, and writes the next one" do
           unusual   = Class.new(Exception) # rubocop:disable Lint/InheritException
           recording = SemanticLogger::Test::CaptureLogEvents.new
-          internal  = StringIO.new
+          reported  = Queue.new
+          report    = ->(*args) { reported << args }
           SemanticLogger.sensitive_keys = ->(name) { name == "password" && raise(unusual, "s3cret") }
           processor = SemanticLogger::Processor.new(max_queue_size: -1)
           processor.appenders << recording
           SemanticLogger::Logger.stub(:processor, processor) do
-            processor.logger.stub(:warn, ->(message, *) { internal.puts(message) }) do
-              processor.log(log)
-              processor.log(SemanticLogger::Log.new("Test", :info).tap { |entry| entry.message = "next" })
+            processor.logger.stub(:warn, report) do
+              processor.logger.stub(:error, report) do
+                processor.log(log)
+                processor.log(SemanticLogger::Log.new("Test", :info).tap { |entry| entry.message = "next" })
 
-              assert processor.flush
+                assert processor.flush
+              end
             end
           end
 
+          # Every argument, since an exception given to the internal logger would be written with its message.
+          reports = Array.new(reported.size) { reported.pop }
+
           assert_equal(["next"], recording.events.map(&:message))
-          assert_match(/Redacting sensitive keys raised #<Class:.*, so the log entry was not written$/, internal.string)
-          refute_match(/s3cret/, internal.string)
+          assert_equal [1], reports.map(&:size)
+          assert_match(/\ARedacting sensitive keys raised #<Class:.*, so the log entry was not written\z/,
+                       reports.first.first)
+          refute_match(/s3cret/, reports.first.first)
         ensure
           processor&.close
         end

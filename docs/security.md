@@ -215,8 +215,10 @@ When an entry cannot be redacted, for example because a Proc raises an error, th
 with `{redaction_failed: "ErrorClass"}`, never written as it is. The error's class, and where it was
 raised, are reported to the internal logger, but not its message, which could hold the value. After an
 exception that is not a `StandardError`, `ScriptError` (such as `NotImplementedError`), `SecurityError`, or
-`NoMemoryError`, the whole entry is not written, and is reported in the same way. Either way, the
-entries after it are still written.
+`NoMemoryError`, the whole entry is not written, and is reported in the same way. After a stack
+overflow, a `SystemStackError`, it is not written either, but the report includes the exception with
+its message, so never raise one yourself with a value in it. In every case, the entries after it are
+still written.
 
 #### Metric dimensions
 

@@ -311,14 +311,14 @@ module SemanticLogger
       appender
     end
 
-    # Counts the change, then builds the captures at once, so that a Ractor other than the main one
-    # captures what the appenders now need before the main Ractor logs again (see
-    # SourceCaptures.publish). Not while Array builds the list, before #initialize made them.
     # Returns [true|false] whether the message was redacted. A field that raises one of the
     # Redactor::FAILURES as it is redacted was replaced. Any other exception, which would stop the
     # processor and be reported with its message, which could hold the data being redacted, is reported
     # without it, as one that an appender raises is reported, and the message must not be written. A
     # stack overflow is raised (see #log).
+    #
+    # Also in synchronous mode, on a thread of the application, so an exception meant for its code, such as
+    # that of a timeout, does not reach it when raised here: as while an appender writes (see #log).
     def redact(log, redactor)
       log.redact(redactor)
       true
@@ -329,6 +329,9 @@ module SemanticLogger
       false
     end
 
+    # Counts the change, then builds the captures at once, so that a Ractor other than the main one
+    # captures what the appenders now need before the main Ractor logs again (see
+    # SourceCaptures.publish). Not while Array builds the list, before #initialize made them.
     def source_captures_changed
       SourceCaptures.changed
       @current_captures&.rebuild
