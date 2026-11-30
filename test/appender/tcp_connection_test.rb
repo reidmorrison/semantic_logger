@@ -1,4 +1,5 @@
 require_relative "../test_helper"
+require "timeout"
 require_relative "../tls_server"
 
 module Appender
@@ -204,6 +205,57 @@ module Appender
           accepted&.close
         end
 
+        # More than is read at once, so that it is read until the end of the connection.
+        ["X", "220 welcome\r\n", "x" * 100_000].each do |sent|
+          it "connects again when the server sent #{sent.bytesize} bytes, and then closed the connection" do
+            @connection = Connection.new(server: server_name)
+            @connection.reopen
+            first = listener.accept
+            first.write(sent)
+            first.close
+            sleep 0.05
+            @connection.write("after\n")
+
+            assert listener.wait_readable(2), "it did not connect again"
+            accepted = listener.accept
+
+            assert_equal "after\n", line(accepted)
+          ensure
+            accepted&.close
+          end
+        end
+
+        it "keeps the connection, and discards what the server sent, while the server has not closed it" do
+          @connection = Connection.new(server: server_name)
+          @connection.reopen
+          accepted = listener.accept
+          accepted.write("x" * 100_000)
+          sleep 0.05
+          @connection.write("one\n")
+          @connection.write("two\n")
+
+          assert_equal "one\n", line(accepted)
+          assert_equal "two\n", line(accepted)
+          refute listener.wait_readable(0), "it connected again"
+          assert_equal :wait_readable,
+                       @connection.instance_variable_get(:@socket).read_nonblock(1, exception: false)
+        ensure
+          accepted&.close
+        end
+
+        it "stops reading, and writes, when the server never stops sending" do
+          @connection = Connection.new(server: server_name)
+          @connection.reopen
+          accepted = listener.accept
+          endless  = @connection.instance_variable_get(:@socket)
+          endless.define_singleton_method(:read_nonblock) { |size, *, **| "x" * size }
+          Timeout.timeout(5) { @connection.write("written\n") }
+
+          assert_equal "written\n", line(accepted)
+        ensure
+          accepted&.close
+        end
+
         it "writes once more on a new connection when the write fails before any of the data was sent" do
           @connection = Connection.new(server: server_name)
           @connection.reopen
@@ -275,11 +327,42 @@ module Appender
 
         after { server.close }
 
+        # Returns [OpenSSL::SSL::SSLSocket] the next connection to the listener, once its TLS handshake is done.
+        def accept_tls
+          ssl            = OpenSSL::SSL::SSLSocket.new(listener.accept, TlsServer.context)
+          ssl.sync_close = true
+          ssl.accept
+        end
+
         it "writes over TLS when the certificate is not verified" do
           @connection = Connection.new(server: "127.0.0.1:#{server.port}", ssl: {verify_mode: OpenSSL::SSL::VERIFY_NONE})
           @connection.write("secret\n")
 
           assert_equal ["secret"], server.received(1, 1)
+        end
+
+        # In one TLS record, or several, which OpenSSL decrypts a record at a time.
+        [["X"], ["220 welcome\r\n"], ["x" * 100_000], %w[one two three]].each do |records|
+          it "connects again when the server sent #{records.sum(&:bytesize)} bytes in #{records.size} " \
+             "write(s), and then closed the connection" do
+            # Creates the listener before the thread that accepts its connections.
+            @connection = Connection.new(server: server_name, ssl: {verify_mode: OpenSSL::SSL::VERIFY_NONE})
+            accepted    = Thread::Queue.new
+            thread      = Thread.new { 2.times { accepted << accept_tls } }
+            @connection.reopen
+            first = accepted.pop(timeout: 5)
+            records.each { |record| first.write(record) }
+            first.close
+            sleep 0.05
+            @connection.write("after\n")
+            second = accepted.pop(timeout: 2)
+
+            assert second, "it did not connect again"
+            assert_equal "after\n", second.gets
+          ensure
+            thread&.kill&.join
+            second&.close
+          end
         end
 
         it "raises ConnectError for a certificate that does not verify, so that the entry is written again later" do

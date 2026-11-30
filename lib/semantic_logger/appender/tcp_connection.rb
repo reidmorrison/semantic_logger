@@ -70,6 +70,13 @@ module SemanticLogger
                        Errno::EHOSTUNREACH, Errno::ENETUNREACH, IOError, OpenSSL::SSL::SSLError].freeze
       private_constant :WRITE_ERRORS, :CLOSED_ERRORS
 
+      # The bytes to read at once of what the server sent, the most that a TLS record holds, and the most to discard
+      # before a write: more than a server that closed the connection usually leaves to be read, so that the close
+      # behind it is found, but limited, so that a server that never stops sending cannot hold up the write.
+      READ_SIZE   = 16 * 1024
+      MAX_DISCARD = 16 * 1024 * 1024
+      private_constant :READ_SIZE, :MAX_DISCARD
+
       # [Array<String>] the servers, as "host:port", in the order given.
       attr_reader :servers
 
@@ -325,10 +332,20 @@ module SemanticLogger
 
       # Whether the server closed the connection, such as one that was idle, which the next write would only find
       # out after the data was accepted, so that it would be lost.
+      #
+      # What the server sent before it closed the connection, such as a banner or an error message, comes before
+      # the close, so it is read, and discarded, up to MAX_DISCARD. It reads from the connection without first
+      # checking that its socket is readable, since OpenSSL can hold data that it has already read from the socket.
       def closed_by_peer?
-        return false unless @socket.to_io.wait_readable(0)
+        discarded = 0
+        while discarded < MAX_DISCARD
+          received = @socket.read_nonblock(READ_SIZE, exception: false)
+          # nil at the end of the connection, or :wait_readable or :wait_writable when there is nothing to read.
+          return received.nil? unless received.is_a?(String)
 
-        @socket.read_nonblock(1, exception: false).nil?
+          discarded += received.bytesize
+        end
+        false
       rescue *WRITE_ERRORS
         true
       end
