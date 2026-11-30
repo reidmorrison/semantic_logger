@@ -2,6 +2,7 @@ require_relative "../test_helper"
 require_relative "fake_bunny"
 require_relative "../forked_child_helper"
 require_relative "../tls_server"
+require_relative "../rabbitmq_server"
 
 module Appender
   class RabbitmqTest < Minitest::Test
@@ -446,6 +447,39 @@ module Appender
 
           assert_empty during
           assert_equal [StandardError], bunnies.last.recoverable_exceptions
+        end
+
+        {"does not answer" => false, "drops the connection" => true}.each_pair do |description, drop|
+          it "leaves no connection or thread behind when RabbitMQ #{description} as it opens a channel" do
+            server          = RabbitmqServer.new(drop: drop)
+            sessions        = []
+            new             = Bunny.method(:new)
+            threads         = Thread.list
+            internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+            SemanticLogger::Processor.stub(:logger, internal_logger) do
+              Bunny.stub(:new, ->(*args) { new.call(*args).tap { |session| sessions << session } }) do
+                @appender = SemanticLogger::Appender::Rabbitmq.new(
+                  rabbitmq_host: "127.0.0.1", port: server.port, continuation_timeout: 200,
+                  network_recovery_interval: 0.1
+                )
+
+                2.times { assert_raises(Timeout::Error) { @appender.log(log_with("one")) } }
+              end
+            end
+            # Longer than Bunny waits before it connects again.
+            sleep(0.5)
+            bunny_threads = (Thread.list - threads).select do |thread|
+              thread.backtrace.to_a.any? { |line| line.include?("/bunny/") }
+            end
+
+            assert_equal 3, sessions.size
+            assert_equal 3, server.accepted, "Bunny should not connect again"
+            assert(sessions.none? { |session| session.transport.open? })
+            assert_empty bunny_threads
+            assert_empty(internal_logger.events.map(&:message).grep(/Could not close/))
+          ensure
+            server&.close
+          end
         end
 
         it "closes the socket, without a report, when the TLS handshake fails" do

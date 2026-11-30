@@ -153,6 +153,9 @@ class FakeBunny
     self
   end
 
+  # Like Bunny::Session#transport, whose #close closes only the socket.
+  def transport = self
+
   # Like Bunny::Session#recoverable_exceptions, the errors that the connection recovers from.
   attr_writer :recoverable_exceptions
 

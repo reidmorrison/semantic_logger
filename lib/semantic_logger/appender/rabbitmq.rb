@@ -262,24 +262,31 @@ module SemanticLogger
         recoverable                       = connection.recoverable_exceptions
         connection.recoverable_exceptions = []
         connection.start
-      rescue StandardError
-        close_unstarted(connection)
-        raise
-      ensure
         connection.recoverable_exceptions = recoverable
+      rescue StandardError
+        abandon(connection, "that could not be started")
+        raise
       end
 
-      # Closes a connection that could not be started, without waiting for an answer, which nothing would read.
-      # Bunny first tells RabbitMQ, which raises when the TLS handshake failed, and leaves the socket open: then
-      # closes only the socket. Reports an error closing it, rather than raising it, as #close_unused does.
-      def close_unstarted(connection)
+      # Closes a connection that could not be started, or on which a channel could not be opened, for good:
+      # - Turns off Bunny's recovery first. A connection that was lost would otherwise connect again, since Bunny
+      #   also recovers from the ShutdownSignal with which it stops the thread that recovers it.
+      # - Does not wait for RabbitMQ to answer. When no answer arrives, Bunny raises before it stops its threads and
+      #   closes the socket.
+      # - When closing it raises all the same, such as after a failed TLS handshake, closes only the socket, which
+      #   ends the thread that reads from it.
+      #
+      # Reports an error closing it, with the given description of the connection, rather than raising it, since the
+      # caller raises the error that it could not be used for.
+      def abandon(connection, description)
+        connection.recoverable_exceptions = []
         begin
           connection.close(false)
         rescue StandardError
           connection.transport.close
         end
       rescue StandardError => e
-        logger.warn("Could not close the RabbitMQ connection that could not be started", e)
+        logger.warn("Could not close the RabbitMQ connection #{description}", e)
       end
 
       # Returns [Array(Bunny::Channel, Thread::Queue)] a new channel on the given connection, which has
@@ -289,22 +296,21 @@ module SemanticLogger
       # the channel was replaced: each channel has its own queue, so that it is never reported for another.
       #
       # When creating the channel raises, such as Bunny::ClientTimeout from a broker too busy to answer, closes
-      # the connection before raising: its reader and heartbeat threads would otherwise keep it open, and
-      # recovering, unused.
+      # the connection before raising (see #abandon): its reader and heartbeat threads would otherwise keep it
+      # open, and recovering, unused.
       def create_channel(connection)
         channel = connection.create_channel
         closes  = Thread::Queue.new
         channel.on_error { |_channel, close| closes << close }
         [channel, closes]
       rescue StandardError
-        close_unused(connection, "whose channel could not be created")
+        abandon(connection, "whose channel could not be created")
         raise
       end
 
       # Closes a connection that the appender does not publish on, which closes its channel. Reports an
       # error to the internal logger, with the given description of the connection, rather than raising it:
-      # after a reopen, the appender already publishes on the new connection, and when creating a channel
-      # failed, that is the error to raise.
+      # after a reopen, the appender already publishes on the new connection.
       def close_unused(connection, description)
         connection&.close
       rescue StandardError => e
