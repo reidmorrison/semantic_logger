@@ -1,4 +1,5 @@
 require_relative "../test_helper"
+require "open3"
 require_relative "../forked_child_helper"
 require_relative "../tls_server"
 
@@ -1181,6 +1182,22 @@ module Appender
 
             assert_equal({"x-token" => "last"}, appender.header.select { |name, _| name.casecmp?("x-token") })
           end
+        end
+
+        # In a process of its own, since the test frameworks load StringIO. It does not check that
+        # StringIO is not loaded there, since RUBYOPT can load it, such as for a debugger.
+        it "compresses a request when the application has not loaded StringIO" do
+          script = <<~RUBY
+            require "semantic_logger"
+            compressed = SemanticLogger::Appender::Http.allocate.send(:compress_data, "body" * 100)
+            print(Zlib.gunzip(compressed).bytesize)
+          RUBY
+          output, errors, status = Open3.capture3(
+            RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script
+          )
+
+          assert_predicate status, :success?, errors
+          assert_equal "400", output
         end
 
         it "sets the Content-Encoding of compressed requests over one given in another case" do

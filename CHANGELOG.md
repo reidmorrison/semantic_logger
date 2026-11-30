@@ -346,6 +346,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Fixed
 
+- The HTTP appenders no longer fail to send with `compress: true` in an application that has not loaded
+  `stringio` itself, where each request raised a `NameError`.
 - The detail that Ruby adds to the message of a logged exception (see `log_exception_details`) is no
   longer left out when it holds invalid UTF-8, such as when it quotes invalid input, or is in an
   encoding that cannot be compared with that of the message. `Log#exception_details` always returns
