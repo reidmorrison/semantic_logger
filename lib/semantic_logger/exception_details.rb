@@ -9,7 +9,9 @@ module SemanticLogger
     private_constant :DETAILED_MESSAGE
 
     # Returns [String] the detail that #detailed_message adds to the exception's message, without
-    # the class name that Ruby also adds, or nil when there is none or it cannot be separated.
+    # the class name that Ruby also adds, or nil when there is none or it cannot be separated. It is
+    # converted to valid UTF-8 (see Utils.encode_utf8_string), such as when it quotes invalid input,
+    # since matching against invalid text would raise and the detail would be lost.
     #
     # Never raises, so that an exception's own #detailed_message cannot stop a log entry being
     # written, nor its #message, which Ruby's #detailed_message calls: as Utils.exception_message,
@@ -22,7 +24,7 @@ module SemanticLogger
       # An override that does not build on Ruby's message cannot be separated from it.
       return unless detailed.is_a?(String) && detailed.start_with?(base)
 
-      details = detailed.delete_prefix(base).sub(/\A\n+/, "").rstrip
+      details = Utils.encode_utf8_string(detailed.delete_prefix(base)).sub(/\A\n+/, "").rstrip
       details unless details.empty?
     rescue StandardError, ScriptError
       nil
