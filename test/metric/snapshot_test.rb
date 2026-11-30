@@ -74,6 +74,35 @@ module Metric
           assert_equal({"pool" => [:up_down_counter, nil, 3]}, snapshot(0, 60, first, second).merged_by(&:name))
         end
 
+        it "leaves out the series of an up-down counter that a later snapshot no longer has" do
+          earlier, later = [%w[a 5], %w[b 7]].map do |pool, value|
+            [new_point(kind: :up_down_counter, name: "pool", value: value.to_i, dimensions: {pool: pool}),
+             new_point(kind: :gauge, name: "size", value: value.to_i, dimensions: {pool: pool}),
+             new_point(kind: :counter, name: "jobs", value: value.to_i, dimensions: {pool: pool})]
+          end
+          merged = snapshot(0, 60, *earlier).merge(snapshot(60, 120, *later))
+
+          assert_equal({"pool" => [:up_down_counter, nil, 7], "size" => [:gauge, nil, [5, 7]],
+                        "jobs" => [:counter, nil, 12]}, merged.merged_by(&:name))
+        end
+
+        it "leaves out the series of an up-down counter in the unit it had before" do
+          first, second = [[nil, 5], ["{c}", 9]].map do |unit, value|
+            new_point(kind: :up_down_counter, name: "pool", value: value, unit: unit)
+          end
+
+          assert_equal [second], snapshot(0, 60, first).merge(snapshot(60, 120, second)).points
+        end
+
+        it "keeps the series of an up-down counter that a later snapshot has none of" do
+          first = new_point(kind: :up_down_counter, name: "pool", value: 5, dimensions: {pool: "a"})
+
+          [new_point(kind: :up_down_counter, name: "other", value: 1),
+           new_point(kind: :up_down_counter, name: "pool", value: 1, internal: true)].each do |other|
+            assert_includes snapshot(0, 60, first).merge(snapshot(60, 120, other)).points, first
+          end
+        end
+
         it "adds the up-down counters of the scopes of a snapshot" do
           points = %w[A B].map do |scope|
             new_point(kind: :up_down_counter, name: "pool", value: 2, time: Time.at(10), scope: scope)

@@ -17,7 +17,7 @@ module SemanticLogger
     # Each gauge series is sent as a `gauge` datapoint holding the value last set in the interval, in the
     # unit it was set in, stamped with when it was set. Of those sent with the same name and dimensions
     # (see below), the one set last is sent. An up-down counter is sent in the same way, except that the
-    # totals of those sent with the same name and dimensions are added together.
+    # totals of those sent with the same name, dimensions, and unit are added together.
     #
     # SignalFx takes no exponential histograms in this API, so each histogram series is sent as:
     #   <name>        gauge    the mean
@@ -270,11 +270,13 @@ module SemanticLogger
           elsif point.histogram?
             add_to_histograms(histograms, point, [name, dimensions, class_action])
           elsif point.gauge? || point.up_down_counter?
-            key         = [class_action ? "#{name}.gauge" : name, dimensions, point.kind]
+            # Totals in two units are never added. Of gauges, only the one set last is sent.
+            unit        = point.unit if point.up_down_counter?
+            key         = [class_action ? "#{name}.gauge" : name, dimensions, point.kind, unit]
             gauges[key] = gauges.key?(key) ? gauges[key].combine(point) : point
           end
         end
-        gauges.each_pair do |(metric, dimensions, _kind), point|
+        gauges.each_pair do |(metric, dimensions, _kind, _unit), point|
           datapoints.gauge(metric, point.value, dimensions, point.time)
         end
         histograms.each_pair { |series, (unit, histogram)| add_histogram(datapoints, series, unit, histogram) }

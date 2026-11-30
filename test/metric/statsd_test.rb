@@ -619,6 +619,15 @@ module Metric
         assert_equal %w[Pool.size:0|g Pool.size:-2|g Pool.size:5|g], packets
       end
 
+      it "sends an up-down counter of the same name as a counter too, and does not add another unit" do
+        points = [nil, "By"].map do |unit|
+          SemanticLogger::Metric::Snapshot::Point.new(kind: :up_down_counter, name: "jobs", value: 5, unit: unit)
+        end
+        appender.write_metrics(snapshot(*points, counter("jobs", 1)))
+
+        assert_equal %w[jobs:1|c jobs:5|g], packets
+      end
+
       it "leaves out an up-down counter whose total is not finite" do
         points = [1, 2].map do |id|
           SemanticLogger::Metric::Snapshot::Point.new(

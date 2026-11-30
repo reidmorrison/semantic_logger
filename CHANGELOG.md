@@ -54,7 +54,7 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   the previous collection. `metrics.up_down_counter(name, total, unit:, dimensions:)` reports a total
   that goes up and down, whose values can be added together, such as the number of connections in use:
   `metric: :otlp` sends it as a cumulative sum that is not monotonic, and the other appenders as a
-  gauge, `:statsd` and `:new_relic` with the total of all its series. It returns an object whose
+  gauge, `:statsd` and `:new_relic` with the total of its series of the same unit. It returns an object whose
   `remove` stops the calls. A block that raises, or
   takes longer than a second, is reported once on the internal logger, and is never interrupted. When
   it raises, none of what it reported in that call is recorded. A

@@ -34,7 +34,7 @@ module SemanticLogger
       # in every scope, in an interval, so a snapshot that it collected has one metric per name of a
       # scope. A merged snapshot, holding the points of more than one interval, may hold one name with
       # two units or kinds: each is then a metric of its own, of the same name, rather than one being
-      # left out (see .metrics).
+      # left out (see .metrics). Only an up-down counter keeps just its latest unit (see Snapshot#merge).
       module Encoder
         # AggregationTemporality AGGREGATION_TEMPORALITY_DELTA.
         DELTA = 1

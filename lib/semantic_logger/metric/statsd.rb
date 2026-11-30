@@ -27,7 +27,8 @@ module SemanticLogger
     # gauges: any other one is left out, without a warning, only in an interval in which it has several
     # series.
     #
-    # Up-down counters: one gauge packet, with the total of all their series.
+    # Up-down counters: one gauge packet, with the total of all their series, other than those in another
+    # unit than the first one.
     #
     # statsd-ruby has no tags, so the series of a metric name that differ only by their dimensions are
     # added together (counters) or merged (histograms), and the name is sent once per interval. A line
@@ -211,8 +212,10 @@ module SemanticLogger
       def write_metrics(snapshot)
         datagrams  = Datagrams.new(@statsd || connect_client)
         remainders = {}
-        # Gauges apart, so that one never leaves out a counter or a histogram of the same name.
-        snapshot.merged_by { |point| [point.name, point.gauge?] }.each do |(name, _gauge), (kind, unit, value)|
+        # Gauges and up-down counters apart, so that one never leaves out a counter or a histogram of the
+        # same name.
+        merged = snapshot.merged_by { |point| [point.name, point.gauge? || point.up_down_counter?] }
+        merged.each do |(name, _gauge), (kind, unit, value)|
           case kind
           when :counter
             send_counter(datagrams, name, value, remainders)
@@ -297,10 +300,11 @@ module SemanticLogger
         datagrams.gauge(point.name, point.value) if only_series?(stat, points)
       end
 
-      # A single gauge packet with the sum of the totals of the points, all sent as the same name, unless it
-      # is beyond the range of a Float.
+      # A single gauge packet with the sum of the totals of the points, all sent as the same name, that have
+      # the unit of the first one, unless it is beyond the range of a Float.
       def send_up_down_counter(datagrams, points)
-        total = points.sum(&:value)
+        unit  = points.first.unit
+        total = points.sum { |point| point.unit == unit ? point.value : 0 }
         datagrams.gauge(points.first.name, total) if total.to_f.finite?
       end
 

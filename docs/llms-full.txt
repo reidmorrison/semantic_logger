@@ -4190,7 +4190,8 @@ rode along with its log entry, so a metric on a `:debug` call was never sent whi
   anything, whatever the log level, and `observe_metrics`, for values read once per interval.
 * The `metric:` of a log call or a `measure_*` call is recorded at every level, and whether or not
   its `min_duration:` is met. The log entry itself still follows the log level, as before.
-* Metrics are aggregated in the process, as counters, histograms, and gauges, and each metric appender is
+* Metrics are aggregated in the process, as counters, histograms, gauges, and
+  up-down counters, and each metric appender is
   given what was recorded in each interval, 60 seconds by default, rather than one entry per call.
 * Without a metric appender nothing changes: the metric calls return at once, and a `metric:` on a
   log call is only part of the log entry, as in v5.
@@ -4379,10 +4380,13 @@ class ConnectionPool
   def start
     @observer = logger.observe_metrics do |metrics|
       stat = self.stat
-      metrics.gauge("pool.utilization", stat[:busy].fdiv(stat[:size]))
-      metrics.counter("pool.checkouts", stat[:checkouts], unit: "{checkout}")
-      metrics.up_down_counter("pool.connections", stat[:busy], unit: "{connection}", dimensions: {state: "used"})
-      metrics.up_down_counter("pool.connections", stat[:idle], unit: "{connection}", dimensions: {state: "idle"})
+      metrics.gauge("pool.utilization", stat[:busy].fdiv(stat[:size]), dimensions: {pool: name})
+      metrics.counter("pool.checkouts", stat[:checkouts], unit: "{checkout}", dimensions: {pool: name})
+      {"used" => stat[:busy], "idle" => stat[:idle]}.each_pair do |state, total|
+        metrics.up_down_counter(
+          "pool.connections", total, unit: "{connection}", dimensions: {pool: name, state: state}
+        )
+      end
     end
   end
 
@@ -4400,10 +4404,20 @@ The block is given an object with these methods:
 | `counter(name, total, unit: nil, dimensions: nil)` | Adds to a counter how much a running total, such as `GC.count`, went up since the previous collection. |
 | `up_down_counter(name, total, unit: nil, dimensions: nil)` | Sets a total that goes up and down, such as the number of connections in use. It may be negative. |
 
+**Several instances.** When several instances of a class report the same metrics, give the series of
+each one dimensions of its own, such as `pool:` above. Of a gauge, or an up-down counter, that they
+report with the same dimensions, only the last value is kept, rather than their total.
+
 **Gauge or up-down counter?** The values of an up-down counter can be added together: the connections
 in use and those idle add up to all the connections. Those of a gauge, such as a utilization, cannot.
-This matters most to the destinations without dimensions: `:statsd` sends the total of all the series
-of an up-down counter, but leaves out a gauge with more than one series.
+This matters most to the destinations without dimensions: `:statsd` sends the total of the series
+of an up-down counter that have the same unit, but leaves out a gauge with more than one series.
+
+**Series that are gone.** An appender with a longer interval than another, or that kept the metrics of
+an outage, merges several collections. A series of an up-down counter that the latest of them no
+longer reports, such as of a pool that was replaced, is then left out when that collection has another
+series of the same name, in whatever unit, so that its old total is not added. That includes a series
+that is missing only since its block raised, until a collection reports it again.
 
 **Counters.** The first total of each series adds `0`, since what it counted before then, such as
 since the process started, did not happen in this interval. That is also so for a series that the
@@ -4570,7 +4584,7 @@ at most:
   [OpenTelemetry](#opentelemetry-otlp)) may be given more series of a name recorded by several classes. The values of further dimension combinations are recorded in one
   overflow series, whose dimensions are `{"otel.metric.overflow" => true}`, as OpenTelemetry names
   it, so that the totals of counters and histograms stay right. For a gauge or an up-down counter, it holds the
-  value last set among them.
+  value last set among them, so the total of the series of an up-down counter is then too low.
 
 Within one interval a metric name has one kind (counter, histogram, gauge, or up-down counter) and one unit, in the loggers
 of every class: the first record of the name decides them. A later record of the same name with
@@ -4727,7 +4741,8 @@ anonymous class, are in a scope without a name, as its log records are. Semantic
 metrics are in the scope `SemanticLogger`,
 with the gem's version. Within a scope, each kind, name, and unit is sent as one OTLP metric, with a
 data point for each of its series. A snapshot that merges several intervals, during an outage, may
-hold one name in two units: each is sent as a metric of its own.
+hold one name in two units: each is sent as a metric of its own, apart from an up-down counter, which
+keeps only its latest unit.
 
 The other metric appenders have no scopes: the series that loggers of different classes record with
 the same name and dimensions are merged into one before they are written.
@@ -4930,7 +4945,10 @@ every metric. Default: `udp://localhost:8125`.
 * **Gauges** are sent as one packet, `import.rows_left:320|g`, in the unit they were set in. StatsD
   takes a value with a sign as a change, so a negative value follows one that sets the gauge to
   zero, in the same datagram.
-* **Up-down counters** are sent as a gauge, `pool.connections:5|g`, with the total of all their series.
+* **Up-down counters** are sent as a gauge, `pool.connections:5|g`, with the total of all their
+  series that have the same unit as the first one. It is left out when it is beyond the range of a
+  Float. Avoid giving one a name that is sent as that of a gauge, since StatsD then keeps only the
+  value sent last.
 * **Dimensions** are left out, since `statsd-ruby` has no tags: the series of a metric name are
   added together (counters) or merged (histograms), and sent under the name alone. Once a gauge
   has had more than one series, even in different intervals, it is left out from then on, with a
@@ -4960,15 +4978,15 @@ SemanticLogger.add_appender(metric: :new_relic, prefix: "Custom/MyApp")
   and total allow.
 * A **gauge** is recorded with `record_metric` too, as if the value of each of its series had been
   recorded in a histogram: with one series, its value is the total, minimum, and maximum.
-* An **up-down counter** is recorded as a gauge with one series, whose value is the total of all its
-  series.
+* An **up-down counter** is recorded as a gauge with one series, whose value is the total of its
+  series of the same unit.
 * New Relic charts custom metrics only under `Custom/`, so `prefix:`, `"Custom"` by default, is
   added with a `/` to every name that does not already start with it: `users.signup` is recorded
   as `Custom/users.signup`, and `Custom/Orders/placed` as it is. Another prefix should start with
   `Custom/` too.
 * **Dimensions** are left out, since the agent's metric API takes none: the series of a metric are
   merged under its name.
-* A counter whose sum, or a histogram or gauge whose total, is beyond the range of a Float is left out of its
+* A counter whose sum, or a histogram, gauge, or up-down counter whose total, is beyond the range of a Float is left out of its
   interval, with a warning on the internal logger once per name. A sum of squares beyond that range
   is recorded as the largest Float, `Float::MAX`, so that the histogram's count, total, minimum, and
   maximum are still recorded.
@@ -4997,7 +5015,7 @@ Each **counter** series is sent as a `counter` datapoint of what was added to it
 each **gauge** series as a `gauge` datapoint of the value last set, in the unit it was set in, with
 the time that it was set as its timestamp. Gauge series that are sent with the same name and
 dimensions are sent as one, with the value set last. An **up-down counter** is sent as a gauge too,
-except that the totals of series sent with the same name and dimensions are added together.
+except that the totals of series sent with the same name, dimensions, and unit are added together.
 SignalFx takes no histograms in this API, so each **histogram** series is sent as:
 
 | Name | Type | Value |

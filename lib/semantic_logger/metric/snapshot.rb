@@ -22,7 +22,8 @@ module SemanticLogger
       # A series is identified by its scope, kind, name, unit, dimensions and whether it is internal (see
       # #identity). Within one interval the Aggregator gives a name one kind and one unit, in every scope;
       # points of a name with two kinds, or two units, meet only when snapshots of different intervals are
-      # merged, and stay two series.
+      # merged, and stay two series, apart from an up-down counter, which keeps only the unit of the latest
+      # (see Snapshot#merge).
       class Point
         # The dimensions of the series that holds the values of the dimension sets beyond the cardinality
         # limit of a metric, as OpenTelemetry names it.
@@ -93,6 +94,12 @@ module SemanticLogger
         # the same series, over different intervals.
         def identity
           [@scope, @kind, @name, @unit, @internal, @dimensions]
+        end
+
+        # What identifies the metric of this point, in whatever unit: the points of its series differ only
+        # by their dimensions, and by their unit when that changed from one interval to another.
+        def metric
+          [@scope, @kind, @name, @internal]
         end
 
         # Returns a new point for the same series without its scope, or itself when it has none (see
@@ -234,7 +241,8 @@ module SemanticLogger
 
       # Returns a new snapshot from the start of this one to the end of `later`, the snapshot of the
       # interval that follows it (or of a later one), with the points of both: the points of a series
-      # are merged (see Point#merge), those of a series in only one are kept as they are. The counts
+      # are merged (see Point#merge), those of a series in only one are kept as they are, other than the
+      # series of an up-down counter that are gone (see #merged_points). The counts
       # of records dropped are added; the first name dropped, and its scope, are the earliest.
       def merge(later)
         Snapshot.new(
@@ -356,7 +364,23 @@ module SemanticLogger
 
       # Returns [Array<Point>] one point per series of both lists of points, those of the same series
       # merged (see Point#merge).
-      def merged_points(points, later) = one_per_series(points + later, :merge)
+      #
+      # Without the series of an up-down counter that the later points do not have, when they have others
+      # of its metric, such as of a pool that was replaced, or of one in another unit: its total would be
+      # added to theirs, such as for a destination without dimensions, or sent in place of theirs. A
+      # series whose observer failed in the later interval is left out too, until the next one, since it
+      # cannot be told apart. Without any other, as when a flush collects while the observers are
+      # being read, the earlier ones are kept.
+      def merged_points(points, later)
+        reported = later.select(&:up_down_counter?)
+        unless reported.empty?
+          # Hashes, so that this takes time in proportion to the number of points.
+          metrics = reported.to_h { |point| [point.metric, true] }
+          series  = reported.to_h { |point| [point.identity, true] }
+          points  = points.reject { |point| metrics.key?(point.metric) && !series.key?(point.identity) }
+        end
+        one_per_series(points + later, :merge)
+      end
 
       # Returns [Array<Point>] one point per series of the points, all of the same snapshot, those of the
       # same series combined (see Point#combine).
