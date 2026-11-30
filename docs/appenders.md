@@ -748,7 +748,9 @@ it was sent is not written again, so that the server never gets an entry twice, 
 failed.
 
 Before each write, the appender discards anything that the server sent, such as a banner or an error
-message, to find out whether the server has since closed the connection.
+message, to find out whether the server has since closed the connection. Each write discards at most
+16 MiB, for up to about half a second, which is not part of `write_timeout:`, and then takes the
+connection as open. So a server that never stops sending can delay every entry by that long.
 
 The TCP and UDP appenders separate records with a newline, so they default to the JSON formatter,
 which escapes embedded newlines and is safe with untrusted data. If you switch to a text formatter
