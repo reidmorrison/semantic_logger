@@ -1,5 +1,6 @@
 require_relative "../test_helper"
 
+require "open3"
 require "opentelemetry-logs-sdk"
 require "semantic_logger/appender/open_telemetry"
 
@@ -40,6 +41,57 @@ module Appender
         appender.instance_eval(&block)
         provider.force_flush
         exporter.emitted_log_records
+      end
+
+      describe "in an application that has not loaded the logs SDK" do
+        # Returns [String] the output of a new process that runs the script, since this file loads the SDK
+        # itself.
+        def run_script(script)
+          output, status = Open3.capture2e(
+            {"OTEL_TRACES_EXPORTER" => "none"},
+            RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script
+          )
+
+          assert_predicate status, :success?, output
+          output
+        end
+
+        it "can be added" do
+          output = run_script(<<~RUBY)
+            require "semantic_logger"
+            SemanticLogger.sync!
+            SemanticLogger.add_appender(appender: :open_telemetry)
+            puts "added \#{OpenTelemetry.logger_provider.respond_to?(:logger)}"
+          RUBY
+
+          assert_includes output, "added true"
+          refute_includes output, "no logger provider"
+        end
+
+        it "warns when the SDK was already configured, and so has no logger provider" do
+          output = run_script(<<~RUBY)
+            require "opentelemetry/sdk"
+            OpenTelemetry::SDK.configure
+            require "semantic_logger"
+            SemanticLogger.sync!
+            SemanticLogger.add_appender(appender: :open_telemetry)
+          RUBY
+
+          assert_includes output, "no logger provider, so log entries are discarded unless one is set."
+        end
+
+        it "does not warn when the logs SDK was loaded before the SDK was configured" do
+          output = run_script(<<~RUBY)
+            ENV["OTEL_LOGS_EXPORTER"] = "none"
+            require "opentelemetry-logs-sdk"
+            OpenTelemetry::SDK.configure
+            require "semantic_logger"
+            SemanticLogger.sync!
+            SemanticLogger.add_appender(appender: :open_telemetry)
+          RUBY
+
+          refute_includes output, "no logger provider"
+        end
       end
 
       describe "initialize" do
