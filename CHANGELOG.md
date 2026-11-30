@@ -66,7 +66,7 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   the summary of the last partial interval is written too. Its entries carry no tags of
   the thread that writes them.
 - `add_appender(metric: :otlp)` sends the metrics of each interval to an OpenTelemetry collector, or
-  any other OTLP/HTTP receiver, as OTLP/JSON posted to `<url>/v1/metrics` (default
+  any other OTLP/HTTP receiver, posted to `<url>/v1/metrics` (default
   `http://localhost:4318`), without any OpenTelemetry gems: counters as monotonic sums and histograms
   as base-2 exponential histograms, both with delta temporality. `endpoint:` gives the full url
   instead, and `resource_attributes:` adds to the resource (`service.name`, `host.name`,
@@ -102,8 +102,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   bounded by the time left, as well as by `open_timeout:` and `read_timeout:`. A snapshot whose time
   ran out before its request was sent is sent with the next one.
 - `metric: :otlp` sends OTLP's binary Protobuf encoding (`http/protobuf`) by default, as the
-  OpenTelemetry specification asks, rather than the OTLP/JSON of `6.0.0.beta1`, written by Semantic
-  Logger itself, without the `google-protobuf` gem. `protocol: "http/json"`, or
+  OpenTelemetry specification asks, written by Semantic Logger itself, without the
+  `google-protobuf` gem. `protocol: "http/json"`, or
   `OTEL_EXPORTER_OTLP_[METRICS_]PROTOCOL=http/json`, sends OTLP/JSON. The environment's `grpc` sends
   `http/protobuf`, with a warning, since the appender speaks OTLP/HTTP only. A partial success is read
   from a response in either encoding.
@@ -119,8 +119,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   batch again after a 502 or 504, as OTLP/HTTP asks. Its formatter is
   `SemanticLogger::Formatters::Otlp`, or a subclass of it.
 - `metric: :otlp` sends the metrics of each logger in an instrumentation scope named after the logger,
-  as `appender: :otlp` sends its log records, rather than all of them in the scope `SemanticLogger`,
-  which now holds only Semantic Logger's own metrics, with the gem's version. A name recorded by the
+  as `appender: :otlp` sends its log records. The scope `SemanticLogger` holds Semantic Logger's own
+  metrics, with the gem's version. A name recorded by the
   loggers of two classes is two metrics, which count twice towards the limit of 2000 metrics per
   interval, each with up to 2000 series; a name still has one kind and one unit in every class. The other metric appenders are given the series of every logger
   merged, unless a custom one answers true to `metric_scopes?`, and is then given each point's `scope`.

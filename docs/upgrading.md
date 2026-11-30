@@ -208,13 +208,6 @@ dashboards and alerts that select on their attributes:
 * The named tags `trace_id` and `span_id`, when there is no current span, become the trace and span
   ids of the record, rather than attributes.
 
-#### `metric: :otlp` sends http/protobuf by default
-
-In `6.0.0.beta1`, `metric: :otlp` sent OTLP/JSON. It now sends OTLP's binary Protobuf encoding by
-default, as the OpenTelemetry specification asks, without the `google-protobuf` gem. Every OTLP/HTTP
-receiver accepts it. To keep sending OTLP/JSON, add `protocol: "http/json"`, or set
-`OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/json`.
-
 #### The `:sentry` appender has been removed
 
 `appender: :sentry`, which depended on the end-of-life `sentry-raven` gem and was deprecated in
