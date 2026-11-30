@@ -1,4 +1,5 @@
 require_relative "../test_helper"
+require "opentelemetry-logs-sdk"
 
 module SemanticLogger
   module Formatters
@@ -124,6 +125,34 @@ module SemanticLogger
 
             refute exception.key?(:details)
             assert_equal "  order_id: 42", exception[:cause][:details]
+          end
+        end
+
+        # The detail is always UTF-8, while the message is in its own encoding.
+        describe "with a message and details outside ASCII that are not UTF-8" do
+          [Encoding::ISO_8859_1, Encoding::BINARY].each do |encoding|
+            describe encoding.name do
+              before do
+                encode        = ->(text) { encoding == Encoding::BINARY ? text.b : text.encode(encoding) }
+                log.exception = RuntimeError.new(encode.call("caf\u00E9"))
+                log.exception.define_singleton_method(:detailed_message) do |**options|
+                  super(**options) + encode.call("\nd\u00E9tail")
+                end
+              end
+
+              it "OpenTelemetry logs both" do
+                attributes = format(OpenTelemetry.new(log_exception_details: true))[:attributes]
+
+                assert_equal "caf\u00E9\nd\u00E9tail", attributes["exception.message"]
+              end
+
+              it "Otlp logs both" do
+                attributes = format(Otlp.new(log_exception_details: true))[:attributes]
+                message    = attributes.find { |attribute| attribute[:key] == "exception.message" }
+
+                assert_equal "caf\u00E9\nd\u00E9tail", message[:value][:stringValue]
+              end
+            end
           end
         end
 

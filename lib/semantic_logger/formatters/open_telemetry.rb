@@ -157,7 +157,8 @@ module SemanticLogger
 
       # The logged exception, with the backtrace of each exception that caused it in its stacktrace.
       # With `log_exception_details`, the message is followed by the detail Ruby adds to it, on a
-      # line of its own, as in Exception#detailed_message.
+      # line of its own, as in Exception#detailed_message. They are joined whatever the encoding of
+      # the message, such as ISO-8859-1, since the detail is always UTF-8.
       #
       # The type is the class as Utils.exception_name names it, as every formatter does: as Ruby names
       # it, without asking the class, such as `#<Class:0x000...>` for an anonymous class. The
@@ -170,7 +171,7 @@ module SemanticLogger
         add(attributes, EXCEPTION_TYPE, Utils.exception_name(exception))
         message = Utils.exception_message(exception)
         details = exception_details_for(exception)
-        add(attributes, EXCEPTION_MESSAGE, details ? "#{message}\n#{details}" : message)
+        add(attributes, EXCEPTION_MESSAGE, details ? Utils.join_texts(message, "\n", details) : message)
         stacktrace = exception_backtrace
         add(attributes, EXCEPTION_STACKTRACE, stacktrace) unless stacktrace.empty?
       end
