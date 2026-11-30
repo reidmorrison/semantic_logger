@@ -102,6 +102,44 @@ module Appender
           assert_equal [options.merge(durable: true)] * 2, declared_with(queue_options: options)
         end
 
+        it "takes nil as no options" do
+          assert_equal [{durable: true}, {durable: true}], declared_with(queue_options: nil)
+        end
+
+        it "keeps its own copy of the options it was given" do
+          options   = {arguments: {"x-queue-type" => "quorum"}}
+          bunny     = FakeBunny.new({})
+          @appender = Bunny.stub(:new, bunny) { SemanticLogger::Appender::Rabbitmq.new(queue_options: options) }
+          options[:arguments]["x-max-length"] = 1
+          @appender.info("one")
+
+          assert_equal [{durable: true, arguments: {"x-queue-type" => "quorum"}}], bunny.queue_options
+        end
+
+        it "raises the same error for each entry while RabbitMQ refuses the queue, then publishes" do
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          bunny           = FakeBunny.new({})
+          log             = SemanticLogger::Log.new("Test", :info)
+          log.message     = "entry"
+          connections     = 0
+          SemanticLogger::Processor.stub(:logger, internal_logger) do
+            Bunny.stub(:new, ->(*) { (connections += 1) && bunny }) do
+              @appender           = SemanticLogger::Appender::Rabbitmq.new
+              bunny.refuse_queues = true
+
+              3.times { assert_nil assert_raises(Bunny::PreconditionFailed) { @appender.log(log) }.cause }
+              bunny.refuse_queues = false
+              @appender.log(log)
+            end
+          end
+
+          assert_empty internal_logger.events.map(&:message)
+          assert_equal 4, bunny.channels.size, "it should open a channel only for each entry after the first"
+          assert_equal 1, connections
+          assert_equal 1, bunny.published.size
+          assert_equal(1, bunny.channels.count { |channel| !channel.closed? })
+        end
+
         it "does not let Bunny change the options it was given" do
           options = {arguments: {"x-queue-type" => "quorum"}.freeze}.freeze
           given   = declared_with(queue_options: options)

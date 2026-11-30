@@ -49,8 +49,8 @@ module SemanticLogger
       #   queue_options: [Hash]
       #     Options to declare the queue with, as Bunny::Channel#queue takes them, such as
       #     `{arguments: {"x-queue-type" => "quorum"}}`. They must match those of a queue that exists, or
-      #     RabbitMQ refuses every entry with PRECONDITION_FAILED, unless they include `passive: true`, which
-      #     uses the queue as it is, and needs it to exist.
+      #     RabbitMQ refuses every entry with PRECONDITION_FAILED. `passive: true` does not replace them, since Bunny
+      #     leaves it out when it declares the queue again, once it has recovered the connection.
       #     The queue is durable unless they include `durable: false`, which RabbitMQ 4.3 and later refuse by default.
       #     Default: {durable: true}
       #
@@ -98,11 +98,11 @@ module SemanticLogger
       #     Default: Bunny's default, guest
       #
       #   more parameters supported by Bunny: http://rubybunny.info/articles/connecting.html
-      def initialize(queue_name: "semantic_logger", queue_options: {}, rabbitmq_host: nil,
+      def initialize(queue_name: "semantic_logger", queue_options: nil, rabbitmq_host: nil,
                      level: nil, formatter: nil, filter: nil, application: nil, environment: nil,
                      host: nil, metrics: false, **args, &)
         @queue_name             = queue_name
-        @queue_options          = {durable: true, **queue_options}
+        @queue_options          = {durable: true, **copy_options(queue_options || {})}
         @rabbitmq_args          = args.dup
         @rabbitmq_args[:host]   = rabbitmq_host
         @rabbitmq_args[:logger] = logger
@@ -158,14 +158,15 @@ module SemanticLogger
         message = format_log(log)
         begin
           had_channel = @channel
-          queue.publish(message)
+          return queue.publish(message)
         rescue Bunny::ChannelAlreadyClosed, Bunny::ConnectionClosedError => e
           # Raised while connecting, when the appender had no channel: raised as it is, without connecting
           # again at once, so that the next entry, after any back-off, connects again.
           raise unless had_channel && restore_publishing(e)
-
-          queue.publish(message)
         end
+
+        # Outside the rescue, so that an error it raises does not have the error that was recovered from as its cause.
+        queue.publish(message)
       end
 
       def flush
@@ -181,7 +182,7 @@ module SemanticLogger
       # appender has no channel: after #close, when connecting failed as it was reopened after a fork, or once
       # it forgot a connection that Bunny will not recover (see #restore_publishing).
       def queue
-        @queue ||= (@channel || connect).queue(@queue_name, copy_options(@queue_options))
+        @queue ||= declare_queue(@channel || connect)
       end
 
       # Only the queue name: the connection options hold the password. See Subscriber#inspect.
@@ -190,6 +191,22 @@ module SemanticLogger
       end
 
       private
+
+      # Returns [Bunny::Queue] the queue, after declaring it on the given channel, which is the appender's.
+      #
+      # RabbitMQ closes the channel when it refuses to declare the queue, such as one that exists with other
+      # options. Forgets the queue that receives that channel's close, so that when the next entry replaces the
+      # channel, its close is not reported as though the entries were then published (see #restore_publishing).
+      #
+      # Does not replace the channel here: Bunny raises the error before its reader thread has finished closing
+      # the channel, for which it needs the lock that Session#create_channel holds while it waits for that thread
+      # to read RabbitMQ's answer.
+      def declare_queue(channel)
+        channel.queue(@queue_name, copy_options(@queue_options))
+      rescue Bunny::ChannelLevelException
+        @channel_closes = nil
+        raise
+      end
 
       # Returns [Bunny::Channel] a new channel, on a new connection to RabbitMQ, after making them the
       # appender's, in place of the connection, channel, and queue it had. Records the process that built
@@ -241,7 +258,8 @@ module SemanticLogger
       #
       # When RabbitMQ has closed the appender's channel while the connection is still open, such as for an
       # entry larger than its max_message_size, which RabbitMQ refuses with PRECONDITION_FAILED by closing the
-      # channel, opens a new channel on that connection, and reports the close to the internal logger.
+      # channel, opens a new channel on that connection, and reports the close to the internal logger, except when
+      # RabbitMQ closed it as it refused to declare the queue, which #declare_queue has already raised.
       # RabbitMQ closes the channel after Bunny has published the entry that it refuses, without answering the
       # publish, so that entry was not raised, and cannot be told apart from the others: it is lost (see
       # #report_closed_channel). The entry being published is not at fault, and is published on the new
@@ -273,7 +291,8 @@ module SemanticLogger
         closes   = @channel_closes
         @queue   = nil
         @channel = nil
-        report_closed_channel(channel_close(closes, error), error)
+        # Without it, declaring the queue already raised why RabbitMQ closed the channel (see #declare_queue).
+        report_closed_channel(channel_close(closes, error), error) if closes
         open_channel
         true
       end

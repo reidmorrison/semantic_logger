@@ -11,8 +11,7 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 ### Added
 
 - The `:rabbitmq` appender has `queue_options:`, the options that it declares its queue with, such as
-  `{arguments: {"x-queue-type" => "quorum"}}` for a quorum queue, or `{passive: true}` to use a queue
-  as it is.
+  `{arguments: {"x-queue-type" => "quorum"}}` for a quorum queue.
 - A [ClickHouse guide](https://logger.reidmorrison.com/clickhouse.html), with `examples/clickhouse/`: a
   Docker Compose stack of ClickHouse, the OpenTelemetry Collector, and Grafana, its Collector
   configuration, a sample application, and the test that checks its rows arrive.

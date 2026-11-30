@@ -3903,8 +3903,8 @@ SemanticLogger.add_appender(
 
 When the queue exists with other options, RabbitMQ refuses to declare it, with `PRECONDITION_FAILED`,
 so no entry is written, and each failure is reported to the internal logger. Pass the options that the
-queue has, or `queue_options: {passive: true}` to use it as it is, which fails when it does not exist.
-To use a queue that is not durable, pass `queue_options: {durable: false}`: RabbitMQ 4.2 and earlier
+queue has. `passive: true` does not replace them: when Bunny recovers the connection, it declares the
+queue again without it. To use a queue that is not durable, pass `queue_options: {durable: false}`: RabbitMQ 4.2 and earlier
 accept it, while 4.3 and later refuse to declare one by default.
 
 When it is reopened, such as with `SemanticLogger.reopen(force: true)`, it connects to RabbitMQ again,
