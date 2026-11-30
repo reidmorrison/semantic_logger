@@ -239,6 +239,49 @@ module Appender
           connection&.close
         end
 
+        [Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::ETIMEDOUT, SocketError].each do |error_class|
+          it "reports #{error_class} as it is added, rather than raising it, then connects at a write" do
+            internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+            url             = "tcp://user:secret@127.0.0.1:#{server.addr[1]}"
+            added           = SemanticLogger::Processor.stub(:logger, internal_logger) do
+              GELF::Notifier.stub(:new, ->(*) { raise error_class }) do
+                SemanticLogger::Appender::Graylog.new(url: url)
+              end
+            end
+            report = internal_logger.events.last
+
+            assert_equal :warn, report.level
+            assert_match(/\ACould not connect to tcp:.*127\.0\.0\.1:\d+: the next write connects\z/, report.message)
+            refute_includes report.message, "secret"
+            assert_instance_of error_class, report.exception
+            assert_nil added.notifier
+
+            GELF::Notifier.stub(:new, ->(*) { raise error_class }) do
+              assert_raises(error_class) { added.log(log_with("during")) }
+            end
+            added.log(log_with("after"))
+            connection = server.accept
+
+            assert_equal "after", short_message(connection)
+          ensure
+            added&.close
+            connection&.close
+          end
+        end
+
+        # GELF reads the TLS files as it connects: one that it cannot read is a mistake in the options, not an outage.
+        [Errno::EACCES, OpenSSL::SSL::SSLError].each do |error_class|
+          it "raises #{error_class} as it is added, which waiting for the server cannot fix" do
+            GELF::Notifier.stub(:new, ->(*) { raise error_class }) do
+              assert_raises(error_class) { SemanticLogger::Appender::Graylog.new(url: "tcp://127.0.0.1:12201") }
+            end
+          end
+        end
+
+        it "raises for an invalid protocol as it is added" do
+          assert_raises(ArgumentError) { SemanticLogger::Appender::Graylog.new(url: "http://127.0.0.1:12201") }
+        end
+
         it "reports an error closing the connection that a reopen replaced, rather than raising it" do
           internal_logger     = SemanticLogger::Test::CaptureLogEvents.new
           tcp_appender.logger = internal_logger

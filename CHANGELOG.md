@@ -322,6 +322,12 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   stop the application from starting. The next write connects. A `server:` that is not `"host:port"`
   still raises `ArgumentError`, and the appender's own `reopen`, without `async: true`, still raises
   when it cannot connect.
+- The `:graylog` appender over TCP, the `:rabbitmq` appender, and the `:statsd` metric appender also
+  report to the internal logger when they cannot connect as they are added, rather than raising, so
+  that a server that is down, or a host name that does not resolve, does not stop the application
+  from starting. The next write connects. A mistake in the options that shows as they connect, such
+  as RabbitMQ credentials that are refused, or a TLS certificate that does not verify, still raises,
+  and so does their own `reopen`, without `async: true`, when it cannot connect.
 
 ### Deprecated
 

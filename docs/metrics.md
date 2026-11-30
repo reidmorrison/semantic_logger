@@ -576,8 +576,11 @@ Sends the metrics of each interval to a [StatsD](https://github.com/statsd/stats
 SemanticLogger.add_appender(metric: :statsd, url: "udp://localhost:8125", interval: 10)
 ~~~
 
-The `url:` must be `udp://`, and its host must resolve when the appender is added, or
-`add_appender` raises. A path in the url, as in `udp://localhost:8125/my_app`, is the namespace of
+The `url:` must be `udp://`, or `add_appender` raises. When the appender cannot connect as it is
+added, such as while its host does not resolve, it reports `Could not connect` to the internal logger
+rather than raising, and the next write connects. Until one can, the metrics of each interval are
+discarded, and reported to the internal logger. That includes a misspelled host: check the internal
+logger when metrics do not arrive. A path in the url, as in `udp://localhost:8125/my_app`, is the namespace of
 every metric. Default: `udp://localhost:8125`.
 
 * **Counters** are sent as one packet per metric name per interval, `users.signup:12|c`. StatsD

@@ -145,34 +145,20 @@ module SemanticLogger
         @url        = url
         @remainders = {}
         super(**args, &)
-        reopen
+        begin
+          reopen
+        rescue SocketError, SystemCallError => e
+          logger.warn("Could not connect to #{Utils.redacted_url(url)}: the next write connects", e)
+        end
       end
 
-      # Creates the Statsd client, or reconnects it, such as in a forked process, which closes the socket that the
-      # client had, rather than leaving it open. The host is resolved first, so that a failure to resolve it leaves the
-      # client connected as it was. Only a url that drops the namespace creates a new client, since a client cannot be
-      # given back no namespace, which leaves the old client's socket for garbage collection to close.
+      # Creates the Statsd client, or reconnects it, such as in a forked process (see #connect_client). Raises when
+      # it cannot, such as SocketError for a host that does not resolve.
       #
       # Calls Metric::Snapshots#reopen first, which discards the snapshots inherited by a forked child.
       def reopen
         super
-        uri = Utils.parse_url(@url)
-        raise('Statsd only supports udp. Example: "udp://localhost:8125"') if uri.scheme != "udp"
-
-        # The host without the brackets of an IPv6 address.
-        host      = uri.hostname
-        path      = uri.path.chomp("/")
-        namespace = path.sub("/", "") unless path == ""
-        if @statsd && (namespace || @statsd.namespace.nil?)
-          Addrinfo.ip(host)
-          @statsd.host      = host
-          @statsd.port      = uri.port
-          @statsd.namespace = namespace if namespace
-          @statsd.connect
-        else
-          @statsd           = ::Statsd.new(host, uri.port)
-          @statsd.namespace = namespace if namespace
-        end
+        connect_client
       end
 
       # Sends the counters and histograms of the snapshot, those of a metric name, whatever their dimensions,
@@ -182,8 +168,10 @@ module SemanticLogger
       # Carries the fraction left over by rounding each counter to its next interval once the snapshot is
       # sent, forgetting those of the names it does not hold, so that they cannot grow without bound. When
       # sending fails, it carries those it carried before.
+      #
+      # Creates the client first when there is none, since it could not be created as the appender was added.
       def write_metrics(snapshot)
-        datagrams  = Datagrams.new(@statsd)
+        datagrams  = Datagrams.new(@statsd || connect_client)
         remainders = {}
         snapshot.merged_by(&:name).each do |name, (kind, unit, value)|
           if kind == :counter
@@ -202,6 +190,31 @@ module SemanticLogger
       end
 
       private
+
+      # Returns [Statsd] the client, after creating it, or reconnecting it, which closes the socket that it had, rather
+      # than leaving it open. The host is resolved first, so that a failure to resolve it leaves the client connected
+      # as it was. Only a url that drops the namespace creates a new client, since a client cannot be given back no
+      # namespace, which leaves the old client's socket for garbage collection to close.
+      def connect_client
+        uri = Utils.parse_url(@url)
+        raise('Statsd only supports udp. Example: "udp://localhost:8125"') if uri.scheme != "udp"
+
+        # The host without the brackets of an IPv6 address.
+        host      = uri.hostname
+        path      = uri.path.chomp("/")
+        namespace = path.sub("/", "") unless path == ""
+        if @statsd && (namespace || @statsd.namespace.nil?)
+          Addrinfo.ip(host)
+          @statsd.host      = host
+          @statsd.port      = uri.port
+          @statsd.namespace = namespace if namespace
+          @statsd.connect
+        else
+          @statsd           = ::Statsd.new(host, uri.port)
+          @statsd.namespace = namespace if namespace
+        end
+        @statsd
+      end
 
       # A single counter packet, whatever the size of the amount, rounded to an Integer, the fraction left
       # over kept in `remainders`, to add to its next amount, so that fractional amounts add up over the

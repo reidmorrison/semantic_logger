@@ -3279,6 +3279,14 @@ SemanticLogger.add_appender(appender: :graylog, url: "udp://localhost:12201")
 If not using Rails, the `facility` can be removed, or set to a custom string describing the
 application. Note: `:trace` level messages are mapped to `:debug`.
 
+When the appender cannot connect over TCP as it is added, such as while the server is down or its
+name does not resolve, it reports `Could not connect` to the internal logger rather than raising, and
+the next write connects. That includes a misspelled host name: check the internal logger when entries
+do not arrive. An entry is discarded when its write cannot connect. Until one can, each write tries
+again, which can hold up the thread that writes every appender's entries: pass `async: true` and
+`non_blocking: true` when the server may be down, as for [UDP](#udp-appender), which also describes the retry
+limit. A TLS failure, such as a certificate that does not verify, still raises as it is added.
+
 ### Splunk HTTP
 
 To write to the Splunk HTTP Collector, follow the Splunk instructions to enable the
@@ -3906,6 +3914,16 @@ so no entry is written, and each failure is reported to the internal logger. Pas
 queue has. `passive: true` does not replace them: when Bunny recovers the connection, it declares the
 queue again without it. To use a queue that is not durable, pass `queue_options: {durable: false}`: RabbitMQ 4.2 and earlier
 accept it, while 4.3 and later refuse to declare one by default.
+
+When the appender cannot connect as it is added, such as while RabbitMQ is down or its name does not
+resolve, it reports `Could not connect to RabbitMQ` to the internal logger rather than raising, and
+the next write connects. That includes a misspelled host name: check the internal logger when entries
+do not arrive. An entry is discarded when its write cannot connect. Until one can, each write tries
+again, which can hold up the thread that writes every appender's entries: pass `async: true` and
+`non_blocking: true` when RabbitMQ may be down, as for [UDP](#udp-appender), which also describes the retry
+limit. Credentials or a vhost that RabbitMQ refuses, and a TLS failure, still raise as it is added,
+except that RabbitMQ 3.1 and earlier do not say that they refused the credentials, so that is
+reported as a failure to connect.
 
 When it is reopened, such as with `SemanticLogger.reopen(force: true)`, it connects to RabbitMQ again,
 publishes the next entries on a new channel, and closes the connection it replaced. When it cannot
@@ -4700,8 +4718,11 @@ Sends the metrics of each interval to a [StatsD](https://github.com/statsd/stats
 SemanticLogger.add_appender(metric: :statsd, url: "udp://localhost:8125", interval: 10)
 ~~~
 
-The `url:` must be `udp://`, and its host must resolve when the appender is added, or
-`add_appender` raises. A path in the url, as in `udp://localhost:8125/my_app`, is the namespace of
+The `url:` must be `udp://`, or `add_appender` raises. When the appender cannot connect as it is
+added, such as while its host does not resolve, it reports `Could not connect` to the internal logger
+rather than raising, and the next write connects. Until one can, the metrics of each interval are
+discarded, and reported to the internal logger. That includes a misspelled host: check the internal
+logger when metrics do not arrive. A path in the url, as in `udp://localhost:8125/my_app`, is the namespace of
 every metric. Default: `udp://localhost:8125`.
 
 * **Counters** are sent as one packet per metric name per interval, `users.signup:12|c`. StatsD
@@ -8797,6 +8818,18 @@ With `async: true`, its thread stops for good after `async_max_retries` (default
 row. To keep trying through a long outage, pass `async_max_retries: -1`, always with
 `non_blocking: true`, so that its entries are dropped once its queue is full, rather than blocking
 logging; see [Drop messages instead of blocking](operations.html#drop-messages-instead-of-blocking).
+
+#### The `:graylog`, `:rabbitmq`, and `:statsd` appenders start while the server is down
+
+`add_appender` no longer raises for `appender: :graylog` over TCP, `appender: :rabbitmq`, or
+`metric: :statsd` when they cannot connect, such as with `Errno::ECONNREFUSED`,
+`Bunny::TCPConnectionFailedForAllHosts`, or a `SocketError` for a host name that does not resolve,
+including a misspelled one. They report `Could not connect` to the internal logger instead, and the
+next write connects. Code that rescued these errors from `add_appender` no longer sees them. A
+mistake in the options that shows as they connect, such as RabbitMQ credentials that are refused, or
+a TLS certificate that does not verify, still raises. Without `async: true`, the appender's own
+`reopen` still raises when it cannot connect; `SemanticLogger.reopen` still reports that to the
+internal logger.
 
 #### The `benchmark_*` methods have been removed
 

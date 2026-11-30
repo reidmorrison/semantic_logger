@@ -37,6 +37,23 @@ module SemanticLogger
       # names it for every channel.close but those it passes to Channel#on_error instead.
       CLOSE_REASON_GIVEN = "closed due to a server-reported channel error".freeze
 
+      # The errors raised when Bunny cannot connect to RabbitMQ, or open a channel, while RabbitMQ is down or too
+      # busy to answer, which the appender reports as it is added, rather than raising. Bunny raises
+      # TCPConnectionFailed when it cannot open the connection, whatever the reason, such as a name that does
+      # not resolve. Once open, such as to a load balancer with no broker behind it, it raises the others when the
+      # connection ends, or no answer arrives in time (Bunny::ClientTimeout is a Timeout::Error). With automatic
+      # recovery off, a connection that ends raises EmptyResponseError or NetworkFailure.
+      #
+      # Any other error is raised, such as refused credentials, a vhost that does not exist, a TLS failure, or a file
+      # that cannot be read. By default, Bunny keeps the NotAllowedError of a refused vhost to itself, and opening the
+      # channel then raises a RuntimeError, since the connection is not open. RabbitMQ 3.1 and earlier only close
+      # the connection when they refuse the credentials, which Bunny raises as a TCPConnectionFailed too.
+      CONNECT_ERRORS = [
+        Bunny::TCPConnectionFailed, Bunny::NetworkFailure, Bunny::ConnectionClosedError,
+        AMQ::Protocol::EmptyResponseError, Timeout::Error, EOFError,
+        Errno::ECONNRESET, Errno::ECONNABORTED, Errno::EPIPE, Errno::ETIMEDOUT
+      ].freeze
+
       # Create RabbitMQ appender using Bunny gem
       #
       # Parameters:
@@ -109,7 +126,12 @@ module SemanticLogger
 
         super(level: level, formatter: formatter, filter: filter, application: application,
               environment: environment, host: host, metrics: metrics, &)
-        reopen
+        begin
+          reopen
+        rescue *CONNECT_ERRORS => e
+          # Bunny itself reports each host and port that it cannot connect to, to the same logger.
+          logger.warn("Could not connect to RabbitMQ: the next write connects", e)
+        end
       end
 
       # Connects to RabbitMQ again, with a new channel, and then closes the connection it replaces, with
@@ -179,8 +201,8 @@ module SemanticLogger
       end
 
       # Returns [Bunny::Queue] the queue to publish to, on the appender's channel. Connects first when the
-      # appender has no channel: after #close, when connecting failed as it was reopened after a fork, or once
-      # it forgot a connection that Bunny will not recover (see #restore_publishing).
+      # appender has no channel: after #close, when connecting failed as it was added, or reopened after a fork,
+      # or once it forgot a connection that Bunny will not recover (see #restore_publishing).
       def queue
         @queue ||= declare_queue(@channel || connect)
       end

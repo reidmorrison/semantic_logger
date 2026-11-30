@@ -68,6 +68,26 @@ module Metric
           assert_raises(RuntimeError) { SemanticLogger::Metric::Statsd.new(url: "tcp://127.0.0.1:8125") }
         end
 
+        it "reports, rather than raises, a host that does not resolve, then connects as it writes metrics" do
+          not_resolving   = ->(_host) { raise SocketError, "getaddrinfo: no such host" }
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          added           = SemanticLogger::Processor.stub(:logger, internal_logger) do
+            Addrinfo.stub(:ip, not_resolving) { SemanticLogger::Metric::Statsd.new(url: "#{url}/my_app") }
+          end
+          report = internal_logger.events.last
+
+          assert_equal :warn, report.level
+          assert_equal "Could not connect to #{url}: the next write connects", report.message
+          assert_instance_of SocketError, report.exception
+
+          Addrinfo.stub(:ip, not_resolving) do
+            assert_raises(SocketError) { added.write_metrics(snapshot(counter("user/login", 1))) }
+          end
+          added.write_metrics(snapshot(counter("user/login", 2)))
+
+          assert_equal ["my_app.user/login:2|c"], packets
+        end
+
         it "connects to an IPv6 address without its brackets" do
           hosts = []
           ::Statsd.stub(:new, lambda { |host, _port|

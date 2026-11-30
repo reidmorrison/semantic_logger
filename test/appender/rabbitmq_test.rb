@@ -351,6 +351,83 @@ module Appender
           assert_equal({"published" => [%w[one two], []], "closed" => [true, false]}, JSON.parse(output))
         end
 
+        # What Bunny raises while RabbitMQ is down, or a load balancer has no broker behind it.
+        {
+          "a refused connection or unknown host" => -> { Bunny::TCPConnectionFailedForAllHosts.new },
+          "a connection reset as it is opened"   => -> { Errno::ECONNRESET.new },
+          "a connection closed as it is opened"  => -> { EOFError.new },
+          "a broker that does not answer"        => -> { Timeout::Error.new("IO timeout when reading 7 bytes") },
+          "a network failure without recovery"   => -> { Bunny::NetworkFailure.new("failed", IOError.new) }
+        }.each_pair do |description, error|
+          it "reports #{description} as it is added, rather than raising it, then connects to publish" do
+            internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+            raised          = error.call
+            SemanticLogger::Processor.stub(:logger, internal_logger) do
+              FakeBunny.stub_any_instance(:start, -> { raise raised }) { with_appender { nil } }
+            end
+            report = internal_logger.events.last
+
+            assert_equal :warn, report.level
+            assert_equal "Could not connect to RabbitMQ: the next write connects", report.message
+            assert_same raised, report.exception
+
+            Bunny.stub(:new, new_bunny) { @appender.log(log_with("after")) }
+
+            assert_equal(["after"], bunnies.last.published.map { |published| published[:message] })
+          end
+        end
+
+        # A real connection, since with automatic recovery off, Bunny raises another error when it ends.
+        [true, false].each do |recover|
+          it "reports a server that closes each connection, with automatically_recover: #{recover}" do
+            server          = TCPServer.new("127.0.0.1", 0)
+            closer          = Thread.new { loop { server.accept.close } }
+            internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+            SemanticLogger::Processor.stub(:logger, internal_logger) do
+              @appender = SemanticLogger::Appender::Rabbitmq.new(
+                rabbitmq_host: "127.0.0.1", port: server.addr[1], automatically_recover: recover
+              )
+            end
+
+            assert_equal "Could not connect to RabbitMQ: the next write connects", internal_logger.events.last.message
+          ensure
+            closer&.kill
+            closer&.join
+            server&.close
+          end
+        end
+
+        it "reports a broker too busy to open a channel as it is added, closing the connection" do
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          SemanticLogger::Processor.stub(:logger, internal_logger) do
+            while_channels_time_out { with_appender { nil } }
+          end
+
+          assert_instance_of Bunny::ClientTimeout, internal_logger.events.last.exception
+          assert_equal [true], bunnies.map(&:closed?)
+        end
+
+        # Waiting for the broker cannot fix these.
+        {
+          "refused credentials"                            => lambda {
+            Bunny::AuthenticationFailureError.new("user", "/", 6)
+          },
+          "a refused vhost"                                => -> { Bunny::NotAllowedError.new("not allowed", nil) },
+          "a refused vhost, as Bunny raises it by default" => -> { RuntimeError.new("this connection is not open") },
+          "a TLS failure"                                  => lambda {
+            OpenSSL::SSL::SSLError.new("certificate verify failed")
+          },
+          "a file that it cannot read"                     => -> { Errno::EACCES.new }
+        }.each_pair do |description, error|
+          it "raises #{description} as it is added" do
+            raised = error.call
+
+            FakeBunny.stub_any_instance(:start, -> { raise raised }) do
+              assert_same raised, assert_raises(raised.class) { with_appender { nil } }
+            end
+          end
+        end
+
         it "leaves the connection and channel it inherited to the parent process after a fork" do
           output = with_appender do |appender|
             appender.log(log_with("parent"))
