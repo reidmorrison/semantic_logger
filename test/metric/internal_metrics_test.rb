@@ -4,7 +4,7 @@ module Metric
   class InternalMetricsTest < Minitest::Test
     # Stands in for an appender with a queue of its own: answers its name and counts.
     class FakeQueue
-      attr_accessor :name
+      attr_accessor :name, :queue_usage
 
       def initialize(name, processed: 0, dropped: 0, failed: 0)
         @name   = name
@@ -21,7 +21,7 @@ module Metric
     # Stands in for a processor: answers the counts of its main queue and of the queues it is given, and
     # whether a metric appender writes Semantic Logger's own metrics. Counts how often they are read.
     class FakeProcessor
-      attr_accessor :queues, :internal_metrics
+      attr_accessor :queues, :internal_metrics, :queue_usage
       attr_reader :reads
 
       def initialize(processed: 0, dropped: 0, queues: [], internal_metrics: true)
@@ -78,6 +78,50 @@ module Metric
 
         assert_equal({{"appender" => "main"} => 3, {"appender" => "main", "error.type" => "dropped"} => 2}, collection)
         assert_empty collection
+      end
+
+      describe "how full each queue is" do
+        # Returns [Hash] the up-down counters recorded since the last call, by name and appender.
+        def usage
+          internal.record(aggregator, processor)
+          aggregator.collect.points.select(&:up_down_counter?).to_h do |point|
+            assert_equal "{log_record}", point.unit
+            assert_predicate point, :internal?
+            [[point.name, point.dimensions], point.value]
+          end
+        end
+
+        it "is recorded at each collection, the first one too, leaving out the capacity of an uncapped queue" do
+          processor.queue_usage = {size: 5, capacity: 10_000}
+          file                  = FakeQueue.new("File")
+          file.queue_usage      = {size: 0, capacity: nil}
+          processor.queues      = [file]
+          expected              = {
+            ["semantic_logger.log.queue.size", {"appender" => "main"}]     => 5,
+            ["semantic_logger.log.queue.capacity", {"appender" => "main"}] => 10_000,
+            ["semantic_logger.log.queue.size", {"appender" => "File"}]     => 0
+          }
+
+          assert_equal expected, usage
+          assert_equal expected, usage
+        end
+
+        it "is not recorded for a queue that is gone" do
+          file             = FakeQueue.new("File")
+          file.queue_usage = {size: 3, capacity: 5}
+          processor.queues = [file]
+          usage
+          processor.queues = []
+
+          assert_empty usage
+        end
+
+        it "is not recorded while no metric appender writes it" do
+          processor.queue_usage      = {size: 5, capacity: 10}
+          processor.internal_metrics = false
+
+          assert_empty usage
+        end
       end
 
       it "records nothing at the first collection without a baseline, only from then on" do
@@ -297,7 +341,8 @@ module Metric
 
       # Returns [Hash] the sum of the internal amounts written by the appender, by dimensions.
       def written(appender)
-        appender.points.select(&:internal?).each_with_object(Hash.new(0)) do |point, sums|
+        counters = appender.points.select { |point| point.internal? && point.counter? }
+        counters.each_with_object(Hash.new(0)) do |point, sums|
           sums[point.dimensions] += point.value
         end
       end
@@ -319,6 +364,19 @@ module Metric
         assert_equal 3, counts[{"appender" => queued.name}]
         assert_operator counts[{"appender" => "main"}], :>=, 3
         assert_empty other.points.select(&:internal?)
+      end
+
+      it "writes how full each queue is, with the capacity of the queue of an appender" do
+        SemanticLogger.add_appender(appender: queued, async: true, max_queue_size: 123)
+        SemanticLogger.add_appender(metric: writing)
+        SemanticLogger.flush
+        usage = writing.points.select(&:up_down_counter?).to_h do |point|
+          [[point.name, point.dimensions["appender"]], point.value]
+        end
+
+        assert_kind_of Integer, usage[["semantic_logger.log.queue.size", "main"]]
+        assert_equal 0, usage[["semantic_logger.log.queue.size", queued.name]]
+        assert_equal 123, usage[["semantic_logger.log.queue.capacity", queued.name]]
       end
 
       it "reads no counts while no metric appender writes them" do

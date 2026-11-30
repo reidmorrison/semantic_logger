@@ -150,6 +150,13 @@ module SemanticLogger
         {processed: processed_count, dropped: dropped_count, failed: failed_count}
       end
 
+      # Returns [Hash] how full the queue is now: its size:, the number of log entries waiting, and its
+      # capacity:, nil when it is uncapped. Takes no lock. Read for Semantic Logger's own metrics (see
+      # Metric::InternalMetrics).
+      def queue_usage
+        {size: queue.size, capacity: capped? ? max_queue_size : nil}
+      end
+
       # Returns [Hash] operational statistics for this appender.
       #
       #   name:           [String]  Name of the wrapped appender.

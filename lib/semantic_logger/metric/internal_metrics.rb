@@ -3,9 +3,9 @@ module SemanticLogger
     # Internal: Semantic Logger's own metrics, which it records at each collection (see Collector) for
     # the metric appenders that write them, those added with `internal_metrics: true` (see Snapshots).
     #
-    # One counter, named as OpenTelemetry names the counter of its own log processors:
+    # They are named as OpenTelemetry names those of its own log processors, and have its types:
     #
-    #   semantic_logger.log.processed, unit "{log_record}"
+    #   semantic_logger.log.processed, a counter, unit "{log_record}"
     #     The log entries that a queue has finished with since the previous collection, with the
     #     dimensions:
     #       "appender":   "main" for the main queue of the processor, otherwise the name of an appender
@@ -15,6 +15,13 @@ module SemanticLogger
     #       "error.type": "dropped" for the entries dropped because the queue was full, "failed" for
     #                     those discarded because they could not be written. Absent for the entries
     #                     written.
+    #
+    #   semantic_logger.log.queue.size, an up-down counter, unit "{log_record}"
+    #     The log entries waiting on a queue now, with the dimension "appender".
+    #
+    #   semantic_logger.log.queue.capacity, an up-down counter, unit "{log_record}"
+    #     The most log entries that a queue can hold, with the dimension "appender". Left out for a queue
+    #     without a limit.
     #
     # Appenders without a queue of their own are written to by the main queue, so they have no count
     # of their own.
@@ -33,7 +40,13 @@ module SemanticLogger
       # The name of the counter.
       NAME = "semantic_logger.log.processed".freeze
 
-      # The unit of the counter, as OpenTelemetry names it.
+      # The name of the up-down counter of each value of a queue's usage (see Subscriber#queue_usage).
+      USAGE_NAMES = {
+        size:     "semantic_logger.log.queue.size",
+        capacity: "semantic_logger.log.queue.capacity"
+      }.freeze
+
+      # The unit of all of them, as OpenTelemetry names it.
       UNIT = "{log_record}".freeze
 
       # The "appender" dimension of the main queue.
@@ -70,10 +83,11 @@ module SemanticLogger
         TrapSafe.try_synchronize(@lock) { @previous ||= counts(processor) }
       end
 
-      # Records in the aggregator, as internal counters, what was counted since the previous collection,
-      # when the processor has a metric appender that writes them: by each queue read now, and by each
-      # queue read at the previous collection but gone since, which it asks for its counts once more and
-      # then forgets. Otherwise forgets the counts that it read, and reads none.
+      # Records in the aggregator how full each queue read now is (see #record_usage), and, as internal
+      # counters, what was counted since the previous collection, when the processor has a metric
+      # appender that writes them: by each queue read now, and by each queue read at the previous
+      # collection but gone since, which it asks for its counts once more and then forgets.
+      # Otherwise forgets the counts that it read, and reads none.
       #
       # Returns false without recording where its lock cannot be locked, in a signal trap: the next
       # collection records what was counted meanwhile.
@@ -84,6 +98,7 @@ module SemanticLogger
           current   = counts(processor)
           previous  = @previous
           @previous = current
+          current.each_pair { |owner, read| record_usage(aggregator, read.name, owner.queue_usage) }
           next unless previous
 
           current.each_pair { |owner, read| record_increase(aggregator, read, previous[owner]&.counts) }
@@ -128,6 +143,18 @@ module SemanticLogger
           counts[owner] = Read.new(name, owner_counts)
         end
         counts
+      end
+
+      # Records each value of the usage of the queue of that name, other than nil, as an internal up-down
+      # counter.
+      def record_usage(aggregator, name, usage)
+        USAGE_NAMES.each_pair do |key, metric|
+          value = usage&.fetch(key)
+          next if value.nil?
+
+          aggregator.record(:up_down_counter, metric, value, unit: UNIT, dimensions: {"appender" => name},
+                                                              internal: true)
+        end
       end
 
       # Records what the queue of `owner`, gone since the previous collection, counted since then, under

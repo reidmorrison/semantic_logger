@@ -145,7 +145,8 @@ module Metric
           SemanticLogger.flush
 
           assert_empty appender.points
-          assert_equal [true], internal.points.map(&:internal?)
+          assert_includes internal.points.map(&:name), "semantic_logger.test"
+          assert_equal [true], internal.points.map(&:internal?).uniq
         end
 
         it "has a metric appender removed on the processor's thread write what it holds, with what was recorded" do

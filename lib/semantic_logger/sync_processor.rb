@@ -152,6 +152,13 @@ module SemanticLogger
       appender.close
     end
 
+    # Returns [Hash] the number of entries that wait to be written as its size: (see #queue_size), and
+    # no capacity:, since it has no queue. Never enters the monitor. Read for Semantic Logger's own
+    # metrics (see Metric::InternalMetrics).
+    def queue_usage
+      {size: queue_size, capacity: nil}
+    end
+
     # Reopen the appenders on the calling thread, or, in a signal trap, as for #flush, so that an
     # appender that connects or locks a Mutex as it reopens can do so.
     def reopen(*args)

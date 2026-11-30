@@ -5108,21 +5108,26 @@ Metric appenders without it never see them, and logging pays nothing for them un
 SemanticLogger.add_appender(metric: :otlp, internal_metrics: true)
 ~~~
 
-There is one counter, named as OpenTelemetry names the counter of its own log processors:
+They are named as OpenTelemetry names the metrics of its own log processors, with the same types. The
+unit of each is `{log_record}`:
 
-| Name | Unit | Dimensions |
-|------|------|------------|
-| `semantic_logger.log.processed` | `{log_record}` | `appender`, and `error.type` for the entries not written |
+| Name | Type | Value | Dimensions |
+|------|------|-------|------------|
+| `semantic_logger.log.processed` | counter | The log entries that each queue finished with in the interval | `appender`, and `error.type` for the entries not written |
+| `semantic_logger.log.queue.size` | up-down counter | The log entries waiting on each queue, when the metrics are collected | `appender` |
+| `semantic_logger.log.queue.capacity` | up-down counter | The most log entries that each queue can hold, left out for a queue without a limit | `appender` |
 
-It counts the log entries that each queue finished with in the interval:
+The dimensions are:
 
 * `appender`: `"main"` for the main queue, otherwise the name of an appender with a queue of its
   own, added with `async: true` or in batches, as `"<name>#2"` for a second one with the same name.
 * `error.type`: `"dropped"` for the entries dropped because the queue was full, `"failed"` for
   those discarded because they could not be written. Absent for the entries written.
 
-They are read from [`SemanticLogger.stats`](operations.html#monitoring-the-background-thread) at
-each collection.
+Each process reports its own queues. The values are those of
+[`SemanticLogger.stats`](operations.html#monitoring-the-background-thread), read at each collection.
+In synchronous mode, there is no main queue: its size is that of the entries logged in a signal trap
+that are still to be written, and it has no capacity.
 
 ## Write a custom metric appender
 
@@ -8034,8 +8039,8 @@ only those logged in a signal trap that another thread has yet to write.
 For a fuller operational picture, including per-appender queues, use `SemanticLogger.stats`. It
 returns a Hash describing the main pipeline and every appender, handy for exporting Semantic Logger's
 own health to a monitoring system such as Prometheus or statsd. A metric appender added with
-`internal_metrics: true` sends the counts of the log entries processed, dropped, and failed for you
-(see [Internal metrics](metrics.html#internal-metrics)).
+`internal_metrics: true` sends the size and capacity of each queue, and the counts of the log entries
+processed, dropped, and failed, for you (see [Internal metrics](metrics.html#internal-metrics)).
 
 ~~~ruby
 SemanticLogger.stats
