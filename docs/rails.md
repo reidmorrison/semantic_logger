@@ -887,7 +887,7 @@ seconds, named after the OpenTelemetry conventions:
 | Metric | What it measures | Dimensions |
 |--------|------------------|------------|
 | `sidekiq.queue.duration` | How long the job waited in its queue, from when it was enqueued until it started. No OpenTelemetry convention covers it, so it is named after Sidekiq. | `messaging.system.name` (`sidekiq`), `messaging.destination.name` (the queue) |
-| `messaging.process.duration` | How long the job ran. | The same, plus `messaging.operation.name` (`process`), `messaging.sidekiq.job.class`, and `error.type`, the exception class, when the job raised |
+| `messaging.process.duration` | How long the job ran. | The same, plus `messaging.operation.name` (`process`), `messaging.sidekiq.job.class`, and `error.type`, the exception class, when the job raised. An iterable job that Sidekiq interrupts between iterations and re-queues, such as at a deploy, has no `error.type` |
 
 A job enqueued by a host whose clock is ahead records a queue duration of zero, and a job without an
 `enqueued_at` records none. `config.rails_semantic_logger.metrics = false` turns them off, with the
