@@ -3612,16 +3612,18 @@ an ordinary attribute instead.
 | `protocol:` | `"http/protobuf"` or `"http/json"`. Default: `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`, or else `OTEL_EXPORTER_OTLP_PROTOCOL`, or else `"http/protobuf"`. |
 | `application:`, `host:`, `environment:`, `resource_attributes:` | The resource, as for the [`metric: :otlp` appender](metrics.html#opentelemetry-otlp). |
 | `header:`, `compress:`, `ssl:`, `open_timeout:`, `read_timeout:` | As for the [`metric: :otlp` appender](metrics.html#opentelemetry-otlp), with defaults from the same variables, in their `_LOGS_` form, such as `OTEL_EXPORTER_OTLP_LOGS_HEADERS`. |
+| `export_timeout:` | Seconds that the export of each batch may take in all, from when its request is ready to send, encoded and compressed, to the end of the response; `0` for no limit. Each wait on the receiver is bounded by the time left, as for the [`metric: :otlp` appender](metrics.html#opentelemetry-otlp). A batch whose time ran out before its request was sent is handled as one that could not be sent, and one whose time ran out after that is discarded, since the receiver may have stored it: see [when the server does not accept a request](#when-the-server-does-not-accept-a-request). Default: `OTEL_BLRP_EXPORT_TIMEOUT`, in milliseconds (`0` for no limit), or else `30`, as in the OpenTelemetry logs SDK. |
 | `formatter:` | `SemanticLogger::Formatters::Otlp`, or a subclass of it. Any other formatter, or a formatter block, raises `ArgumentError`, since the appender sends what it returns as a log record. |
 | `level:`, `filter:`, `metrics:`, `batch_size:`, ... | As for any [HTTP appender](#https). |
 
-It reads the same [environment variables](metrics.html#opentelemetry-otlp) as `metric: :otlp`, each in
-its `_LOGS_` form, such as `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, which replaces the generic form as a
-whole, other than `OTEL_METRIC_EXPORT_INTERVAL` and `OTEL_METRIC_EXPORT_TIMEOUT`. A partial success,
-where the receiver stored only some of the records, is reported on the internal logger; the rest are not
-sent again. A `502 Bad Gateway` or `504 Gateway Timeout` is sent again after the back-off, as OTLP/HTTP
-asks and as `metric: :otlp` does, unlike the other HTTP appenders: a proxy may answer either after the
-receiver stored the records, which are then stored twice. Any other response is handled as by the [HTTP
+It reads the same [environment variables](metrics.html#opentelemetry-otlp) as `metric: :otlp`, each
+in its `_LOGS_` form, such as `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, which replaces the generic form as
+a whole, other than `OTEL_METRIC_EXPORT_INTERVAL`, and `OTEL_METRIC_EXPORT_TIMEOUT`, in place of
+which it reads `OTEL_BLRP_EXPORT_TIMEOUT`. A partial success, where the receiver stored only some of
+the records, is reported on the internal logger; the rest are not sent again. A `502 Bad Gateway` or
+`504 Gateway Timeout` is sent again after the back-off, as OTLP/HTTP asks and as `metric: :otlp`
+does, unlike the other HTTP appenders: a proxy may answer either after the receiver stored the
+records, which are then stored twice. Any other response is handled as by the [HTTP
 appender](#when-the-server-does-not-accept-a-request).
 
 ### Logstash

@@ -8,6 +8,7 @@ module Appender
       OTEL_SERVICE_NAME OTEL_RESOURCE_ATTRIBUTES
       OTEL_EXPORTER_OTLP_HEADERS OTEL_EXPORTER_OTLP_LOGS_HEADERS OTEL_EXPORTER_OTLP_METRICS_HEADERS
       OTEL_EXPORTER_OTLP_TIMEOUT OTEL_EXPORTER_OTLP_LOGS_TIMEOUT
+      OTEL_BLRP_EXPORT_TIMEOUT OTEL_METRIC_EXPORT_TIMEOUT
       OTEL_EXPORTER_OTLP_COMPRESSION OTEL_EXPORTER_OTLP_LOGS_COMPRESSION
       OTEL_EXPORTER_OTLP_PROTOCOL OTEL_EXPORTER_OTLP_LOGS_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_PROTOCOL
       OTEL_EXPORTER_OTLP_CERTIFICATE OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE
@@ -226,6 +227,86 @@ module Appender
           error = assert_raises(SemanticLogger::Otlp::Protobuf::Error) { post([entry("A", :info, "x")], on: protobuf) }
 
           assert protobuf.message_error?(error)
+        end
+      end
+
+      describe "export_timeout:" do
+        let(:logs) { [entry("Orders", :info, "Shipped")] }
+
+        # Returns the timeout that the appender gives the export of the log entries.
+        def timeout_of_export(on)
+          given = :not_called
+          on.stub(:export, ->(_request, timeout:) { given = timeout }) { on.batch(logs) }
+          given
+        end
+
+        it "is 30 seconds by default, as in the OpenTelemetry logs SDK" do
+          assert_in_delta 30.0, appender.export_timeout
+        end
+
+        it "raises ArgumentError for a negative one" do
+          error = assert_raises(ArgumentError) { new_appender(export_timeout: -1) }
+
+          assert_match(/export_timeout:/, error.message)
+        end
+
+        it "gives the export that timeout" do
+          assert_in_delta 2.0, timeout_of_export(new_appender(export_timeout: 2))
+        end
+
+        it "gives the export no timeout for 0" do
+          assert_nil timeout_of_export(new_appender(export_timeout: 0))
+        end
+
+        it "sends a batch that takes longer than it to format, encode, and compress" do
+          on       = new_appender(export_timeout: 0.5, compress: true)
+          slow     = lambda { |_data|
+            sleep(0.6)
+            "compressed"
+          }
+          requests = on.stub(:compress_data, slow) { post(logs, on: on) }
+
+          assert_equal(["compressed"], requests.map(&:body))
+        end
+
+        it "bounds the waits of the request by it" do
+          on       = new_appender(export_timeout: 0.5)
+          timeouts = nil
+          on.http.stub(:request, lambda { |_request|
+            timeouts = [on.http.read_timeout, on.http.write_timeout]
+            success
+          }) { on.batch(logs) }
+
+          assert_operator timeouts.max, :<=, 0.5
+        end
+
+        it "sends again a batch whose time ran out before it was sent" do
+          exception = SemanticLogger::Appender::Http::DeadlinePassed.new("passed")
+
+          assert appender.wrote_nothing?(exception)
+          assert appender.not_sent?(exception)
+        end
+
+        it "is set from OTEL_BLRP_EXPORT_TIMEOUT, in milliseconds, and not from the one for metrics" do
+          ENV["OTEL_METRIC_EXPORT_TIMEOUT"] = "7000"
+
+          assert_in_delta 30.0, new_appender.export_timeout
+
+          ENV["OTEL_BLRP_EXPORT_TIMEOUT"] = "5000"
+
+          assert_in_delta 5.0, new_appender.export_timeout
+          assert_in_delta 2.0, new_appender(export_timeout: 2).export_timeout
+
+          ENV["OTEL_BLRP_EXPORT_TIMEOUT"] = "0"
+
+          assert_nil new_appender.export_timeout
+        end
+
+        it "ignores and reports a value of the variable that is not a whole number" do
+          ENV["OTEL_BLRP_EXPORT_TIMEOUT"] = "soon"
+
+          assert_in_delta 30.0, new_appender.export_timeout
+          assert(warnings.any? { |message| message.start_with?("Ignoring OTEL_BLRP_EXPORT_TIMEOUT") })
         end
       end
 

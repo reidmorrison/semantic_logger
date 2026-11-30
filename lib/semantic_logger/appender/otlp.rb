@@ -70,11 +70,14 @@ module SemanticLogger
       end
 
       # Posts the log entries in one request, with one ScopeLogs for each logger name. Returns true once
-      # the server accepted it, and raises when it did not, or could not be reached.
+      # the server accepted it, and raises when it did not, or could not be reached. The export timeout
+      # starts once the request is ready to send: a batch that runs out of time before it is sent is
+      # sent again, so one that takes longer than that to format, encode, and compress would otherwise
+      # run out of time each time, and hold up the entries behind it until the worker thread stops.
       def batch(logs)
         scopes = Hash.new { |hash, name| hash[name] = [] }
         logs.each { |log| scopes[log.name] << format_log(log) }
-        export(request(scopes))
+        export(request(scopes), timeout: export_timeout)
       end
 
       # Batched by default, since OTLP sends log records in batches.
