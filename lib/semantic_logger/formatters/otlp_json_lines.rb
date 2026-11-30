@@ -80,7 +80,7 @@ module SemanticLogger
         @max_bytes           = max_bytes
         @given               = {application: application, host: host, environment: environment}.freeze
         @resource_attributes = resource_attributes
-        @pid                 = ::Process.pid
+        @origin              = CoreExt::Process.origin
         @record_formatter    = record_formatter || Formatters::Otlp.new(**record_options)
         @latest_resource     = nil
       end
@@ -129,7 +129,7 @@ module SemanticLogger
           given:      @given,
           attributes: @resource_attributes,
           logger:     internal,
-          pid:        @pid
+          origin:     @origin
         )
       end
 

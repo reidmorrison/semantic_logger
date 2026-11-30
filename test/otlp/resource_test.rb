@@ -129,18 +129,58 @@ module SemanticLogger
           end
 
           it "is kept when given, without a warning, in a process started by Process.daemon" do
-            given = resource(attributes: {"service.instance.id" => "web-1"}, logger: logger)
-            sent  = sent_in_forked_child(given, warnings) { CoreExt::Process.daemonized }
+            given  = resource(attributes: {"service.instance.id" => "web-1"}, logger: logger)
+            origin = CoreExt::Process.origin
+            sent   = sent_in_forked_child(given, warnings) { CoreExt::Process.daemonized(origin) }
 
             assert_equal "web-1,0", sent
           end
 
+          it "is kept when given, with one warning, in a forked child that then calls Process.daemon" do
+            given = resource(attributes: {"service.instance.id" => "web-1"}, logger: logger)
+            sent  = sent_in_forked_child(given, warnings) do
+              CoreExt::Process.daemonized(CoreExt::Process.origin)
+            end
+
+            assert_equal "web-1,1", sent
+          end
+
+          it "is that of the process when the one given is nil or blank" do
+            env["OTEL_RESOURCE_ATTRIBUTES"] = "service.instance.id="
+
+            assert_equal InstanceId.current, resource.process_attributes["service.instance.id"]
+            [nil, "", " "].each do |blank|
+              given = resource(attributes: {"service.instance.id": blank})
+
+              assert_equal InstanceId.current, given.process_attributes["service.instance.id"]
+            end
+          end
+
+          it "is that of OTEL_RESOURCE_ATTRIBUTES when the one given is blank" do
+            env["OTEL_RESOURCE_ATTRIBUTES"] = "service.instance.id=pod-1"
+            given                           = resource(attributes: {"service.instance.id" => nil})
+
+            assert_equal "pod-1", given.process_attributes["service.instance.id"]
+          end
+
           it "warns when it was given in another process than this one, even when built in this one" do
             in_forked_child do
-              resource(attributes: {"service.instance.id" => "web-1"}, logger: logger, pid: ::Process.ppid).
+              resource(attributes: {"service.instance.id" => "web-1"}, logger: logger, origin: Object.new).
                 process_attributes
 
               assert_equal 1, warnings.size
+              ""
+            end
+          end
+
+          it "does not warn about one of the environment read in this process, whoever gave the attributes" do
+            in_forked_child do
+              env["OTEL_RESOURCE_ATTRIBUTES"] = "service.instance.id=worker-1"
+              sent = resource(attributes: {"team" => "core"}, logger: logger, origin: Object.new).
+                     process_attributes
+
+              assert_equal "worker-1", sent["service.instance.id"]
+              assert_empty warnings
               ""
             end
           end

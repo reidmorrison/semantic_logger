@@ -55,24 +55,28 @@ module SemanticLogger
       #     Warns about a `process.pid` in OTEL_RESOURCE_ATTRIBUTES, which it leaves out, and about a
       #     `service.instance.id` that forked processes share (see #process_attributes).
       #
-      #   pid: [Integer]
-      #     The process in which `attributes:` was given.
-      #     Default: this process
+      #   origin: [Object]
+      #     The CoreExt::Process.origin of the process in which `attributes:` was given.
+      #     Default: that of this process
+      #
+      # A `service.instance.id` that is nil or blank counts as not given, such as one taken from a variable
+      # that is not set.
       #
       # Highest first: `attributes:`; `given:`, and OTEL_SERVICE_NAME; OTEL_RESOURCE_ATTRIBUTES; then
       # `defaults:`, and SDK. The resource has no deployment environment when none is given or defaulted.
-      def initialize(otel:, defaults:, given: {}, attributes: nil, logger: nil, pid: ::Process.pid)
+      def initialize(otel:, defaults:, given: {}, attributes: nil, logger: nil,
+                     origin: CoreExt::Process.origin)
         @logger        = logger
-        @pid           = pid
         given          = given.merge(application: given[:application] || otel.service_name)
         from_env       = otel.resource_attributes
         resource       = SDK.merge(named(defaults))
         if from_env.key?(PID_ATTRIBUTE)
           logger&.warn("Ignoring #{PID_ATTRIBUTE} in OTEL_RESOURCE_ATTRIBUTES: each process sends its own")
         end
-        resource.merge!(from_env.except(PID_ATTRIBUTE))
-        resource.merge!(named(given))
-        attributes&.each { |key, value| resource[key.to_s] = value }
+        from_env       = without_blank_id(from_env.except(PID_ATTRIBUTE))
+        attributes     = without_blank_id((attributes || {}).transform_keys(&:to_s))
+        @id_origin     = attributes.key?(InstanceId::ATTRIBUTE) ? origin : CoreExt::Process.origin
+        resource.merge!(from_env, named(given), attributes)
         @attributes = resource.freeze
       end
 
@@ -84,7 +88,8 @@ module SemanticLogger
       # A `process.pid` in `attributes:` is kept. Since every process of a deployment shares its
       # environment, OTEL_RESOURCE_ATTRIBUTES cannot give one. A `service.instance.id` in either is kept,
       # since a platform may identify each instance that way, such as a container by the name of its pod.
-      # A process forked since it was given warns about it once (see InstanceId.report_shared).
+      # A process forked since it was given, or read from the environment, warns about it once (see
+      # InstanceId.report_shared).
       def process_attributes
         InstanceId.report_shared(@logger) if attributes[InstanceId::ATTRIBUTE] && forked?
         attributes.merge(PID_ATTRIBUTE => ::Process.pid, InstanceId::ATTRIBUTE => InstanceId.current) do |_, given, _|
@@ -94,9 +99,16 @@ module SemanticLogger
 
       private
 
-      # Whether this process was forked since the attributes were given, other than by Process.daemon,
-      # which leaves no other process to share them with.
-      def forked? = @pid != ::Process.pid && !CoreExt::Process.daemon?
+      # Whether this process was forked since its `service.instance.id` was given in `attributes:`, or read
+      # from OTEL_RESOURCE_ATTRIBUTES, when this was created.
+      def forked? = !@id_origin.equal?(CoreExt::Process.origin)
+
+      # Returns [Hash] the attributes without a `service.instance.id` that is nil or blank.
+      def without_blank_id(attributes)
+        attributes.reject do |key, value|
+          key == InstanceId::ATTRIBUTE && Utils.encode_utf8_string(value.to_s).strip.empty?
+        end
+      end
 
       # Returns [Hash<String, Object>] the attributes of the values that are not nil, by their names.
       def named(values)

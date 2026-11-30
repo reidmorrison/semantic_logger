@@ -38,6 +38,16 @@ module CoreExt
     end
 
     describe SemanticLogger::CoreExt::Process do
+      # The tests record that this process was forked, or is a daemon, for the real pid or a stubbed one, so
+      # the records are put back afterwards: otherwise any later test, such as one that stubs the same pid
+      # to stand for a forked child, would see a daemon, or another origin.
+      before do
+        @saved = %i[@daemon_pid @identity].to_h do |name|
+          [name, SemanticLogger::CoreExt::Process.instance_variable_get(name)]
+        end
+      end
+      after { @saved.each { |name, value| SemanticLogger::CoreExt::Process.instance_variable_set(name, value) } }
+
       describe "#_fork" do
         it "reopens in the child (super returns 0)" do
           calls = 0
@@ -70,12 +80,97 @@ module CoreExt
         end
       end
 
+      describe ".origin" do
+        let(:process) { SemanticLogger::CoreExt::Process }
+
+        it "is another one once the pid differs" do
+          origin = process.origin
+          ::Process.stub(:pid, ::Process.pid + 1) do
+            refute_same origin, process.origin
+            assert_same process.origin, process.origin
+          end
+        end
+
+        it "is another one in the child, not in the parent" do
+          origin = process.origin
+          SemanticLogger.stub(:reopen, nil) do
+            ForkStub.new(12_345)._fork
+
+            assert_same origin, process.origin
+            ForkStub.new(0)._fork
+
+            refute_same origin, process.origin
+          end
+        end
+
+        it "is another one in the child when reopen_on_fork is disabled" do
+          SemanticLogger.reopen_on_fork = false
+          origin                        = process.origin
+          ForkStub.new(0)._fork
+
+          refute_same origin, process.origin
+        ensure
+          SemanticLogger.reopen_on_fork = nil
+        end
+
+        it "stays the one that the child asked for while it was forked" do
+          core_ext = process
+          pids     = [10]
+          asked    = nil
+          # As the _fork that another library prepended before Semantic Logger did.
+          forked = Class.new do
+            define_method(:_fork) do
+              pids[0] = 11
+              asked   = core_ext.origin
+              0
+            end
+            prepend SemanticLogger::CoreExt::Process
+          end.new
+          SemanticLogger.stub(:reopen, nil) do
+            ::Process.stub(:pid, -> { pids[0] }) do
+              origin = process.origin
+              forked._fork
+
+              refute_same origin, asked
+              assert_same asked, process.origin
+            end
+          end
+        end
+      end
+
       describe "#daemon" do
-        # Each test records that this process is a daemon, for the real pid or a stubbed one, so the record
-        # is put back afterwards: otherwise any later test, such as one that stubs the same pid to stand for
-        # a forked child, would see a daemon.
-        before { @daemon_pid = SemanticLogger::CoreExt::Process.instance_variable_get(:@daemon_pid) }
-        after { SemanticLogger::CoreExt::Process.instance_variable_set(:@daemon_pid, @daemon_pid) }
+        it "keeps the origin, however often it is called, but not in a forked child of the daemon" do
+          process = SemanticLogger::CoreExt::Process
+          pids    = [10]
+          started = Class.new do
+            define_method(:daemon) { |*| pids[0] += 1 }
+            define_method(:_fork) do
+              # The pid of the process that called Process.daemon, which has ended.
+              pids[0] = 10
+              0
+            end
+            prepend SemanticLogger::CoreExt::Process
+          end.new
+          SemanticLogger.stub(:reopen, nil) do
+            ::Process.stub(:pid, -> { pids[0] }) do
+              origin = process.origin
+
+              assert_same origin, process.origin
+              2.times do
+                started.daemon
+
+                assert_same origin, process.origin
+              end
+              started._fork
+              child = process.origin
+
+              refute_same origin, child
+              started.daemon
+
+              assert_same child, process.origin
+            end
+          end
+        end
 
         it "reopens and returns the result of super" do
           calls = 0

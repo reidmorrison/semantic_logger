@@ -500,10 +500,14 @@ the forked workers of one application on one host, are kept apart:
   `Process.daemon` keeps its UUID, as it keeps its metrics. [`appender: :otlp`](appenders.html#otlp)
   and `formatter: :otlp_json_lines` send the same one, so the logs and metrics of a process can be
   matched. One set in `resource_attributes:` or `OTEL_RESOURCE_ATTRIBUTES` is kept, such as the name
-  of a pod. Processes forked after it was set all send it, so a receiver that tells processes apart
-  by it alone, as Prometheus does by its `instance` label, may mix up their metrics. Each of them
-  therefore warns once, on the internal logger. Set one for each process after the fork, or leave it
-  out.
+  of a pod, unless it is blank. Processes that share it, such as the forked workers of a web server,
+  all send it, so a receiver that tells processes apart by it alone, as Prometheus does by its
+  `instance` label, may mix up their metrics. Set one for each process after the fork, or leave it
+  out. A process forked after the appender or formatter that has it was created warns once, on the
+  internal logger. For one in `OTEL_RESOURCE_ATTRIBUTES`, it is the last time that the variable was
+  read that counts: an appender reads it as it is created, and `formatter: :otlp_json_lines` at its
+  first line, and again when its appender, or the application, host, or environment of that appender,
+  changes. So there is no warning when the variable was first read after the fork.
 
 Every request also says what sent it: `telemetry.sdk.name` is `SemanticLogger`,
 `telemetry.sdk.language` is `ruby`, and `telemetry.sdk.version` is the version of the gem. Any of them
