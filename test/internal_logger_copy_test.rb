@@ -117,6 +117,7 @@ class InternalLoggerCopyTest < Minitest::Test
     end
 
     it "writes the reports of many threads, each on a line of its own" do
+      copy # Created now, since each thread could otherwise create its own: `let` takes no lock.
       threads = Array.new(8) { |thread| Thread.new { 50.times { |n| copy.warn("Report #{thread}-#{n}") } } }
       threads.each(&:join)
 
