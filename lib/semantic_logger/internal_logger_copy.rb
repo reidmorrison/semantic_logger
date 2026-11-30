@@ -10,8 +10,8 @@ module SemanticLogger
   # on it, such as for a client library's debug output, lets those reports through. The internal logger's own
   # filter is not applied; the internal logger that SemanticLogger.set_internal_logger builds has none.
   #
-  # A client library can use it as a Ruby Logger (see Concerns::Compatibility), such as Bunny, which calls #add
-  # once it has opened a TLS connection.
+  # Has the methods of Concerns::Compatibility for the client libraries that call them, such as Bunny, which calls
+  # #add once it has opened a TLS connection. Unlike Ruby's Logger#log, its #log only takes a Log.
   #
   # Safe to use from any thread and from a signal trap: InternalLogger.write serializes its writes where it can
   # lock, and it holds nothing that the internal logger being replaced would change.
