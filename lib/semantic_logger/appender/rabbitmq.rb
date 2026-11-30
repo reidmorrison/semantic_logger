@@ -238,9 +238,8 @@ module SemanticLogger
       # them, which owns their connection (see #reopen). When connecting raises, the appender keeps what
       # it had.
       def connect
-        connection = Bunny.new(@rabbitmq_args)
-        start_connection(connection)
-        channel, closes = create_channel(connection)
+        connection      = Bunny.new(@rabbitmq_args)
+        channel, closes = start_connection(connection)
         @connection     = connection
         @channel        = channel
         @channel_closes = closes
@@ -249,44 +248,62 @@ module SemanticLogger
         channel
       end
 
-      # Starts the given new connection, with Bunny's recovery from network failures off until it has started.
-      # When Bunny fails to write as it starts a connection, such as to a load balancer with no broker behind it
-      # that resets it, it otherwise recovers on the calling thread, where it tries again for as long as RabbitMQ is
-      # down (with no recovery_attempts), so that the application could not start. It now raises instead. With
-      # several hosts, Bunny then does not try the next one, as it still does for one that it cannot connect to. The
-      # next write builds a new connection, for which Bunny puts the hosts in a random order by default.
+      # Starts the given new connection, and returns its first channel, as #create_channel does, with Bunny's
+      # recovery from network failures off until that channel is open. When Bunny fails to write before then, such
+      # as to a load balancer with no broker behind it that resets the connection, it otherwise recovers on the
+      # calling thread, where it tries again for as long as RabbitMQ is down (with no recovery_attempts), so that
+      # the application could not start. It now raises instead. With several hosts, Bunny then does not try the next
+      # one, as it still does for one that it cannot connect to. The next write builds a new connection, for which
+      # Bunny puts the hosts in a random order by default.
       #
-      # When starting it raises, closes it before raising, since Bunny leaves its socket open, such as when RabbitMQ
-      # refuses the credentials.
+      # Bunny never recovers a connection that was lost meanwhile, so raises a NetworkFailure when it is not open
+      # once its recovery is on again. Closes its socket first, which Bunny leaves open when RabbitMQ closed the
+      # connection: closing the connection would otherwise first close its channel, and wait for an answer that
+      # nothing reads any more.
+      #
+      # When it raises, such as when RabbitMQ refuses the credentials, closes the connection first (see #abandon).
       def start_connection(connection)
         recoverable                       = connection.recoverable_exceptions
         connection.recoverable_exceptions = []
         connection.start
+        opened                            = create_channel(connection)
         connection.recoverable_exceptions = recoverable
+        return opened if connection.open?
+
+        connection.transport.close
+        raise(Bunny::NetworkFailure.new("The connection was lost as it was opened", nil))
       rescue StandardError
-        abandon(connection, "that could not be started")
+        abandon(connection)
         raise
       end
 
-      # Closes a connection that could not be started, or on which a channel could not be opened, for good:
+      # Closes a connection that could not be started, or on which a channel could not be opened, since its reader
+      # and heartbeat threads would otherwise keep it open, and recovering, unused:
       # - Turns off Bunny's recovery first. A connection that was lost would otherwise connect again, since Bunny
       #   also recovers from the ShutdownSignal with which it stops the thread that recovers it.
-      # - Does not wait for RabbitMQ to answer. When no answer arrives, Bunny raises before it stops its threads and
-      #   closes the socket.
-      # - When closing it raises all the same, such as after a failed TLS handshake, closes only the socket, which
-      #   ends the thread that reads from it.
+      # - Does not wait for RabbitMQ to answer connection.close. When no answer arrives, Bunny raises before it
+      #   stops its threads and closes the socket. While the socket is open, it still waits for each channel that is
+      #   open to close.
+      # - When closing it raises all the same, such as after a failed TLS handshake, closes its socket, and then
+      #   closes it again, which now only stops its threads.
       #
-      # Reports an error closing it, with the given description of the connection, rather than raising it, since the
-      # caller raises the error that it could not be used for.
-      def abandon(connection, description)
+      # An established connection that was lost as the channel was opened can still leave a heartbeat thread, which
+      # ends at its next write, and Ruby can report on $stderr that its reader thread ended with ShutdownSignal. With
+      # several hosts, Bunny can also be recovering it on two threads, and only stops one, so that it can connect
+      # again. Bunny has no public API to prevent these.
+      #
+      # Reports an error closing it, rather than raising it, since the caller raises the error that it could not be
+      # used for.
+      def abandon(connection)
         connection.recoverable_exceptions = []
         begin
           connection.close(false)
         rescue StandardError
           connection.transport.close
+          connection.close(false)
         end
       rescue StandardError => e
-        logger.warn("Could not close the RabbitMQ connection #{description}", e)
+        logger.warn("Could not close the RabbitMQ connection that could not be used", e)
       end
 
       # Returns [Array(Bunny::Channel, Thread::Queue)] a new channel on the given connection, which has
@@ -295,17 +312,13 @@ module SemanticLogger
       # on_error on a thread of its own, after it has marked the channel closed, so the close can arrive after
       # the channel was replaced: each channel has its own queue, so that it is never reported for another.
       #
-      # When creating the channel raises, such as Bunny::ClientTimeout from a broker too busy to answer, closes
-      # the connection before raising (see #abandon): its reader and heartbeat threads would otherwise keep it
-      # open, and recovering, unused.
+      # When it raises, such as Bunny::ClientTimeout from a broker too busy to answer, the caller closes the
+      # connection (see #abandon).
       def create_channel(connection)
         channel = connection.create_channel
         closes  = Thread::Queue.new
         channel.on_error { |_channel, close| closes << close }
         [channel, closes]
-      rescue StandardError
-        abandon(connection, "whose channel could not be created")
-        raise
       end
 
       # Closes a connection that the appender does not publish on, which closes its channel. Reports an
@@ -340,7 +353,7 @@ module SemanticLogger
       # and the channel it replaced stays open, unused, until the connection is closed. That is left as it is,
       # rather than reaching into Bunny's private channel registry.
       #
-      # When opening the channel raises, the connection was closed (see #create_channel), and is forgotten,
+      # When opening the channel raises, the connection was closed (see #open_channel), and is forgotten,
       # so that the next entry connects again (see #queue).
       #
       # In a forked child, it forgets the connection and channel it inherited instead, without opening a channel
@@ -423,11 +436,13 @@ module SemanticLogger
         connection.closed? || (connection.status == :open && !connection.automatically_recover?)
       end
 
-      # Opens a new channel on the appender's connection, which it publishes on next. When that raises, the
-      # connection was closed (see #create_channel), and is forgotten.
+      # Opens a new channel on the appender's connection, which it publishes on next. When that raises, closes the
+      # connection (see #abandon), and forgets it. Leaves Bunny's recovery on until then, since it may already be
+      # recovering the connection.
       def open_channel
         @channel, @channel_closes = create_channel(@connection)
       rescue StandardError
+        abandon(@connection)
         @connection = nil
         raise
       end

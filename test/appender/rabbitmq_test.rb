@@ -193,6 +193,7 @@ module Appender
             bunny.refuse_connections if @refused
             bunny.time_out_channels if @channels_time_out
             bunny.drop_on_channel_open if @dropping
+            bunny.lose_once_channel_opened if @losing
             bunnies << bunny
             bunny
           end
@@ -300,7 +301,7 @@ module Appender
           internal_logger = SemanticLogger::Test::CaptureLogEvents.new
           with_appender do |appender|
             appender.logger = internal_logger
-            FakeBunny.stub_any_instance(:close, -> { raise Bunny::ClientTimeout, "closing" }) do
+            FakeBunny.stub_any_instance(:close, ->(*) { raise Bunny::ClientTimeout, "closing" }) do
               while_channels_time_out do
                 error = assert_raises(Bunny::ClientTimeout) { appender.reopen }
 
@@ -310,7 +311,7 @@ module Appender
           end
           report = internal_logger.events.last
 
-          assert_equal "Could not close the RabbitMQ connection whose channel could not be created", report.message
+          assert_equal "Could not close the RabbitMQ connection that could not be used", report.message
           assert_equal "closing", report.exception.message
         end
 
@@ -441,45 +442,156 @@ module Appender
           end
         end
 
-        it "lets Bunny recover the connection from network failures once it has started, but not before" do
-          during = nil
-          FakeBunny.stub_any_instance(:start, -> { during = recoverable_exceptions }) { with_appender { nil } }
+        it "lets Bunny recover the connection from network failures once it has a channel, but not before" do
+          during = []
+          new    = lambda do |*args|
+            new_bunny.call(*args).tap do |bunny|
+              bunny.define_singleton_method(:start) { during << recoverable_exceptions }
+              bunny.define_singleton_method(:create_channel) { super().tap { during << recoverable_exceptions } }
+            end
+          end
+          Bunny.stub(:new, new) { @appender = SemanticLogger::Appender::Rabbitmq.new }
 
-          assert_empty during
+          assert_equal [[], []], during
           assert_equal [StandardError], bunnies.last.recoverable_exceptions
         end
 
-        {"does not answer" => false, "drops the connection" => true}.each_pair do |description, drop|
-          it "leaves no connection or thread behind when RabbitMQ #{description} as it opens a channel" do
-            server          = RabbitmqServer.new(drop: drop)
+        # Returns [Array<Thread>] the threads that run Bunny's code, other than those given, once there are none, or
+        # after a second: Bunny does not wait for its heartbeat thread to end. That is before that thread's next
+        # heartbeat, at which it would end by itself.
+        def bunny_threads(except)
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 1
+          loop do
+            threads = (Thread.list - except).select do |thread|
+              thread.backtrace.to_a.any? { |line| line.include?("/bunny/") }
+            end
+            return threads if threads.empty? || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+            sleep(0.01)
+          end
+        end
+
+        {"does not answer" => nil, "closes the connection" => :close, "resets it" => :reset}.each_pair do |does, drop|
+          it "leaves no connection or thread behind when RabbitMQ #{does} as it opens a channel" do
+            server          = RabbitmqServer.new(drop: drop, heartbeat: 8)
             sessions        = []
             new             = Bunny.method(:new)
             threads         = Thread.list
             internal_logger = SemanticLogger::Test::CaptureLogEvents.new
-            SemanticLogger::Processor.stub(:logger, internal_logger) do
-              Bunny.stub(:new, ->(*args) { new.call(*args).tap { |session| sessions << session } }) do
-                @appender = SemanticLogger::Appender::Rabbitmq.new(
-                  rabbitmq_host: "127.0.0.1", port: server.port, continuation_timeout: 200,
-                  network_recovery_interval: 0.1
-                )
+            _out, err       = capture_io do
+              SemanticLogger::Processor.stub(:logger, internal_logger) do
+                Bunny.stub(:new, ->(*args) { new.call(*args).tap { |session| sessions << session } }) do
+                  @appender = SemanticLogger::Appender::Rabbitmq.new(
+                    rabbitmq_host: "127.0.0.1", port: server.port, continuation_timeout: 200,
+                    network_recovery_interval: 0.1
+                  )
 
-                2.times { assert_raises(Timeout::Error) { @appender.log(log_with("one")) } }
+                  2.times do
+                    assert_raises(Timeout::Error) { @appender.log(log_with("one")) }
+                  end
+                end
               end
-            end
-            # Longer than Bunny waits before it connects again.
-            sleep(0.5)
-            bunny_threads = (Thread.list - threads).select do |thread|
-              thread.backtrace.to_a.any? { |line| line.include?("/bunny/") }
+              # Longer than Bunny waits before it connects again.
+              sleep(0.5)
             end
 
             assert_equal 3, sessions.size
             assert_equal 3, server.accepted, "Bunny should not connect again"
             assert(sessions.none? { |session| session.transport.open? })
-            assert_empty bunny_threads
+            assert_empty bunny_threads(threads)
             assert_empty(internal_logger.events.map(&:message).grep(/Could not close/))
+            # Ruby reports a thread that ends with an exception there.
+            refute_includes err, "ShutdownSignal"
           ensure
             server&.close
           end
+        end
+
+        it "does not recover on the calling thread when Bunny cannot write as it opens the first channel" do
+          server          = RabbitmqServer.new
+          new             = Bunny.method(:new)
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          down            = lambda do |*args|
+            new.call(*args).tap do |session|
+              session.define_singleton_method(:create_channel) do |*arguments|
+                server.stop_accepting
+                transport.define_singleton_method(:send_frame) { |_| @session.handle_network_failure(Errno::EPIPE.new) }
+                super(*arguments)
+              end
+            end
+          end
+          Timeout.timeout(10) do
+            SemanticLogger::Processor.stub(:logger, internal_logger) do
+              Bunny.stub(:new, down) do
+                @appender = SemanticLogger::Appender::Rabbitmq.new(
+                  rabbitmq_host: "127.0.0.1", port: server.port, continuation_timeout: 200,
+                  network_recovery_interval: 0.1
+                )
+              end
+            end
+          end
+
+          assert_includes internal_logger.events.map(&:message),
+                          "Could not connect to RabbitMQ: the next write connects"
+        ensure
+          server&.close
+        end
+
+        # RabbitMQ closing the connection leaves Bunny's socket open, and the channel with it, which Bunny would close
+        # first, waiting for an answer that its reader thread is no longer there to read.
+        it "does not wait for an answer when RabbitMQ closes the connection just after its first channel was opened" do
+          server          = RabbitmqServer.new(drop: :opened, heartbeat: 8)
+          session         = nil
+          new             = Bunny.method(:new)
+          threads         = Thread.list
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          # Waits until Bunny has found that the connection was lost.
+          lost            = lambda do |*args|
+            session = new.call(*args)
+            session.define_singleton_method(:create_channel) do |*arguments|
+              super(*arguments).tap { Timeout.timeout(5) { sleep(0.01) while open? } }
+            end
+            session
+          end
+          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          SemanticLogger::Processor.stub(:logger, internal_logger) do
+            Bunny.stub(:new, lost) do
+              @appender = SemanticLogger::Appender::Rabbitmq.new(
+                rabbitmq_host: "127.0.0.1", port: server.port, continuation_timeout: 10_000
+              )
+            end
+          end
+          elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+          assert_operator elapsed, :<, 8
+          assert_instance_of Bunny::NetworkFailure, internal_logger.events.last.exception
+          refute_predicate session.transport, :open?
+          assert_empty bunny_threads(threads)
+        ensure
+          server&.close
+        end
+
+        it "raises, and closes the connection, when it is lost just after its first channel was opened" do
+          with_appender do |appender|
+            @losing = true
+            assert_raises(Bunny::NetworkFailure) { appender.reopen }
+            appender.log(log_with("one"))
+          end
+
+          assert_equal([false, true], bunnies.map { |bunny| bunny.closed? || false })
+          assert_equal(["one"], bunnies.first.published.map { |published| published[:message] })
+        end
+
+        it "turns off Bunny's recovery of a connection on which it could not open another channel" do
+          with_appender do |appender|
+            appender.log(log_with("one"))
+            bunnies.first.channels.last.close
+            bunnies.first.time_out_channels
+            assert_raises(Bunny::ClientTimeout) { appender.log(log_with("two")) }
+          end
+
+          assert_empty bunnies.first.recoverable_exceptions
+          assert_predicate bunnies.first, :closed?
         end
 
         it "closes the socket, without a report, when the TLS handshake fails" do
