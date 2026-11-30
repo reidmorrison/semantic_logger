@@ -3,6 +3,8 @@ require "uri"
 require "socket"
 require "json"
 require "openssl"
+require "stringio"
+require "zlib"
 
 # Log to any HTTP(S) server that accepts log messages in JSON form
 #
