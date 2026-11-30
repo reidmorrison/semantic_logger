@@ -360,7 +360,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 - The `:loki` formatter no longer ignores `log_exception_details`: when it is enabled (it is off by
   default), the detail Ruby adds to the message of the logged exception is written to the structured
   metadata as `exception_details`. A payload key of that name, or that Loki stores under it, is now
-  always written as `payload_exception_details`, as for this formatter's other fields.
+  written with a `payload_` prefix, as in `payload_exception_details`, whether or not the option is
+  enabled, as for this formatter's other fields.
 
 ## [5.4.0] 2026-11-29
 

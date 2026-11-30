@@ -317,6 +317,22 @@ SemanticLogger.add_appender(appender: :loki, url: "https://logs-prod-001.grafana
 A `structured_metadata: [:pid, :thread]` added to silence the v5.3 warning can stay, or be removed.
 See [pid and thread as structured metadata](appenders.html#pid-and-thread-as-structured-metadata).
 
+#### Loki prefixes the payload key `exception_details`
+
+The `:loki` formatter now writes the detail Ruby adds to an exception's message as
+`exception_details`, with `log_exception_details: true`. So that a payload cannot replace it, a payload
+key of that name, or that Loki stores under it, such as `exception.details`, is written with a
+`payload_` prefix, as for the formatter's other fields, whether or not the option is on. Update the
+queries and alerts that use it:
+
+~~~text
+# Before:
+{application="shop"} | exception_details="declined"
+
+# After:
+{application="shop"} | payload_exception_details="declined"
+~~~
+
 #### `semantic_logger_events` takes the class as `klass:`
 
 The Minitest helper `semantic_logger_events` takes the class whose events to capture only as the
