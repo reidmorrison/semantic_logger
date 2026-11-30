@@ -378,9 +378,12 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 - The `:rabbitmq` appender connects to RabbitMQ over TLS, rather than raising `NoMethodError` for `add`
   once it has opened the connection, with a Bunny version that writes the server's certificate to its
   logger, such as 3.1.0.
-- `appender: :open_telemetry` can be added with current OpenTelemetry gems (`opentelemetry-logs-api` 0.6
-  and later) in an application that has not loaded the SDK itself, where it raised a `NoMethodError`
-  for `logger_provider`. The appender now loads `opentelemetry-logs-sdk`.
+- `appender: :open_telemetry` can be added in an application that has not loaded the OpenTelemetry logs
+  SDK itself, where it raised a `NoMethodError` for `logger_provider`. With `opentelemetry-logs-api` 0.6
+  and later, it did so even when that gem was loaded. The appender now loads, and so always needs,
+  `opentelemetry-logs-sdk`, as its error message already said. It warns on the internal logger when
+  OpenTelemetry has a tracer provider but no logger provider, such as when its SDK was configured
+  before that gem was loaded, since log entries are then discarded.
 - The HTTP appenders no longer fail to send with `compress: true` in an application that has not loaded
   `stringio` itself, where each request raised a `NameError`.
 - The detail that Ruby adds to the message of a logged exception (see `log_exception_details`) is no

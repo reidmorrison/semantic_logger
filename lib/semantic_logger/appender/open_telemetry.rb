@@ -1,5 +1,5 @@
-# The SDK rather than only the API, "opentelemetry/logs": as of opentelemetry-logs-api 0.6, loading
-# "opentelemetry/logs" no longer defines OpenTelemetry.logger_provider, which the SDK loads.
+# The SDK, since "opentelemetry/logs" alone does not define OpenTelemetry.logger_provider, nor, as of
+# opentelemetry-logs-api 0.6, does loading that gem.
 begin
   require "opentelemetry-logs-sdk"
 rescue LoadError
@@ -65,6 +65,7 @@ module SemanticLogger
         # Not @logger, which holds the internal logger that this appender reports its own problems
         # to, as every appender does (see Subscriber#logger).
         @open_telemetry_logger = @provider.logger(name: @name, version: @version)
+        warn_configured_without_logs if configured_without_logs?
       end
 
       # Returns [Array<#call>] the captures of its formatter, and that of the Open Telemetry context of
@@ -104,6 +105,22 @@ module SemanticLogger
       end
 
       private
+
+      # Whether OpenTelemetry has the SDK's tracer provider, but no logger provider, such as when the SDK
+      # was configured before this appender loaded the logs SDK. Before the SDK is configured, the API's
+      # proxy stands in for both. A logger provider may still be set, which the proxy then passes on to.
+      def configured_without_logs?
+        provider.instance_of?(::OpenTelemetry::Internal::ProxyLoggerProvider) &&
+          ::OpenTelemetry.tracer_provider.is_a?(::OpenTelemetry::SDK::Trace::TracerProvider)
+      end
+
+      def warn_configured_without_logs
+        logger.warn(
+          "OpenTelemetry has a tracer provider but no logger provider, so log entries are discarded unless one " \
+          "is set. Require \"opentelemetry-logs-sdk\" before OpenTelemetry::SDK.configure, set " \
+          "OpenTelemetry.logger_provider, or use appender: :otlp."
+        )
+      end
 
       # Use the Open Telemetry formatter by default: #log emits the log record it returns.
       def default_formatter
