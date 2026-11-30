@@ -2275,6 +2275,10 @@ flush of all appenders and wait for any queued messages to be written:
 SemanticLogger.flush
 ~~~
 
+It returns `true` once the flush has run, in synchronous mode too, as do `SemanticLogger.close` and
+`SemanticLogger.clear_appenders!`. That does not mean that every appender succeeded: one that fails
+is reported to the internal logger, and the others are still flushed or closed.
+
 Called on the thread of an appender added with `async: true` or in batches, such as by an appender
 of your own as it writes, `SemanticLogger.flush` returns `false` at once without flushing, since the
 thread that writes to every appender waits for that thread to flush its appender, and so would wait

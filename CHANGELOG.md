@@ -353,6 +353,10 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   encoding that cannot be compared with that of the message. `Log#exception_details` always returns
   valid UTF-8, without any invalid bytes, so a custom formatter that joins it with a message in another
   encoding needs to convert that message first.
+- In synchronous mode, `SemanticLogger.flush`, `SemanticLogger.close`, and
+  `SemanticLogger.clear_appenders!` return true once they have run, rather than false. As in
+  asynchronous mode, that does not mean that every appender succeeded: failures are reported to the
+  internal logger.
 
 ## [5.4.0] 2026-11-29
 

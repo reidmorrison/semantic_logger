@@ -221,6 +221,11 @@ module SemanticLogger
       end
 
       describe "#flush, #close, #reopen" do
+        it "returns true from a flush and a close, as the asynchronous processor does" do
+          assert_same true, processor.flush
+          assert_same true, processor.close
+        end
+
         it "delegate to the appenders" do
           mock = Minitest::Mock.new
           mock.expect(:current_captures, nil)
