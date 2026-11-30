@@ -119,7 +119,7 @@ module SemanticLogger
 
         # The finite value in full, in fixed-point notation, since StatsD servers do not all read an exponent.
         # Without a sign for zero, which a negative zero has. Moves the decimal point of the text of a Float
-        # with an exponent, rather than round it again.
+        # with an exponent, rather than round it again. That text has no trailing zero, other than in ".0".
         def exact(value)
           return "0" if value.zero?
 
@@ -128,7 +128,7 @@ module SemanticLogger
           return value.to_i.to_s if value.abs >= 1
 
           mantissa, exponent = text.delete_prefix("-").split("e")
-          digits             = mantissa.delete(".").sub(/0+\z/, "")
+          digits             = mantissa.delete_suffix(".0").delete(".")
           "#{'-' if value.negative?}0.#{'0' * (-exponent.to_i - 1)}#{digits}"
         end
 
