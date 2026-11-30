@@ -4567,8 +4567,8 @@ keeping every value. Each series has an OpenTelemetry
 * Durations are recorded in seconds, the unit OpenTelemetry uses, and each appender converts them
   to the unit its destination expects, such as milliseconds for StatsD and SignalFx.
 
-Each interval starts every metric afresh: the metrics of each interval are deltas, never totals
-since the process started.
+Each interval starts every metric afresh: the counters and histograms of each interval are deltas,
+never totals since the process started, and a gauge is the value last set in the interval.
 
 ## Intervals, flushes, and outages
 
@@ -4852,9 +4852,13 @@ every metric. Default: `udp://localhost:8125`.
   takes a value with a sign as a change, so a negative value follows one that sets the gauge to
   zero, in the same datagram.
 * **Dimensions** are left out, since `statsd-ruby` has no tags: the series of a metric name are
-  added together (counters) or merged (histograms), and sent under the name alone. A gauge with more
-  than one series is left out, with a warning on the internal logger once per name, since neither
-  the value of one series nor their sum is that of the gauge.
+  added together (counters) or merged (histograms), and sent under the name alone. Once a gauge
+  has had more than one series, even in different intervals, it is left out from then on, with a
+  warning on the internal logger, since neither the value of one series nor their sum is that of
+  the gauge. Two units are two series, and two names that are sent as the same one, such as
+  `Jobs::size` and `Jobs.size`, are one gauge. A forked child starts afresh. The appender
+  remembers up to 10,000 gauges; any other one is left out only in an interval in which it has
+  more than one series, without a warning.
 * The packets are sent without client-side sampling, as many as fit in each 1432-byte datagram.
 * A `:`, `|`, or `@`, a line break, a character that is not ASCII, or an invalid byte, in a metric
   name is sent as `_`, whatever the name's encoding, and `::` as `.`.
@@ -4892,7 +4896,7 @@ SemanticLogger.add_appender(metric: :new_relic, prefix: "Custom/MyApp")
 Posts the metrics of each interval to the
 [Splunk Observability Cloud](https://www.splunk.com/en_us/products/infrastructure-monitoring.html)
 ingest API, formerly SignalFx, `v2/datapoint`, in one request, with the end of the interval as the
-timestamp:
+timestamp, other than that of a gauge:
 
 ~~~ruby
 SemanticLogger.add_appender(metric: :splunk_observability, token: "SIGNALFX_ORG_ACCESS_TOKEN")
@@ -4908,7 +4912,9 @@ SemanticLogger.add_appender(metric: :splunk_observability, token: "SIGNALFX_ORG_
 | `host:`, `application:`, `environment:` | Sent as dimensions of every datapoint (`environment` only when set). Default: `SemanticLogger.host`, `.application`, `.environment`. |
 
 Each **counter** series is sent as a `counter` datapoint of what was added to it in the interval, and
-each **gauge** series as a `gauge` datapoint of the value last set, in the unit it was set in.
+each **gauge** series as a `gauge` datapoint of the value last set, in the unit it was set in, with
+the time that it was set as its timestamp. Gauge series that are sent with the same name and
+dimensions are sent as one, with the value set last.
 SignalFx takes no histograms in this API, so each **histogram** series is sent as:
 
 | Name | Type | Value |
@@ -4950,10 +4956,12 @@ merged, since `a/b` is then sent as `Application`.)
 
 * A counter named as one of the counters of a histogram, such as a counter `latency.count` and a
   histogram `latency`, is sent as one counter holding both.
-* A request holds one datapoint for each name and dimensions, so a gauge with the name and
-  dimensions of a datapoint already in the request, or a counter with those of a gauge, such as the
-  gauge `latency.max` of a histogram `latency` and a counter or gauge `latency.max`, is left out, keeping the
-  first one, with a warning.
+* A request holds one datapoint for each name and dimensions. When a gauge, or one of the gauges of a
+  histogram, such as `latency.max` of a histogram `latency`, has those of another datapoint, only the
+  one added first is sent, with a warning. Counters are added first, then gauges, then, for each
+  histogram in turn, its counters and its gauges. So a gauge named `latency.count` replaces the count
+  of a histogram `latency`. (Two gauges sent with the same name and dimensions are sent as one, as
+  above, without a warning.)
 
 A value beyond the range of a Float, such as the sum of a histogram of huge values, is left out,
 with a warning. Each of these warnings is made once per metric name, on the internal logger.

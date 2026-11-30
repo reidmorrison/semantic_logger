@@ -47,25 +47,47 @@ module Metric
         {"metric" => metric, "value" => value, "dimensions" => dimensions.merge(defaults), "timestamp" => timestamp}
       end
 
-      it "sends each series of a gauge as a gauge, in the unit it was set in" do
-        data = body(
-          snapshot(
-            [:gauge, "queue.latency", 2, {unit: "s", dimensions: {queue: "mail"}}],
-            [:gauge, "queue.latency", -1.5, {unit: "s", dimensions: {queue: "reports"}}],
-            [:gauge, "Import/rows", 7]
+      describe "gauges" do
+        def gauge(name, value, seconds, **args)
+          SemanticLogger::Metric::Snapshot::Point.new(
+            kind: :gauge, name: name, value: value, time: start_time + seconds, **args
           )
-        )
+        end
 
-        assert_equal(
-          {
-            "gauge" => [
-              datapoint("queue.latency", 2, "queue" => "mail"),
-              datapoint("queue.latency", -1.5, "queue" => "reports"),
-              datapoint("Application.gauge", 7, "class" => "Import", "action" => "rows")
-            ]
-          },
-          data
-        )
+        def gauges(*points)
+          body(
+            SemanticLogger::Metric::Snapshot.new(start_time: start_time, end_time: end_time, points: points)
+          )["gauge"]
+        end
+
+        def gauge_datapoint(name, value, seconds, dimensions = {})
+          datapoint(name, value, dimensions).merge("timestamp" => ((start_time + seconds).to_r * 1000).to_i)
+        end
+
+        it "sends each series, in the unit it was set in, with the time that it was set" do
+          assert_equal(
+            [
+              gauge_datapoint("queue.latency", 2, 1, "queue" => "mail"),
+              gauge_datapoint("queue.latency", -1.5, 2, "queue" => "reports"),
+              gauge_datapoint("Application.gauge", 7, 3, "class" => "Import", "action" => "rows")
+            ],
+            gauges(
+              gauge("queue.latency", 2, 1, unit: "s", dimensions: {queue: "mail"}),
+              gauge("queue.latency", -1.5, 2, unit: "s", dimensions: {queue: "reports"}),
+              gauge("Import/rows", 7, 3)
+            )
+          )
+        end
+
+        it "sends the one set last of those sent with the same name and dimensions" do
+          assert_equal(
+            [gauge_datapoint("size", 2, 5, "shard" => "1")],
+            gauges(
+              gauge("size", 2, 5, dimensions: {"shard" => "1", "blank" => nil}),
+              gauge("size", 1, 3, dimensions: {"shard" => 1})
+            )
+          )
+        end
       end
 
       it "sends nothing for a kind that it does not know" do

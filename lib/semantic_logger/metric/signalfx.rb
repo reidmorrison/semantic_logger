@@ -15,7 +15,8 @@ module SemanticLogger
     # Each counter series is sent as a `counter` datapoint holding what was added to it in the interval.
     #
     # Each gauge series is sent as a `gauge` datapoint holding the value last set in the interval, in the
-    # unit it was set in.
+    # unit it was set in, stamped with when it was set. Of those sent with the same name and dimensions
+    # (see below), the one set last is sent.
     #
     # SignalFx takes no exponential histograms in this API, so each histogram series is sent as:
     #   <name>        gauge    the mean
@@ -51,9 +52,10 @@ module SemanticLogger
     # Counters with the same name and dimensions are added together, so a counter named as one of the
     # names that a histogram is sent as, such as a counter "latency.count" and a histogram "latency", is
     # sent as one counter, holding both. A request holds one datapoint of each name and dimensions,
-    # though: a gauge with the name and dimensions of a counter, or of another gauge, such as the gauge
-    # "latency.max" of a histogram "latency" and a counter, or a histogram, "latency.max", is left out,
-    # keeping the first one, with a warning on the internal logger once per name.
+    # though, so when a gauge, or a gauge of a histogram, has those of another datapoint, such as the gauge
+    # "latency.max" of a histogram "latency" and a counter "latency.max", only the one added first is
+    # kept, with a warning on the internal logger once per name. Counters are added first, then
+    # gauges, then, for each histogram in turn, its counters and its gauges.
     #
     # A value beyond the range of a Float, such as the sum of a histogram of huge values, cannot be sent:
     # its datapoint is left out, with a warning on the internal logger once per name. A counter beyond the
@@ -86,7 +88,8 @@ module SemanticLogger
       private_constant :BLANK_VALUE
 
       # The body of one request: the `counter` and `gauge` datapoints of a snapshot, each stamped with the
-      # end of its interval, in milliseconds. Counters with the same name and dimensions, such as a
+      # end of its interval, in milliseconds, or with the time given for a gauge. Counters with
+      # the same name and dimensions, such as a
       # counter and the count of a histogram both named "Class/action", are added together. A gauge with
       # the name and dimensions of a datapoint already added, or a counter with those of a gauge, is left
       # out (see #conflicts).
@@ -98,7 +101,7 @@ module SemanticLogger
         MAX_INTEGER = (2**63) - 1
 
         def initialize(time)
-          @timestamp = (time.to_r * 1000).to_i
+          @time      = time
           @counters  = {}
           @gauges    = {}
           @conflicts = []
@@ -116,11 +119,12 @@ module SemanticLogger
           end
         end
 
-        def gauge(metric, value, dimensions)
+        # time: When the gauge was set, or nil for the end of the interval.
+        def gauge(metric, value, dimensions, time = nil)
           key = [metric, dimensions]
           return @conflicts << metric if @counters.key?(key) || @gauges.key?(key)
 
-          @gauges[key] = datapoint(metric, value, dimensions)
+          @gauges[key] = datapoint(metric, value, dimensions, time || @time)
         end
 
         # Returns [Hash] the datapoints by type, leaving out a type without any, and the datapoints whose
@@ -162,8 +166,8 @@ module SemanticLogger
           value.is_a?(Integer) ? value.to_f.finite? : value.finite?
         end
 
-        def datapoint(metric, value, dimensions)
-          {metric: metric, value: value, dimensions: dimensions, timestamp: @timestamp}
+        def datapoint(metric, value, dimensions, time = @time)
+          {metric: metric, value: value, dimensions: dimensions, timestamp: (time.to_r * 1000).to_i}
         end
       end
       private_constant :Datapoints
@@ -247,10 +251,13 @@ module SemanticLogger
 
       private
 
-      # Returns [Datapoints] the datapoints of the snapshot. Its counters and gauges are added to the
-      # datapoints as they come; its histograms are merged by the name and dimensions that they are sent with first.
+      # Returns [Datapoints] the datapoints of the snapshot. Its counters are added to the datapoints as
+      # they come. Its gauges and histograms are first combined by the name and dimensions that they are
+      # sent with: of gauges, the one set last is sent (see Snapshot::Point#combine), and histograms are
+      # merged.
       def datapoints(snapshot)
         datapoints = Datapoints.new(snapshot.end_time)
+        gauges     = {}
         histograms = {}
         snapshot.each do |point|
           name, dimensions, class_action = series(point)
@@ -261,8 +268,12 @@ module SemanticLogger
           elsif point.histogram?
             add_to_histograms(histograms, point, [name, dimensions, class_action])
           elsif point.gauge?
-            datapoints.gauge(class_action ? "#{name}.gauge" : name, point.value, dimensions)
+            key         = [class_action ? "#{name}.gauge" : name, dimensions]
+            gauges[key] = gauges.key?(key) ? gauges[key].combine(point) : point
           end
+        end
+        gauges.each_pair do |(metric, dimensions), point|
+          datapoints.gauge(metric, point.value, dimensions, point.time)
         end
         histograms.each_pair { |series, (unit, histogram)| add_histogram(datapoints, series, unit, histogram) }
         datapoints

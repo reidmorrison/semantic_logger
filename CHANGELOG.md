@@ -43,8 +43,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   Each metric appender writes the value last set in each interval, once, and nothing for an interval in
   which it was not set. `metric: :otlp` sends a gauge, with the time that it was set, `:signalfx` a
   `gauge` datapoint, and `:summary` its `value`. The other two have no dimensions: `:statsd` sends a gauge
-  packet, but leaves out a gauge with more than one series, with a warning on the internal logger once
-  per name, and `:new_relic` records the values of all its series as one pre-aggregated value. A
+  packet, but once a gauge has had more than one series it is left out from then on, with a warning
+  on the internal logger, and `:new_relic` records the values of all its series as one pre-aggregated value. A
   custom metric appender is given points that answer `gauge?`, and should skip any kind of point that
   it does not know.
 - `SemanticLogger::Test::CaptureLogEvents` captures these metric calls in `metric_events`, as they are

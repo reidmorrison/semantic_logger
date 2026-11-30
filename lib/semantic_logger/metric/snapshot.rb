@@ -95,20 +95,26 @@ module SemanticLogger
           @scope.nil? ? self : with(scope: nil)
         end
 
-        # Returns a new point for the same series, holding the values of this point and of `later`:
-        # counter sums are added, and histograms merged into a copy of this one. Of two gauges, returns the
-        # one set last, or `later` when both were set at the same time, and of any other kind, `later`.
+        # Returns a new point for the same series, holding the values of this point and of `later`, that of
+        # a later interval: counter sums are added, and histograms merged into a copy of this one. Of any
+        # other kind, such as a gauge, returns `later`.
         def merge(later)
           case @kind
           when :counter
             with(value: @value + later.value)
           when :histogram
             with(value: @value.dup.merge(later.value))
-          when :gauge
-            set_after?(later) ? self : later
           else
             later
           end
+        end
+
+        # Returns a new point for the same series, holding the values of this point and of `other`, that of
+        # another series of the same snapshot that has become the same one, such as once their scopes are
+        # left out. Of two gauges, returns the one set last, or `other` when both were set at the same
+        # time. Points of any other kind are combined as #merge does.
+        def combine(other)
+          gauge? && set_after?(other) ? self : merge(other)
         end
 
         # Returns a new point for the series whose dimensions are these with the value of each dimension
@@ -256,12 +262,12 @@ module SemanticLogger
 
       # Returns this snapshot without the scopes of its points, itself when none has one: the points of
       # series that differ only by their scope, recorded with the same name and dimensions by the loggers
-      # of different classes, are merged into one (see Point#merge), for a destination that has no
+      # of different classes, are combined into one (see Point#combine), for a destination that has no
       # scopes (see Snapshots#metric_scopes?).
       def without_scopes
         return self if @points.none?(&:scope)
 
-        with_points(merged_points(@points.map(&:without_scope)))
+        with_points(combined_points(@points.map(&:without_scope)))
       end
 
       # Returns this snapshot without Semantic Logger's own metrics, itself when it holds none.
@@ -273,8 +279,8 @@ module SemanticLogger
 
       # Returns this snapshot with the value of each sensitive dimension of its points replaced (see
       # Point#redact), or itself when none is sensitive. Points whose series become the same, such as
-      # two that differed only by the value of a sensitive dimension, are merged into one (see
-      # Point#merge), so that every point is still a series of its own, as #merged_by and #merge
+      # two that differed only by the value of a sensitive dimension, are combined into one (see
+      # Point#combine), so that every point is still a series of its own, as #merged_by and #merge
       # expect. Takes time in proportion to the number of series, however often each was recorded.
       #
       # A point that cannot be redacted, such as when the sensitive keys raise, is left out, never
@@ -297,7 +303,7 @@ module SemanticLogger
           redacted ||= @points.first(index)
           redacted << new_point if new_point
         end
-        redacted ? with_points(merged_points(redacted)) : self
+        redacted ? with_points(combined_points(redacted)) : self
       end
 
       # Returns this snapshot with only Semantic Logger's own metrics (see Point#internal?), over the
@@ -334,18 +340,24 @@ module SemanticLogger
         )
       end
 
-      # Returns [Array<Point>] one point per series of the lists of points, those of the same series
-      # merged in order (see Point#merge).
-      def merged_points(*lists)
-        merged = {}
-        lists.each do |points|
-          points.each do |point|
-            identity         = point.identity
-            earlier          = merged[identity]
-            merged[identity] = earlier ? earlier.merge(point) : point
-          end
+      # Returns [Array<Point>] one point per series of both lists of points, those of the same series
+      # merged (see Point#merge).
+      def merged_points(points, later) = one_per_series(points + later, :merge)
+
+      # Returns [Array<Point>] one point per series of the points, all of the same snapshot, those of the
+      # same series combined (see Point#combine).
+      def combined_points(points) = one_per_series(points, :combine)
+
+      # Returns [Array<Point>] one point per series, asking the earlier of two with the same identity, by
+      # the method, for the point that holds both.
+      def one_per_series(points, method)
+        series = {}
+        points.each do |point|
+          identity         = point.identity
+          earlier          = series[identity]
+          series[identity] = earlier ? earlier.public_send(method, point) : point
         end
-        merged.values.freeze
+        series.values.freeze
       end
 
       # The value merged so far for a key of #merged_by, with that of the point.

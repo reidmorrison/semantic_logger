@@ -87,9 +87,10 @@ module SemanticLogger
       class LastValue
         attr_reader :value, :time
 
-        def record(value)
+        # time: When it was set, for one queued in a signal trap, or nil for now.
+        def record(value, time = nil)
           @value = value.is_a?(Integer) ? value : value.to_f
-          @time  = Time.now
+          @time  = time || Time.now
           true
         end
       end
@@ -134,16 +135,16 @@ module SemanticLogger
           kind == @kind && unit == @unit
         end
 
-        # Records `value` in the series for `dimensions`, adding the series if new. Returns whether
-        # it was recorded.
-        def record(value, dimensions)
+        # Records `value` in the series for `dimensions`, adding the series if new: for a gauge, with the
+        # time that it was set, if given. Returns whether it was recorded.
+        def record(value, dimensions, time = nil)
           aggregate =
             if dimensions.nil? || dimensions.empty?
               @plain ||= aggregate_for(Snapshot::Point::EMPTY_DIMENSIONS)
             else
               find(dimensions) || look_up(dimensions)
             end
-          aggregate.record(value)
+          time ? aggregate.record(value, time) : aggregate.record(value)
         end
 
         # Yields a Snapshot::Point for each series.
@@ -360,7 +361,8 @@ module SemanticLogger
           # the caller could change. Thread::Queue#push does not lock a Mutex.
           dimensions = Aggregator.normalize_dimensions(dimensions) if dimensions
           scope      = Aggregator.metric_name(scope) if scope
-          @pending.push([kind, name, value, Aggregator.frozen(unit), dimensions, internal, scope])
+          time       = kind == :gauge ? Time.now : nil
+          @pending.push([kind, name, value, Aggregator.frozen(unit), dimensions, internal, scope, time])
           return true
         end
         begin
@@ -490,8 +492,8 @@ module SemanticLogger
       # Adds the records queued in signal traps. Under the lock.
       def add_pending
         until @pending.empty?
-          kind, name, value, unit, dimensions, internal, scope = @pending.pop(true)
-          instrument(kind, name, unit, internal, scope)&.record(value, dimensions)
+          kind, name, value, unit, dimensions, internal, scope, time = @pending.pop(true)
+          instrument(kind, name, unit, internal, scope)&.record(value, dimensions, time)
         end
       rescue ThreadError
         # Emptied by another thread in between: nothing left.

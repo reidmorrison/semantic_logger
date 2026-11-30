@@ -655,6 +655,14 @@ module Metric
           assert_equal 2, point.value
         end
 
+        it "keeps the time that a gauge was set, rather than when it was added" do
+          in_signal_trap { aggregator.record(:gauge, "queue.size", 1) }
+          set = Time.now
+          sleep(0.01)
+
+          assert_operator point.time, :<=, set
+        end
+
         it "ignores bad input without queuing it" do
           refute(in_signal_trap { aggregator.record(:counter, "jobs", Float::NAN) })
           assert_empty aggregator.collect(end_time)

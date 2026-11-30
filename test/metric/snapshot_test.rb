@@ -34,21 +34,35 @@ module Metric
           refute_predicate point, :histogram?
         end
 
-        it "merges gauges into the one set last, whatever their order" do
+        it "merges gauges into that of the later interval, even if the clock went back" do
+          first  = new_point(kind: :gauge, name: "queue.size", value: 100, time: Time.at(50))
+          second = new_point(kind: :gauge, name: "queue.size", value: 5, time: Time.at(45))
+
+          assert_same second, first.merge(second)
+          assert_equal([5], snapshot(0, 60, first).merge(snapshot(40, 100, second)).map(&:value))
+        end
+
+        it "combines gauges into the one set last, whatever their order" do
           first  = new_point(kind: :gauge, name: "queue.size", value: 5, time: Time.at(10))
           second = new_point(kind: :gauge, name: "queue.size", value: 3, time: Time.at(20))
 
-          assert_same second, first.merge(second)
-          assert_same second, second.merge(first)
+          assert_same second, first.combine(second)
+          assert_same second, second.combine(first)
         end
 
-        it "merges gauges set at the same time, or without a time, into the later one" do
+        it "combines gauges set at the same time, or without a time, into the other one" do
           [nil, Time.at(10)].each do |time|
             first  = new_point(kind: :gauge, name: "queue.size", value: 5, time: time)
             second = new_point(kind: :gauge, name: "queue.size", value: 3, time: time)
 
-            assert_same second, first.merge(second)
+            assert_same second, first.combine(second)
           end
+        end
+
+        it "combines counters as it merges them" do
+          point = new_point(kind: :counter, name: "jobs", value: 5)
+
+          assert_equal 10, point.combine(point).value
         end
 
         it "keeps the time of a gauge without its scope" do
