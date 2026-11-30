@@ -18,8 +18,8 @@ module SemanticLogger
     #
     # The resource is built as the `:otlp` appender's is (see Otlp::Resource): `application:`, `host:`, and
     # `environment:` given win over OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES, which win over those of
-    # the appender, such as SemanticLogger.application. Each line holds the `process.pid` of the process
-    # that writes it.
+    # the appender, such as SemanticLogger.application. Each line holds the `process.pid` and the
+    # `service.instance.id` of the process that writes it.
     class OtlpJsonLines
       # The most bytes of one line, when `max_bytes:` is not given: the default `max_log_size` of the
       # Collector's file receivers.
@@ -80,6 +80,7 @@ module SemanticLogger
         @max_bytes           = max_bytes
         @given               = {application: application, host: host, environment: environment}.freeze
         @resource_attributes = resource_attributes
+        @origin              = CoreExt::Process.origin
         @record_formatter    = record_formatter || Formatters::Otlp.new(**record_options)
         @latest_resource     = nil
       end
@@ -127,7 +128,8 @@ module SemanticLogger
           defaults:   defaults,
           given:      @given,
           attributes: @resource_attributes,
-          logger:     internal
+          logger:     internal,
+          origin:     @origin
         )
       end
 

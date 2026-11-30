@@ -491,10 +491,27 @@ the same name and dimensions are merged into one before they are written.
 | `export_timeout:` | Seconds that the export of each snapshot may take in all, from encoding it to the end of the response; `0` for no limit. Each step of connecting (the TCP connection, then any TLS handshake), sending the request, and each read of the response are bounded by the time left, as well as by `open_timeout:` or `read_timeout:`, each capped separately, so a receiver that stalls at each step, or answers a byte at a time, can hold an export for a few times `export_timeout:`. A snapshot whose time ran out before its request was sent is sent with the next one; once sent, it is discarded, since the receiver may have stored it. Default: `OTEL_METRIC_EXPORT_TIMEOUT`, in milliseconds (`0` for no limit), or else `30`, as in the OpenTelemetry metrics SDK. |
 | `ssl:`, `proxy_url:`, ... | The other options of the [HTTP appender](appenders.html#https). |
 
-Every request also has the `process.pid` of the process that sends it, so that the deltas of each
-process, such as the forked workers of one application on one host, are kept apart. Only
-`resource_attributes:` can replace it; a `process.pid` in `OTEL_RESOURCE_ATTRIBUTES`, which every
-process shares, is left out, with a warning.
+Every request also identifies the process that sends it, so that the deltas of each process, such as
+the forked workers of one application on one host, are kept apart:
+
+* `process.pid` is its process id. Only `resource_attributes:` can replace it; a `process.pid` in
+  `OTEL_RESOURCE_ATTRIBUTES`, which every process shares, is left out, with a warning.
+* `service.instance.id` is a random UUID, with a new one in each forked child. A process started by
+  `Process.daemon` keeps its UUID, as it keeps its metrics. [`appender: :otlp`](appenders.html#otlp)
+  and `formatter: :otlp_json_lines` send the same one, so the logs and metrics of a process can be
+  matched. One set in `resource_attributes:` or `OTEL_RESOURCE_ATTRIBUTES` is kept, such as the name
+  of a pod, unless it is blank. Processes that share it, such as the forked workers of a web server,
+  all send it, so a receiver that tells processes apart by it alone, as Prometheus does by its
+  `instance` label, may mix up their metrics. Set one for each process after the fork, or leave it
+  out. A process forked after the appender or formatter that has it was created warns once, on the
+  internal logger. For one in `OTEL_RESOURCE_ATTRIBUTES`, it is the last time that the variable was
+  read that counts: an appender reads it as it is created, and `formatter: :otlp_json_lines` at its
+  first line, and again when its appender, or the application, host, or environment of that appender,
+  changes. So there is no warning when the variable was first read after the fork.
+
+Every request also says what sent it: `telemetry.sdk.name` is `SemanticLogger`,
+`telemetry.sdk.language` is `ruby`, and `telemetry.sdk.version` is the version of the gem. Any of them
+can be replaced.
 
 It connects to the receiver when it is added, as every appender built on the HTTP appender does.
 When it cannot, such as while the receiver is not listening yet as the application starts, it
@@ -523,7 +540,7 @@ not set, and the `_METRICS_` form of a variable replaces its generic form as a w
 
 The attributes of the resource come from, highest first: `resource_attributes:`; `application:`,
 `host:`, and `environment:` when given, and `OTEL_SERVICE_NAME`; `OTEL_RESOURCE_ATTRIBUTES`; then
-`SemanticLogger.application`, `.host`, and `.environment`.
+`SemanticLogger.application`, `.host`, and `.environment`, and the `telemetry.sdk.*` attributes.
 
 The headers of the environment are sent to whatever url the appender posts to, including a `url:`
 or `endpoint:` given, as the OpenTelemetry specification asks. Since they often hold credentials,

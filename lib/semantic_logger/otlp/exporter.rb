@@ -119,8 +119,10 @@ module SemanticLogger
       #     Default: the signal's variable, OTEL_METRIC_EXPORT_TIMEOUT or OTEL_BLRP_EXPORT_TIMEOUT, in
       #     milliseconds, 0 meaning no limit, or else 30
       #
-      # Every request also holds the `process.pid` of the process that sends it, so that the data of
-      # each process, such as forked workers of the same application on the same host, are kept apart.
+      # Every request also holds the `process.pid` and the `service.instance.id` of the process that sends
+      # it, so that the data of each process, such as forked workers of the same application on the same
+      # host, are kept apart (see Resource#process_attributes), and the `telemetry.sdk` attributes of
+      # Semantic Logger (see Resource::SDK).
       def initialize(url: nil, endpoint: nil, application: nil, resource_attributes: nil, protocol: nil,
                      export_timeout: nil, **args, &)
         raise(ArgumentError, "Supply either url: or endpoint:, not both") if url && endpoint
@@ -153,8 +155,9 @@ module SemanticLogger
       # `export_timeout:`).
       attr_reader :export_timeout
 
-      # Returns [Hash] the attributes of the resource, other than process.pid, which is the process's
-      # own when each request is sent (see #request_resource).
+      # Returns [Hash] the attributes of the resource, other than the process.pid and
+      # service.instance.id of the process, which are added as each request is sent (see
+      # #request_resource).
       def resource_attributes = resource.attributes
 
       # Whether the request that raised the exception stored nothing on the server and is worth sending
@@ -169,7 +172,8 @@ module SemanticLogger
       private
 
       # Returns [Hash] the attributes of the resource of a request: #resource_attributes, with the
-      # `process.pid` of the process that sends it, unless `resource_attributes:` gave one.
+      # `process.pid` and `service.instance.id` of the process that sends it, unless they were given (see
+      # Resource#process_attributes).
       def request_resource = resource.process_attributes
 
       # Returns [Float|nil] the deadline of an export that starts now (see #export), nil for no limit.

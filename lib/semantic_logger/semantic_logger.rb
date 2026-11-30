@@ -1025,6 +1025,7 @@ module SemanticLogger
   module Otlp
     autoload :Environment,          "semantic_logger/otlp/environment"
     autoload :Exporter,             "semantic_logger/otlp/exporter"
+    autoload :InstanceId,           "semantic_logger/otlp/instance_id"
     autoload :LogsData,             "semantic_logger/otlp/logs_data"
     autoload :Protobuf,             "semantic_logger/otlp/protobuf"
     autoload :Protocol,             "semantic_logger/otlp/protocol"

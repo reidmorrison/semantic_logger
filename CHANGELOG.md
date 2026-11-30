@@ -120,6 +120,12 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `metric: :otlp` and reads the same variables in their `OTEL_EXPORTER_OTLP_LOGS_*` form, and sends a
   batch again after a 502 or 504, as OTLP/HTTP asks. Its formatter is
   `SemanticLogger::Formatters::Otlp`, or a subclass of it.
+- `metric: :otlp`, `appender: :otlp`, and `formatter: :otlp_json_lines` identify the process with a
+  `service.instance.id`, a random UUID that they share, with a new one in each forked child. One set in
+  `resource_attributes:` or `OTEL_RESOURCE_ATTRIBUTES` is kept, unless it is blank, and a process
+  forked after it was given, or last read from the environment, warns once, on the internal logger,
+  that it may share it. They also send `telemetry.sdk.name`
+  (`SemanticLogger`), `telemetry.sdk.language`, and `telemetry.sdk.version`.
 - `appender: :otlp` bounds the whole export of each batch with `export_timeout:`, in seconds, from
   `OTEL_BLRP_EXPORT_TIMEOUT` (in milliseconds), or else 30; `0` means no limit. The time starts once
   the request is ready to send. A batch whose time ran out before it was sent is handled as one that could
