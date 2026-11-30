@@ -68,6 +68,88 @@ module Appender
         server&.close
       end
 
+      describe "queue_options:" do
+        # Returns [Array<Hash>] the options that the queue is declared with as two entries are written, with the
+        # connection closed between them, so that it is declared twice.
+        def declared_with(**options)
+          bunnies = []
+          new     = lambda do |*args|
+            bunnies << FakeBunny.new(args)
+            bunnies.last
+          end
+          Bunny.stub(:new, new) do
+            @appender = SemanticLogger::Appender::Rabbitmq.new(rabbitmq_host: "localhost", **options)
+            @appender.info("one")
+            @appender.close
+            @appender.info("two")
+          end
+
+          refute bunnies.any? { |bunny| bunny.args.first.key?(:queue_options) }, "Bunny.new was given queue_options:"
+          bunnies.flat_map(&:queue_options)
+        end
+
+        it "declares a durable queue by default, which RabbitMQ 4.3 and later require" do
+          assert_equal [{durable: true}, {durable: true}], declared_with
+        end
+
+        it "declares a queue that is not durable with durable: false" do
+          assert_equal [{durable: false}, {durable: false}], declared_with(queue_options: {durable: false})
+        end
+
+        it "keeps the queue durable when it is given only other options" do
+          options = {arguments: {"x-queue-type" => "quorum"}}
+
+          assert_equal [options.merge(durable: true)] * 2, declared_with(queue_options: options)
+        end
+
+        it "takes nil as no options" do
+          assert_equal [{durable: true}, {durable: true}], declared_with(queue_options: nil)
+        end
+
+        it "keeps its own copy of the options it was given" do
+          options   = {arguments: {"x-queue-type" => "quorum"}}
+          bunny     = FakeBunny.new({})
+          @appender = Bunny.stub(:new, bunny) { SemanticLogger::Appender::Rabbitmq.new(queue_options: options) }
+          options[:arguments]["x-max-length"] = 1
+          @appender.info("one")
+
+          assert_equal [{durable: true, arguments: {"x-queue-type" => "quorum"}}], bunny.queue_options
+        end
+
+        it "raises the same error for each entry while RabbitMQ refuses the queue, then publishes" do
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          bunny           = FakeBunny.new({})
+          log             = SemanticLogger::Log.new("Test", :info)
+          log.message     = "entry"
+          connections     = 0
+          SemanticLogger::Processor.stub(:logger, internal_logger) do
+            Bunny.stub(:new, ->(*) { (connections += 1) && bunny }) do
+              @appender           = SemanticLogger::Appender::Rabbitmq.new
+              bunny.refuse_queues = true
+
+              3.times { assert_nil assert_raises(Bunny::PreconditionFailed) { @appender.log(log) }.cause }
+              bunny.refuse_queues = false
+              @appender.log(log)
+            end
+          end
+
+          assert_empty internal_logger.events.map(&:message)
+          assert_equal 4, bunny.channels.size, "it should open a channel only for each entry after the first"
+          assert_equal 1, connections
+          assert_equal 1, bunny.published.size
+          assert_equal(1, bunny.channels.count { |channel| !channel.closed? })
+        end
+
+        it "does not let Bunny change the options it was given" do
+          options = {arguments: {"x-queue-type" => "quorum"}.freeze}.freeze
+          given   = declared_with(queue_options: options)
+          given.first[:arguments]["x-max-length"] = 1
+
+          refute given.last[:arguments].key?("x-max-length")
+          assert_equal({"x-queue-type" => "quorum"}, options[:arguments])
+        end
+      end
+
       it "sends log messages in JSON format" do
         bunny = nil
         Bunny.stub(:new, ->(*args) { bunny = FakeBunny.new(args) }) do

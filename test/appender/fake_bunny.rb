@@ -16,8 +16,11 @@ class FakeBunny
       @closed = false
     end
 
-    def queue(name)
+    # Records the options that the queue is declared with, in the connection's queue_options.
+    def queue(name, opts = {})
       raise_if_closed
+      @conn.queue_options << opts
+      refuse_queue if @conn.refuse_queues
       Queue.new(name, @conn, self)
     end
 
@@ -88,6 +91,13 @@ class FakeBunny
 
     private
 
+    # Closes the channel and raises, as Bunny does when RabbitMQ refuses to declare a queue that exists with other
+    # options.
+    def refuse_queue
+      @closed = true
+      raise Bunny::PreconditionFailed.new("PRECONDITION_FAILED - inequivalent arg 'durable'", self, nil)
+    end
+
     def raise_if_closed
       raise_closed if @closed
     end
@@ -110,7 +120,13 @@ class FakeBunny
     end
   end
 
-  attr_accessor :published, :args
+  # Set refuse_queues to true to refuse each queue that a channel declares.
+  attr_accessor :published, :args, :refuse_queues
+
+  # Returns [Array<Hash>] the options that each queue was declared with, in order.
+  def queue_options
+    @queue_options ||= []
+  end
 
   def initialize(args)
     @args      = args

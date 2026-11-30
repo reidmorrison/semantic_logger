@@ -273,6 +273,23 @@ leave them out, as the other log appenders do, and as v5.3 warned. To keep sendi
 appender with `metrics: true`. A `metrics: false` added to silence the v5.3 warning can stay, or be
 removed. See [Choose `metrics:` for the `:kafka`, `:rabbitmq`, and `:udp` appenders](#choose-metrics-for-the-kafka-rabbitmq-and-udp-appenders).
 
+#### The `:rabbitmq` appender declares a durable queue
+
+The `:rabbitmq` appender now declares its queue as durable. Before, it was not durable, which RabbitMQ
+4.3 and later refuse by default, so no entry was written.
+
+On RabbitMQ 4.2 and earlier, a queue that v5 declared is not durable, and remains until the broker
+restarts or it is deleted. Until then RabbitMQ refuses to declare it as durable, with
+`PRECONDITION_FAILED`, and the appender cannot write to it. As you upgrade, do one of these:
+
+* Stop the applications that write to the queue, let its consumers empty it, delete it, and start the
+  applications on v6, which declare it as durable. Its consumers must declare it as durable too.
+* Keep the queue as it is, with `queue_options: {durable: false}`, until you upgrade to RabbitMQ 4.3.
+* Write to a new queue, with another `queue_name:`, and move its consumers to it.
+
+While applications on v5 and v6 share a queue, such as during a rolling deploy, pass
+`queue_options: {durable: false}`. See [RabbitMQ](appenders.html#rabbitmq-amqp).
+
 #### Options given with an appender instance raise `ArgumentError`
 
 `add_appender(appender: instance)` and `add_appender(metric: instance)` now raise `ArgumentError`
