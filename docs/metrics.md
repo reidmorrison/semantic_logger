@@ -2,7 +2,7 @@
 layout: default
 title: Metrics
 description: >-
-  Count events, time code, and record values with increment, time, and record,
+  Count events, time code, and record values with increment, time, record, and gauge,
   independent of the log level, and send them once per interval to OpenTelemetry,
   StatsD, New Relic, SignalFx, or summary log entries.
 ---
@@ -24,6 +24,7 @@ SemanticLogger.add_appender(metric: :otlp)
 logger.increment("users.signup")
 logger.time("supplier.add_user") { supplier.add_user(user) }
 logger.record("order.items", order.items.size)
+logger.gauge("import.rows_left", rows.size)
 ~~~
 
 ## What changed in v6
@@ -32,11 +33,11 @@ logger.record("order.items", order.items.size)
 rode along with its log entry, so a metric on a `:debug` call was never sent while the level was
 `:info`, and each metric appender received one log entry per metric call. In v6:
 
-* Every logger has `increment`, `time`, and `record`, which record a metric without logging
+* Every logger has `increment`, `time`, `record`, and `gauge`, which record a metric without logging
   anything, whatever the log level.
 * The `metric:` of a log call or a `measure_*` call is recorded at every level, and whether or not
   its `min_duration:` is met. The log entry itself still follows the log level, as before.
-* Metrics are aggregated in the process, as counters and histograms, and each metric appender is
+* Metrics are aggregated in the process, as counters, histograms, and gauges, and each metric appender is
   given what was recorded in each interval, 60 seconds by default, rather than one entry per call.
 * Without a metric appender nothing changes: the metric calls return at once, and a `metric:` on a
   log call is only part of the log entry, as in v5.
@@ -101,7 +102,7 @@ longer collected, and the metric calls return at once again.
 
 ## Record metrics
 
-Every logger has three metric methods. They log nothing, and do not depend on the log level.
+Every logger has four metric methods. They log nothing, and do not depend on the log level.
 
 ### Count something: `increment`
 
@@ -190,9 +191,31 @@ The value may be negative. Give `unit:` in the notation that OpenTelemetry uses
 count of items. The unit is part of what identifies a metric, so values in two units are never
 combined.
 
+### Set a value that goes up and down: `gauge`
+
+`gauge(name, value, unit: nil, dimensions: nil)` sets a gauge to a value, such as a temperature, or how
+much of a job is left:
+
+~~~ruby
+logger.gauge("import.rows_left", rows.size)
+logger.gauge("room.temperature", 21.5, unit: "Cel", dimensions: {room: "server"})
+~~~
+
+The metric appenders write the value last set in each interval, once. They write nothing for an
+interval in which the gauge is not set, rather than repeat a value that may no longer be true. The
+value may be negative, and `unit:` is the same as for `record`.
+
+Values of a gauge must not be added together: each process, such as each worker of a web server, sets
+its own, so a chart shows them by process, or as their average, minimum, or maximum. To count how
+often something happened, use `increment`; for the distribution of a value, use `record`.
+
+When the loggers of two classes set a gauge with the same name and dimensions, a metric appender
+without scopes writes the value set last. So does every appender when the dimensions differed only by
+a redacted value.
+
 ### Return values
 
-* `increment` and `record` return `true` once the metric is recorded, and `false` when no metric
+* `increment`, `record`, and `gauge` return `true` once the metric is recorded, and `false` when no metric
   appender is present, or when the metric is dropped.
 * `time` with a block returns the block's result. Without a block, it returns `true` or `false`, as
   `increment` does.
@@ -315,11 +338,12 @@ at most:
   logger reports it once per interval, naming the first name dropped: "Put variable parts in
   dimensions: instead of the metric name."
 * **2000 series per metric**, of each class, so a metric appender without scopes (see
-  [OpenTelemetry](#opentelemetry-otlp)) may be given more series of a name recorded by several classes. The values of further dimension combinations are added to one
+  [OpenTelemetry](#opentelemetry-otlp)) may be given more series of a name recorded by several classes. The values of further dimension combinations are recorded in one
   overflow series, whose dimensions are `{"otel.metric.overflow" => true}`, as OpenTelemetry names
-  it, so that the totals of the metric stay right.
+  it, so that the totals of counters and histograms stay right. For a gauge, it holds the value last
+  set among them.
 
-Within one interval a metric name has one kind (counter or histogram) and one unit, in the loggers
+Within one interval a metric name has one kind (counter, histogram, or gauge) and one unit, in the loggers
 of every class: the first record of the name decides them. A later record of the same name with
 another kind or unit, such as `increment("jobs")` after `time("jobs")`, is dropped, with a warning
 on the internal logger once per metric name. Give each metric name one kind and one unit.
@@ -390,8 +414,8 @@ keeping every value. Each series has an OpenTelemetry
 * Durations are recorded in seconds, the unit OpenTelemetry uses, and each appender converts them
   to the unit its destination expects, such as milliseconds for StatsD and SignalFx.
 
-Each interval starts every histogram afresh: the metrics of each interval are deltas, never totals
-since the process started.
+Each interval starts every metric afresh: the counters and histograms of each interval are deltas,
+never totals since the process started, and a gauge is the value last set in the interval.
 
 ## Intervals, flushes, and outages
 
@@ -457,7 +481,7 @@ SemanticLogger.add_appender(
 ~~~
 
 Each snapshot is posted as one `ExportMetricsServiceRequest` to `<url>/v1/metrics`: counters as
-monotonic sums, and histograms as base-2 exponential histograms, both with delta temporality. A
+monotonic sums, and histograms as base-2 exponential histograms, both with delta temporality, and gauges as gauges, with the time that each value was set. A
 histogram that recorded a negative value is sent without its sum, as OTLP asks, since a receiver takes
 the sum as one that only grows.
 
@@ -671,8 +695,17 @@ every metric. Default: `udp://localhost:8125`.
   recorded, within the width of a bucket. The original etsy statsd counts them the same way, but
   leaves the sample rate out of its percentiles, so its percentiles weight each bucket once.
   Durations are sent in milliseconds; any other histogram in its own unit.
+* **Gauges** are sent as one packet, `import.rows_left:320|g`, in the unit they were set in. StatsD
+  takes a value with a sign as a change, so a negative value follows one that sets the gauge to
+  zero, in the same datagram.
 * **Dimensions** are left out, since `statsd-ruby` has no tags: the series of a metric name are
-  added together (counters) or merged (histograms), and sent under the name alone.
+  added together (counters) or merged (histograms), and sent under the name alone. Once a gauge
+  has had more than one series, even in different intervals, it is left out from then on, with a
+  warning on the internal logger, since neither the value of one series nor their sum is that of
+  the gauge. Two units are two series, and two names that are sent as the same one, such as
+  `Jobs::size` and `Jobs.size`, are one gauge. A forked child starts afresh. The appender
+  remembers up to 10,000 gauges; any other one is left out only in an interval in which it has
+  more than one series, without a warning.
 * The packets are sent without client-side sampling, as many as fit in each 1432-byte datagram.
 * A `:`, `|`, or `@`, a line break, a character that is not ASCII, or an invalid byte, in a metric
   name is sent as `_`, whatever the name's encoding, and `::` as `.`.
@@ -692,13 +725,15 @@ SemanticLogger.add_appender(metric: :new_relic, prefix: "Custom/MyApp")
   sum_of_squares:})`, one pre-aggregated value per interval, durations in seconds, as New Relic
   expects. The sum of squares is estimated from the histogram's buckets, never below what the count
   and total allow.
+* A **gauge** is recorded with `record_metric` too, as if the value of each of its series had been
+  recorded in a histogram: with one series, its value is the total, minimum, and maximum.
 * New Relic charts custom metrics only under `Custom/`, so `prefix:`, `"Custom"` by default, is
   added with a `/` to every name that does not already start with it: `users.signup` is recorded
   as `Custom/users.signup`, and `Custom/Orders/placed` as it is. Another prefix should start with
   `Custom/` too.
 * **Dimensions** are left out, since the agent's metric API takes none: the series of a metric are
   merged under its name.
-* A counter whose sum, or a histogram whose total, is beyond the range of a Float is left out of its
+* A counter whose sum, or a histogram or gauge whose total, is beyond the range of a Float is left out of its
   interval, with a warning on the internal logger once per name. A sum of squares beyond that range
   is recorded as the largest Float, `Float::MAX`, so that the histogram's count, total, minimum, and
   maximum are still recorded.
@@ -708,7 +743,7 @@ SemanticLogger.add_appender(metric: :new_relic, prefix: "Custom/MyApp")
 Posts the metrics of each interval to the
 [Splunk Observability Cloud](https://www.splunk.com/en_us/products/infrastructure-monitoring.html)
 ingest API, formerly SignalFx, `v2/datapoint`, in one request, with the end of the interval as the
-timestamp:
+timestamp, other than that of a gauge:
 
 ~~~ruby
 SemanticLogger.add_appender(metric: :splunk_observability, token: "SIGNALFX_ORG_ACCESS_TOKEN")
@@ -723,7 +758,10 @@ SemanticLogger.add_appender(metric: :splunk_observability, token: "SIGNALFX_ORG_
 | `url:` | The ingest url. Default: `https://ingest.signalfx.com`. |
 | `host:`, `application:`, `environment:` | Sent as dimensions of every datapoint (`environment` only when set). Default: `SemanticLogger.host`, `.application`, `.environment`. |
 
-Each **counter** series is sent as a `counter` datapoint of what was added to it in the interval.
+Each **counter** series is sent as a `counter` datapoint of what was added to it in the interval, and
+each **gauge** series as a `gauge` datapoint of the value last set, in the unit it was set in, with
+the time that it was set as its timestamp. Gauge series that are sent with the same name and
+dimensions are sent as one, with the value set last.
 SignalFx takes no histograms in this API, so each **histogram** series is sent as:
 
 | Name | Type | Value |
@@ -743,7 +781,7 @@ working: the metric is named `Application`, with the dimensions `class` and `act
 its name. A counter `Common/User/authorize` is sent as the counter `Application.counter` with
 `class: "Common::User", action: "authorize"`; a histogram of that name as `Application.counter`
 (the count), `Application.average` (the mean), and `Application.sum`, `Application.min`, ...
-`Application.p99`. Any other name, such as `users.signup`, is sent as it is.
+`Application.p99`; a gauge of that name as `Application.gauge`. Any other name, such as `users.signup`, is sent as it is.
 
 **Dimensions.** Each datapoint has the dimensions of its series, each value as text, and the
 `host`, `application`, and `environment` of the appender, unless the metric has a dimension of that
@@ -765,10 +803,12 @@ merged, since `a/b` is then sent as `Application`.)
 
 * A counter named as one of the counters of a histogram, such as a counter `latency.count` and a
   histogram `latency`, is sent as one counter holding both.
-* A request holds one datapoint for each name and dimensions, so a gauge with the name and
-  dimensions of a datapoint already in the request, or a counter with those of a gauge, such as the
-  gauge `latency.max` of a histogram `latency` and a counter `latency.max`, is left out, keeping the
-  first one, with a warning.
+* A request holds one datapoint for each name and dimensions. When a gauge, or one of the gauges of a
+  histogram, such as `latency.max` of a histogram `latency`, has those of another datapoint, only the
+  one added first is sent, with a warning. Counters are added first, then gauges, then, for each
+  histogram in turn, its counters and its gauges. So a gauge named `latency.count` replaces the count
+  of a histogram `latency`. (Two gauges sent with the same name and dimensions are sent as one, as
+  above, without a warning.)
 
 A value beyond the range of a Float, such as the sum of a histogram of huge values, is left out,
 with a warning. Each of these warnings is made once per metric name, on the internal logger.
@@ -796,8 +836,9 @@ SemanticLogger.add_appender(metric: :summary, interval: 300, level: :debug)
 ~~~
 
 Each entry is named `SemanticLogger::Metric::Summary`, its message is the metric name, and its
-payload holds the `sum` of a counter, or the `count`, `sum`, `min`, `max`, `p50`, `p95`, and `p99`
-of a histogram, with the `unit` and `dimensions` of either when it has them. Values are rounded to 3
+payload holds the `sum` of a counter, the `value` of a gauge, or the `count`, `sum`, `min`, `max`,
+`p50`, `p95`, and `p99` of a histogram, with the `unit` and `dimensions` of any of them when it has
+them. Values are rounded to 3
 significant digits, and the percentiles are estimates.
 
 Its `level:`, `:info` by default, is the level of the entries it writes, independent of
@@ -862,6 +903,8 @@ class MyMetrics < SemanticLogger::Subscriber
           unit:  point.unit,
           tags:  point.dimensions
         )
+      elsif point.gauge?
+        @client.gauge(point.name, point.value, tags: point.dimensions)
       end
     end
   end
@@ -914,17 +957,18 @@ A `SemanticLogger::Metric::Snapshot` is frozen, and holds the metrics of one int
 | `start_time`, `end_time` | The start and end of the interval, as `Time`. |
 | `each { \|point\| }`, `points` | Each `Point`, one per series. A snapshot is `Enumerable`. |
 | `size`, `empty?` | The number of series, and whether there are none. |
-| `merged_by { \|point\| key }` | A Hash of `[kind, unit, value]` for each key that the block gives, merging the points with that key: the sum of their counter values, one histogram merging theirs, or for any other kind the value of the last point. The first point of a key gives it its kind and unit; a later point with another kind or unit is left out. For a destination that keys its metrics by less than a series, such as by name alone, as StatsD and New Relic do. |
+| `merged_by { \|point\| key }` | A Hash of `[kind, unit, value]` for each key that the block gives, merging the points with that key: the sum of their counter values, one histogram merging theirs, an Array of the value of each gauge, since they cannot be added together, or for any other kind the value of the last point. The first point of a key gives it its kind and unit; a later point with another kind or unit is left out. For a destination that keys its metrics by less than a series, such as by name alone, as StatsD and New Relic do. |
 
 Each `SemanticLogger::Metric::Snapshot::Point` is frozen too:
 
 | Method | Returns |
 |--------|---------|
-| `kind`, `counter?`, `histogram?`, `gauge?` | `:counter` or `:histogram`. A later version may add others, such as `:gauge`, so skip any other kind. |
+| `kind`, `counter?`, `histogram?`, `gauge?` | `:counter`, `:histogram`, or `:gauge`. A later version may add others, so skip any other kind. |
 | `name` | The metric name, a String. |
 | `unit` | The unit, such as `"s"` or `"By"`, or `nil`. |
 | `dimensions` | A frozen Hash with String keys, empty when the series has none, with the values of sensitive keys already redacted (see [Metric dimensions](security.html#metric-dimensions)). |
-| `value` | For a counter, the sum of its amounts in the interval (an Integer while every amount was an Integer, otherwise a Float); for a histogram, a `SemanticLogger::Metric::ExponentialHistogram`. |
+| `value` | For a counter, the sum of its amounts in the interval (an Integer while every amount was an Integer, otherwise a Float); for a histogram, a `SemanticLogger::Metric::ExponentialHistogram`; for a gauge, the value last set, an Integer or a Float. |
+| `time` | For a gauge, when its value was set, as `Time`; otherwise `nil`. |
 | `internal?` | Whether it is one of Semantic Logger's own metrics. |
 | `overflow?` | Whether it is the overflow series of its metric (see [Limits](#limits)). |
 
@@ -942,7 +986,7 @@ it is a log appender, and receives the log entries that pass its level and filte
 
 Metric appenders are the destinations for metrics. Log [appenders](appenders.html) treat the
 `metric:` of a log call as part of the log entry that carries it, whether or not a metric appender
-is present. The metric calls `increment`, `time`, and `record` make no log entry, so log appenders
+is present. The metric calls `increment`, `time`, `record`, and `gauge` make no log entry, so log appenders
 never see them.
 
 * **A metric on an entry with a message or an exception** is written with the entry by the
@@ -975,12 +1019,12 @@ An appender writes what its formatter writes. For example `:elasticsearch`, `:op
 ## Test metrics
 
 `SemanticLogger::Test::CaptureLogEvents` captures each metric call as it is made, before it is
-aggregated, whether or not a metric appender is present: `increment`, `time`, `record`, and the
+aggregated, whether or not a metric appender is present: `increment`, `time`, `record`, `gauge`, and the
 `metric:` of log and `measure_*` calls at every level. A metric that would be dropped, such as a
 negative counter amount, is not captured. See [Testing](testing.html) for capturing log entries.
 
-Each captured call is a `SemanticLogger::Test::MetricEvent`, with the attributes `kind` (`:counter`
-or `:histogram`), `name` (a String), `value` (seconds for `time`), `unit`, `dimensions` (as they
+Each captured call is a `SemanticLogger::Test::MetricEvent`, with the attributes `kind` (`:counter`,
+`:histogram`, or `:gauge`), `name` (a String), `value` (seconds for `time`), `unit`, `dimensions` (as they
 are recorded: String keys, Symbol values as Strings, `nil` for none, including an empty Hash), and
 `scope`, the name of the logger that made the call, such as `"Signup"`, which `metric: :otlp` sends
 as its instrumentation scope. The calls of a logger without a name, and those captured through one

@@ -20,7 +20,7 @@ module SemanticLogger
     #     end
     #   end
     #
-    # It also captures the metric calls (`increment`, `time`, and `record`), and the `metric:` of log
+    # It also captures the metric calls (`increment`, `time`, `record`, and `gauge`), and the `metric:` of log
     # and `measure_*` calls at every level, in #metric_events, as they are made, before they are
     # aggregated, whether or not a metric appender is present: when it stands in for a logger, as
     # above, and when it stands in for the processor, as

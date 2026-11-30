@@ -81,6 +81,17 @@ module Metric
           assert_nil log.dimensions
         end
 
+        it "writes a gauge as its value, with its unit" do
+          SemanticLogger.add_appender(metric: :summary)
+          logger.gauge("queue.size", 1)
+          logger.gauge("queue.size", -2.34567)
+          logger.gauge("upload.left", 1024, unit: "By")
+          SemanticLogger.flush
+
+          assert_equal({value: -2.35}, entry("queue.size").payload)
+          assert_equal({value: 1024, unit: "By"}, entry("upload.left").payload)
+        end
+
         it "writes nothing for a kind that it does not know" do
           summary = SemanticLogger.add_appender(metric: :summary)
           other   = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)

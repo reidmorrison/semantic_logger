@@ -367,6 +367,22 @@ module Metric
           end
         end
 
+        describe "#gauge" do
+          it "keeps the value last set of each series, with its unit" do
+            assert logger.gauge("queue.size", 10, unit: "{item}", dimensions: {queue: "a"})
+            assert logger.gauge("queue.size", 4, unit: "{item}", dimensions: {queue: "a"})
+            assert logger.gauge("queue.size", -1.5, unit: "{item}", dimensions: {queue: "b"})
+            values = points.to_h { |point| [point.dimensions["queue"], [point.kind, point.value, point.unit]] }
+
+            assert_equal({"a" => [:gauge, 4, "{item}"], "b" => [:gauge, -1.5, "{item}"]}, values)
+          end
+
+          it "drops a value that is not a finite Numeric" do
+            refute logger.gauge("queue.size", Float::NAN)
+            refute logger.gauge("queue.size", nil)
+          end
+        end
+
         describe "#record" do
           it "records any value in a histogram, with its unit" do
             logger.record("upload.size", 1024, unit: "By")

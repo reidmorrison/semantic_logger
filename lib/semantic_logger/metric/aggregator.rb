@@ -46,7 +46,8 @@ module SemanticLogger
     # a value that the Validator would not record either (see Validator.recordable_value?), which it
     # asks rather than judge the value itself. A counter keeps an exact Integer sum, however large,
     # while every amount is an Integer; an amount that would make a Float sum non-finite is dropped,
-    # keeping the sum it had.
+    # keeping the sum it had. A gauge keeps the value last set, and when, only until the end of the
+    # interval: one that is not set in an interval has no series in it.
     #
     # Thread-safe: one Mutex guards the series. In a signal trap, where a Mutex cannot be locked,
     # a record is queued instead and added by the next #record or #collect.
@@ -81,6 +82,21 @@ module SemanticLogger
           true
         end
       end
+
+      # The value last set of a gauge series, and when it was set.
+      class LastValue
+        attr_reader :value, :time
+
+        # time: When it was set, for one queued in a signal trap, or nil for now.
+        def record(value, time = nil)
+          @value = value.is_a?(Integer) ? value : value.to_f
+          @time  = time || Time.now
+          true
+        end
+      end
+
+      # The class that holds a series of each kind of metric.
+      AGGREGATES = {counter: Sum, histogram: ExponentialHistogram, gauge: LastValue}.freeze
 
       # The series of one metric (scope, kind, name, unit, internal) in the current interval, by dimensions.
       #
@@ -119,16 +135,16 @@ module SemanticLogger
           kind == @kind && unit == @unit
         end
 
-        # Records `value` in the series for `dimensions`, adding the series if new. Returns whether
-        # it was recorded.
-        def record(value, dimensions)
+        # Records `value` in the series for `dimensions`, adding the series if new: for a gauge, with the
+        # time that it was set, if given. Returns whether it was recorded.
+        def record(value, dimensions, time = nil)
           aggregate =
             if dimensions.nil? || dimensions.empty?
               @plain ||= aggregate_for(Snapshot::Point::EMPTY_DIMENSIONS)
             else
               find(dimensions) || look_up(dimensions)
             end
-          aggregate.record(value)
+          time ? aggregate.record(value, time) : aggregate.record(value)
         end
 
         # Yields a Snapshot::Point for each series.
@@ -182,9 +198,7 @@ module SemanticLogger
           @series[dimensions] = new_aggregate
         end
 
-        def new_aggregate
-          @kind == :counter ? Sum.new : ExponentialHistogram.new
-        end
+        def new_aggregate = AGGREGATES.fetch(@kind).new
 
         def point(dimensions, aggregate)
           Snapshot::Point.new(
@@ -192,9 +206,10 @@ module SemanticLogger
             name:       @name,
             unit:       @unit,
             dimensions: dimensions,
-            value:      @kind == :counter ? aggregate.value : aggregate,
+            value:      @kind == :histogram ? aggregate : aggregate.value,
             internal:   @internal,
-            scope:      @scope
+            scope:      @scope,
+            time:       @kind == :gauge ? aggregate.time : nil
           )
         end
       end
@@ -320,7 +335,8 @@ module SemanticLogger
 
       # Records `value` in the series identified by the other arguments.
       #
-      # kind:       :counter adds `value` to the sum of the series; :histogram records it in its histogram.
+      # kind:       :counter adds `value` to the sum of the series, :histogram records it in its histogram,
+      #             and :gauge replaces its value.
       # name:       Name of the metric.
       # unit:       Unit of the values, such as "s" or "By". The first record of a name in an
       #             interval decides its unit, as it does its kind.
@@ -345,7 +361,8 @@ module SemanticLogger
           # the caller could change. Thread::Queue#push does not lock a Mutex.
           dimensions = Aggregator.normalize_dimensions(dimensions) if dimensions
           scope      = Aggregator.metric_name(scope) if scope
-          @pending.push([kind, name, value, Aggregator.frozen(unit), dimensions, internal, scope])
+          time       = kind == :gauge ? Time.now : nil
+          @pending.push([kind, name, value, Aggregator.frozen(unit), dimensions, internal, scope, time])
           return true
         end
         begin
@@ -414,7 +431,7 @@ module SemanticLogger
 
       # Whether recording it is safe; see the class comment.
       def recordable?(kind, value, dimensions)
-        %i[counter histogram].include?(kind) && (dimensions.nil? || dimensions.is_a?(Hash)) &&
+        AGGREGATES.key?(kind) && (dimensions.nil? || dimensions.is_a?(Hash)) &&
           Validator.recordable_value?(kind, value)
       end
 
@@ -475,8 +492,8 @@ module SemanticLogger
       # Adds the records queued in signal traps. Under the lock.
       def add_pending
         until @pending.empty?
-          kind, name, value, unit, dimensions, internal, scope = @pending.pop(true)
-          instrument(kind, name, unit, internal, scope)&.record(value, dimensions)
+          kind, name, value, unit, dimensions, internal, scope, time = @pending.pop(true)
+          instrument(kind, name, unit, internal, scope)&.record(value, dimensions, time)
         end
       rescue ThreadError
         # Emptied by another thread in between: nothing left.

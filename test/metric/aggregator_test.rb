@@ -64,6 +64,49 @@ module Metric
         end
       end
 
+      describe "#record gauge" do
+        it "keeps the value last set, and when it was set" do
+          before = Time.now
+          aggregator.record(:gauge, "queue.size", 5, unit: "{item}")
+          aggregator.record(:gauge, "queue.size", -3, unit: "{item}")
+          point = point()
+
+          assert_equal :gauge, point.kind
+          assert_equal "{item}", point.unit
+          assert_equal(-3, point.value)
+          assert_includes before..Time.now, point.time
+        end
+
+        it "keeps an Integer, and any other Numeric as a Float" do
+          aggregator.record(:gauge, "ratio", Rational(1, 4))
+
+          value = point.value
+
+          assert_instance_of Float, value
+          assert_in_delta 0.25, value
+        end
+
+        it "has no series in an interval in which it is not set" do
+          aggregator.record(:gauge, "queue.size", 5)
+          aggregator.collect(end_time)
+
+          assert_empty aggregator.collect(end_time + 60)
+        end
+
+        it "refuses a value that is not finite as a Float" do
+          [Float::NAN, Float::INFINITY, 10**400, nil, "1", Complex(1, 2)].each do |value|
+            refute aggregator.record(:gauge, "queue.size", value), value.inspect
+          end
+        end
+
+        it "is not a counter or a histogram of the same name" do
+          aggregator.record(:gauge, "jobs", 1)
+
+          refute aggregator.record(:counter, "jobs", 1)
+          refute aggregator.record(:histogram, "jobs", 1)
+        end
+      end
+
       describe "#record histogram" do
         it "records the values in a frozen histogram" do
           aggregator.record(:histogram, "job.perform", 0.5, unit: "s")
@@ -493,7 +536,7 @@ module Metric
         end
 
         it "ignores an unknown kind" do
-          refute aggregator.record(:gauge, "jobs", 1)
+          refute aggregator.record(:other, "jobs", 1)
           assert_empty aggregator.collect(end_time)
         end
 
@@ -603,6 +646,21 @@ module Metric
 
           assert_equal 2, point.value.count
           assert_in_delta 8.0, point.value.sum
+        end
+
+        it "queues a gauge, which one set after it replaces" do
+          assert(in_signal_trap { aggregator.record(:gauge, "queue.size", 1) })
+          aggregator.record(:gauge, "queue.size", 2)
+
+          assert_equal 2, point.value
+        end
+
+        it "keeps the time that a gauge was set, rather than when it was added" do
+          in_signal_trap { aggregator.record(:gauge, "queue.size", 1) }
+          set = Time.now
+          sleep(0.01)
+
+          assert_operator point.time, :<=, set
         end
 
         it "ignores bad input without queuing it" do

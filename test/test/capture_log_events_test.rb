@@ -20,6 +20,7 @@ class CaptureLogEventsTest < Minitest::Test
       logger.increment(:"users.signup", dimensions: {plan: "free"})
       logger.time("users.signup.time") { :signed_up }
       logger.record("users.signup.size", 2048, unit: "By")
+      logger.gauge("users.signup.waiting", 3)
     end
   end
 
@@ -116,7 +117,8 @@ class CaptureLogEventsTest < Minitest::Test
         expected = [
           [:counter, "users.signup", nil, {"plan" => "free"}],
           [:histogram, "users.signup.time", "s", nil],
-          [:histogram, "users.signup.size", "By", nil]
+          [:histogram, "users.signup.size", "By", nil],
+          [:gauge, "users.signup.waiting", nil, nil]
         ]
 
         actual = metric_events.map { |metric| [metric.kind, metric.name, metric.unit, metric.dimensions] }
@@ -125,6 +127,7 @@ class CaptureLogEventsTest < Minitest::Test
         assert_equal 1, metric_events[0].value
         assert_kind_of Float, metric_events[1].value
         assert_equal 2048, metric_events[2].value
+        assert_equal 3, metric_events[3].value
       end
 
       it "are captured when it stands in for a logger" do
@@ -148,7 +151,7 @@ class CaptureLogEventsTest < Minitest::Test
 
         scopes = capture_logger.metric_events.map(&:scope)
 
-        assert_equal %w[CaptureLogEventsTest::User CaptureLogEventsTest::User CaptureLogEventsTest::User Other], scopes
+        assert_equal [*["CaptureLogEventsTest::User"] * 4, "Other"], scopes
       end
 
       it "capture a scope as it is recorded: a frozen String, from a Symbol too" do
@@ -174,7 +177,7 @@ class CaptureLogEventsTest < Minitest::Test
       it "capture no scope standing in for a logger, which is not told which logger made the call" do
         user.stub(:logger, capture_logger) { user.sign_up! }
 
-        assert_equal [nil] * 3, capture_logger.metric_events.map(&:scope)
+        assert_equal [nil] * 4, capture_logger.metric_events.map(&:scope)
       end
 
       it "are captured without a metric appender, and whatever the level" do

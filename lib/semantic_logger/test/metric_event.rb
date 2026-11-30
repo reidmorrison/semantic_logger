@@ -1,13 +1,14 @@
 module SemanticLogger
   module Test
     # A metric call captured by SemanticLogger::Test::CaptureLogEvents, as it was made, before it is
-    # aggregated: one for each `increment`, `time`, and `record` that would be recorded. Frozen.
+    # aggregated: one for each `increment`, `time`, `record`, and `gauge` that would be recorded. Frozen.
     #
-    #   kind:       :counter (increment) or :histogram (time and record).
+    #   kind:       :counter (increment), :histogram (time and record), or :gauge (gauge).
     #   name:       [String] the name as it is recorded: frozen, a Symbol converted to a String (see
     #               Metric::Aggregator.metric_name).
-    #   value:      [Numeric] the amount of a counter, or the value of a histogram: seconds for `time`.
-    #   unit:       [String|nil] "s" for `time`, otherwise the unit given to `increment` or `record`.
+    #   value:      [Numeric] the amount of a counter, or the value of a histogram, seconds for
+    #               `time`, or of a gauge.
+    #   unit:       [String|nil] "s" for `time`, otherwise the unit given to the call.
     #   dimensions: [Hash|nil] the dimensions given, as they are recorded: a frozen copy with String keys,
     #               and Symbol values as Strings (see Metric::Aggregator.normalize_dimensions). nil when
     #               none were given, or an empty Hash, which the recorder treats as none too.

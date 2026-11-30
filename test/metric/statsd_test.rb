@@ -504,6 +504,109 @@ module Metric
         end
       end
 
+      describe "gauges" do
+        def gauge(name, value, **args)
+          SemanticLogger::Metric::Snapshot::Point.new(kind: :gauge, name: name, value: value, **args)
+        end
+
+        it "are sent in full, without an exponent, in the unit they were set in" do
+          values = [5, 12_345_678.25, 0.00001234, 1.5e20, 10**20, 0, -0.0, 9.151e-06, 1.0e-05, 1.2345678901234568e-10]
+          points = values.each_with_index.map { |value, index| gauge("g#{index}", value, unit: "s") }
+          appender.write_metrics(snapshot(*points))
+
+          assert_equal(
+            %w[g0:5|g g1:12345678.25|g g2:0.00001234|g g3:150000000000000000000|g g4:100000000000000000000|g
+               g5:0|g g6:0|g g7:0.000009151|g g8:0.00001|g g9:0.00000000012345678901234568|g],
+            packets
+          )
+        end
+
+        it "set a negative value after zero, in the same datagram" do
+          appender.write_metrics(snapshot(*Array.new(200) { |i| gauge("gauge.number.#{i}", -i - 1) }))
+          sent = datagrams
+
+          assert_operator sent.size, :>, 1
+          sent.each do |datagram|
+            lines = datagram.split("\n")
+
+            assert_predicate lines.size, :even?
+            lines.each_slice(2) do |zero, negative|
+              assert_equal "#{negative.split(':').first}:0|g", zero
+              assert_match(/:-\d+\|g\z/, negative)
+            end
+          end
+        end
+
+        # Writes a snapshot of each list of points, and returns the warnings.
+        def warnings_of(*intervals)
+          messages = []
+          appender.logger.stub(:warn, ->(message) { messages << message }) do
+            intervals.each { |points| appender.write_metrics(snapshot(*points)) }
+          end
+          messages
+        end
+
+        it "are left out once they have more than one series, with one warning" do
+          a, b     = %w[a b].map { |queue| gauge("size", queue.ord, dimensions: {"queue" => queue}) }
+          messages = warnings_of([a, b, gauge("other", 3)], [a, gauge("other", 4)], [b])
+
+          assert_equal %w[other:3|g other:4|g], packets
+          assert_equal 1, messages.size
+          assert_includes messages.first, 'Leaving out the gauge "size"'
+        end
+
+        it "are left out once another interval has another series" do
+          a, b     = %w[a b].map { |queue| gauge("size", queue.ord, dimensions: {"queue" => queue}) }
+          messages = warnings_of([a], [a], [b], [a])
+
+          assert_equal %w[size:97|g size:97|g], packets
+          assert_equal 1, messages.size
+        end
+
+        it "are left out once they have another unit, in the same interval or another one" do
+          plain, bytes = [nil, "By"].map { |unit| gauge("size", 1, unit: unit) }
+          other        = [nil, "By"].map { |unit| gauge("other", 1, unit: unit) }
+          messages     = warnings_of([plain], [bytes], [plain], other, other.first(1))
+
+          assert_equal %w[size:1|g], packets
+          assert_equal 2, messages.size
+        end
+
+        it "never leave out a counter of the same name, in a merged snapshot" do
+          count = counter("jobs", 1)
+          jobs  = gauge("jobs", 5)
+          [[jobs, count], [count, jobs]].each { |points| appender.write_metrics(snapshot(*points)) }
+
+          assert_equal %w[jobs:1|c jobs:5|g jobs:1|c jobs:5|g], packets
+        end
+
+        it "forget the series of the parent process once forked" do
+          warnings_of([gauge("rss", 1, dimensions: {"role" => "master"})])
+          appender.send(:forget_parent_state)
+          messages = warnings_of([gauge("rss", 2, dimensions: {"role" => "worker"})])
+
+          assert_equal %w[rss:1|g rss:2|g], packets
+          assert_empty messages
+        end
+
+        it "are left out when two names are sent as the same one" do
+          messages = warnings_of([gauge("Jobs::size", 10), gauge("Jobs.size", 3)])
+
+          assert_empty packets
+          assert_equal 1, messages.size
+        end
+
+        it "are judged by the interval alone once it remembers too many" do
+          limit = SemanticLogger::Metric::Statsd::GAUGES_LIMIT
+          appender.instance_variable_set(:@gauges, Array.new(limit) { |i| [i, {}] }.to_h)
+          a, b       = %w[a b].map { |queue| gauge("size", queue.ord, dimensions: {"queue" => queue}) }
+          messages   = warnings_of([a], [a, b], [b])
+
+          assert_equal %w[size:97|g size:98|g], packets
+          assert_empty messages
+        end
+      end
+
       it "sends nothing for a kind that it does not know" do
         other = SemanticLogger::Metric::Snapshot::Point.new(kind: :other, name: "other", value: 1)
         appender.write_metrics(snapshot(other, counter("jobs", 1)))

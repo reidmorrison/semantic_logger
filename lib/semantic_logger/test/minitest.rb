@@ -22,8 +22,8 @@ module SemanticLogger
         logger.events
       end
 
-      # Returns [Array<SemanticLogger::Test::MetricEvent>] the metric calls (`increment`, `time`, and
-      # `record`) captured whilst executing the supplied block, as they were made, before they are
+      # Returns [Array<SemanticLogger::Test::MetricEvent>] the metric calls (`increment`, `time`,
+      # `record`, and `gauge`) captured whilst executing the supplied block, as they were made, before they are
       # aggregated, whether or not a metric appender is present.
       #
       #   metrics = semantic_logger_metrics { Signup.new.call(user) }

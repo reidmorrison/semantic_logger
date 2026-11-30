@@ -18,7 +18,8 @@ module SemanticLogger
       # - a field that holds its default value, such as an empty list, may be left out, as it is here.
       #
       # Each counter is a monotonic Sum and each histogram an ExponentialHistogram, both with delta
-      # temporality, since a snapshot holds what was recorded during its interval only.
+      # temporality, since a snapshot holds what was recorded during its interval only. Each gauge is a
+      # Gauge, with the time that its value was set.
       #
       # The points of an application are in one ScopeMetrics for each scope, the name of the logger
       # that recorded them (see Snapshot::Point#scope), which is the instrumentation scope, without a
@@ -96,21 +97,35 @@ module SemanticLogger
             metric[:sum] = {dataPoints: data_points, aggregationTemporality: DELTA, isMonotonic: true}
           elsif point.histogram?
             metric[:exponentialHistogram] = {dataPoints: data_points, aggregationTemporality: DELTA}
+          elsif point.gauge?
+            metric[:gauge] = {dataPoints: data_points}
           end
           metric
         end
 
-        # Returns [Hash|nil] the NumberDataPoint of a counter, or the ExponentialHistogramDataPoint of a
-        # histogram; nil for a counter whose sum is not finite, and for any other kind.
+        # Returns [Hash|nil] the NumberDataPoint of a counter or a gauge, or the
+        # ExponentialHistogramDataPoint of a histogram; nil for a counter whose sum is not finite, and for
+        # any other kind.
         def self.data_point(point, start_time, end_time)
-          data_point = {startTimeUnixNano: start_time, timeUnixNano: end_time}
+          value =
+            if point.histogram?
+              histogram(point.value)
+            elsif point.counter? || point.gauge?
+              number_value(point.value)
+            end
+          return unless value
+
+          data_point = times(point, start_time, end_time)
           data_point[:attributes] = attributes(point.dimensions) unless point.dimensions.empty?
-          if point.counter?
-            value = number_value(point.value)
-            value && data_point.merge!(value)
-          elsif point.histogram?
-            data_point.merge!(histogram(point.value))
-          end
+          data_point.merge!(value)
+        end
+
+        # Returns [Hash] the times of the data point: those of the interval, or, for a gauge, which has no
+        # start, when its value was set.
+        def self.times(point, start_time, end_time)
+          return {startTimeUnixNano: start_time, timeUnixNano: end_time} unless point.gauge?
+
+          {timeUnixNano: point.time ? nanoseconds(point.time) : end_time}
         end
 
         # Returns [Hash|nil] asInt for an Integer in the range of an sfixed64, otherwise asDouble, such
@@ -183,8 +198,8 @@ module SemanticLogger
 
         def self.text(value) = SemanticLogger::Otlp::Values.text(value)
 
-        private_class_method :scope_metrics, :metrics, :metric, :data_point, :number_value, :histogram, :buckets,
-                             :attributes, :any_value, :double, :nanoseconds, :text
+        private_class_method :scope_metrics, :metrics, :metric, :data_point, :times, :number_value, :histogram,
+                             :buckets, :attributes, :any_value, :double, :nanoseconds, :text
       end
     end
   end

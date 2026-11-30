@@ -188,7 +188,7 @@ These are written as they are, so keep secrets out of them:
   includes all of their attributes: for example a JSON formatter writes an Active Record model with
   `as_json`. Log a Hash of the values you need instead.
 * The keys of the dimensions of the metrics that the metric appenders write, from
-  `logger.increment`, `time`, and `record`, or the `metric:` of a log call: only the values of
+  `logger.increment`, `time`, `record`, and `gauge`, or the `metric:` of a log call: only the values of
   sensitive keys are replaced (see [Metric dimensions](#metric-dimensions)). A dimension should hold
   only a small, fixed set of values, never a secret (see
   [Keep the values of each dimension bounded](metrics.html#keep-the-values-of-each-dimension-bounded)).
@@ -217,7 +217,7 @@ raised, are reported to the internal logger, but not its message, which could ho
 
 #### Metric dimensions
 
-The dimensions of the metrics given to metric appenders, from `increment`, `time`, `record`, and the
+The dimensions of the metrics given to metric appenders, from `increment`, `time`, `record`, `gauge`, and the
 `metric:` of log calls, are redacted too: the value of a dimension whose key is sensitive is replaced,
 such as with `[FILTERED]`. Only values are replaced, never the keys. This happens once per interval,
 as the metrics of the interval are collected, so it costs once per series rather than per call, and

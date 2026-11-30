@@ -20,11 +20,21 @@ module SemanticLogger
     # its percentiles). A bucket with a count of 1 has no sample rate. Durations, recorded in seconds,
     # are sent in milliseconds, as StatsD timers are; any other histogram is sent in its own unit.
     #
+    # Gauges: one gauge packet, `name:value|g`, in the unit it was set in. Once one has more than one
+    # series, in the same interval or in different ones, it is left out from then on, with a warning on the
+    # internal logger, since sending the value of one series, or their sum, as that of the gauge would be
+    # misleading. Names that are sent as the same one are one gauge. It remembers at most GAUGES_LIMIT
+    # gauges: any other one is left out, without a warning, only in an interval in which it has several
+    # series.
+    #
     # statsd-ruby has no tags, so the series of a metric name that differ only by their dimensions are
     # added together (counters) or merged (histograms), and the name is sent once per interval. A line
     # break, or a character that is not ASCII, in a name is sent as "_".
     class Statsd < Subscriber
       include Snapshots
+
+      # Most gauges, by the name they are sent as, that it remembers (see #send_gauge).
+      GAUGES_LIMIT = 10_000
 
       # Builds and sends the lines of StatsD packets, as many in each UDP datagram as fit in DATAGRAM_SIZE
       # bytes, with the namespace of the Statsd client it sends them with.
@@ -51,6 +61,18 @@ module SemanticLogger
           @flush_interval  = nil
         end
 
+        # Returns [String] the name that the metric is sent as: with the namespace of the client, and with
+        # its reserved characters replaced as the client does, and with each line break, and each character
+        # that is not ASCII, replaced with "_" too: a line break would split the packet in two, and
+        # statsd-ruby takes a datagram as sent only when the socket wrote as many bytes as it has
+        # characters, otherwise sending it again, up to 5 times. StatsD servers take ASCII names.
+        #
+        # The name is made ASCII first, so that a name in any encoding, or with invalid bytes, can be replaced
+        # in. Built once for each name of the datagrams.
+        def stat(name)
+          @stats[name] ||= "#{prefix}#{ascii(name.to_s).gsub('::', delimiter).tr(":|@\r\n", '_')}#{postfix}"
+        end
+
         # Adds a count packet: `name:amount|c`.
         def counter(name, amount)
           add("#{stat(name)}:#{amount}|c")
@@ -62,23 +84,20 @@ module SemanticLogger
           add("#{stat(name)}:#{number(value)}|ms#{"|@#{rate(count)}" unless count == 1}")
         end
 
+        # Adds a gauge packet: `name:value|g`. StatsD takes a value with a sign as a change to the gauge, so a
+        # negative one follows a packet that sets the gauge to zero, in the same datagram, since datagrams
+        # may be lost, or arrive out of order.
+        def gauge(name, value)
+          line = "#{stat(name)}:#{exact(value)}|g"
+          line = "#{stat(name)}:0|g\n#{line}" if value.negative?
+          add(line)
+        end
+
         private
 
         # Sends the line in the datagram being filled, sending that datagram first when the line does not fit.
         def add(line)
           send_to_socket(line)
-        end
-
-        # The name with the namespace of the client, with its reserved characters replaced as the client does,
-        # and with each line break, and each character that is not ASCII, replaced with "_" too: a line break
-        # would split the packet in two, and statsd-ruby takes a datagram as sent only when the socket wrote as
-        # many bytes as it has characters, otherwise sending it again, up to 5 times. StatsD servers take ASCII
-        # names.
-        #
-        # The name is made ASCII first, so that a name in any encoding, or with invalid bytes, can be replaced
-        # in. Built once for each name of the datagrams.
-        def stat(name)
-          @stats[name] ||= "#{prefix}#{ascii(name.to_s).gsub('::', delimiter).tr(":|@\r\n", '_')}#{postfix}"
         end
 
         # The name in US-ASCII, each character that is not ASCII, and each invalid byte, replaced with "_".
@@ -96,6 +115,21 @@ module SemanticLogger
           digits = SIGNIFICANT_DIGITS - 1 - Math.log10(value.abs).floor
           text   = format("%.*f", digits.clamp(0, nil), value.round(digits))
           text.include?(".") ? text.sub(/\.?0+\z/, "") : text
+        end
+
+        # The finite value in full, in fixed-point notation, since StatsD servers do not all read an exponent.
+        # Without a sign for zero, which a negative zero has. Moves the decimal point of the text of a Float
+        # with an exponent, rather than round it again. That text has no trailing zero, other than in ".0".
+        def exact(value)
+          return "0" if value.zero?
+
+          text = value.to_s
+          return text unless text.include?("e")
+          return value.to_i.to_s if value.abs >= 1
+
+          mantissa, exponent = text.delete_prefix("-").split("e")
+          digits             = mantissa.delete_suffix(".0").delete(".")
+          "#{'-' if value.negative?}0.#{'0' * (-exponent.to_i - 1)}#{digits}"
         end
 
         # The sample rate for `count` timings: 1 / count with RATE_DIGITS significant digits, rounded down, and lowered
@@ -144,6 +178,7 @@ module SemanticLogger
       def initialize(url: "udp://localhost:8125", **args, &)
         @url        = url
         @remainders = {}
+        @gauges     = {}
         super(**args, &)
         begin
           reopen
@@ -162,9 +197,8 @@ module SemanticLogger
       end
 
       # Sends the counters and histograms of the snapshot, those of a metric name, whatever their dimensions,
-      # together (see Snapshot#merged_by), and nothing for any other kind. Sends the last
-      # datagram only once every packet is in one, so that
-      # a failure sends none of the rest.
+      # together (see Snapshot#merged_by), its gauges (see #send_gauge), and nothing for any other kind.
+      # Sends the last datagram only once every packet is in one, so that a failure sends none of the rest.
       #
       # Carries the fraction left over by rounding each counter to its next interval once the snapshot is
       # sent, forgetting those of the names it does not hold, so that they cannot grow without bound. When
@@ -174,13 +208,17 @@ module SemanticLogger
       def write_metrics(snapshot)
         datagrams  = Datagrams.new(@statsd || connect_client)
         remainders = {}
-        snapshot.merged_by(&:name).each do |name, (kind, unit, value)|
+        # Gauges apart, so that one never leaves out a counter or a histogram of the same name.
+        snapshot.merged_by { |point| [point.name, point.gauge?] }.each do |(name, _gauge), (kind, unit, value)|
           case kind
           when :counter
             send_counter(datagrams, name, value, remainders)
           when :histogram
             send_histogram(datagrams, name, unit, value)
           end
+        end
+        snapshot.select(&:gauge?).group_by { |point| datagrams.stat(point.name) }.each_pair do |stat, points|
+          send_gauge(datagrams, stat, points)
         end
         datagrams.flush
         @remainders = remainders
@@ -247,10 +285,41 @@ module SemanticLogger
         end
       end
 
+      # A single gauge packet for the points sent as `stat`, or none once they are of more than one series.
+      def send_gauge(datagrams, stat, points)
+        point = points.first
+        datagrams.gauge(point.name, point.value) if only_series?(stat, points)
+      end
+
+      # Whether the points sent as `stat` are of the only series that it has had so far. Remembers the
+      # unit and dimensions of that series, or false once there was another one, which it reports. Beyond
+      # GAUGES_LIMIT names, whether they are of one series in this interval.
+      def only_series?(stat, points)
+        series     = [points.first.unit, points.first.dimensions]
+        remembered = @gauges.fetch(stat) do
+          return points.one? if @gauges.size >= GAUGES_LIMIT
+
+          series
+        end
+        return false unless remembered
+
+        only          = points.one? && series == remembered
+        @gauges[stat] = only && series
+        return true if only
+
+        logger.warn(
+          "Leaving out the gauge #{points.first.name.inspect}, sent as #{stat.inspect}, from now on: it has more " \
+          "than one series, and StatsD has no dimensions or units to tell them apart."
+        )
+        false
+      end
+
       # In a forked child, forgets the fractions of the counters left over in the parent, which carries them
-      # itself (see Metric::Snapshots#forget_parent_state).
+      # itself, and the series of its gauges, since the child sets its own (see
+      # Metric::Snapshots#forget_parent_state).
       def forget_parent_state
         @remainders = {}
+        @gauges     = {}
       end
     end
   end
