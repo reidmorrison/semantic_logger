@@ -971,7 +971,18 @@ The dimensions are:
 * `error.type`: `"dropped"` for the entries dropped because the queue was full, `"failed"` for
   those discarded because they could not be written. Absent for the entries written.
 
-Each process reports its own queues. The values are those of
+The queue of a metric appender added with `async: true` holds metrics rather than log entries, so its
+size and capacity are left out.
+
+`:statsd` and `:new_relic` have no dimensions, so they write only the totals of all the queues, which
+do not show that one of them is full. The total size includes the queues without a limit, and the
+total capacity does not, so do not compare the two when there are any. To see how full each queue is,
+use a destination with dimensions, such as `:otlp`.
+
+Each process reports its own queues. `:otlp` tells them apart, by their `service.instance.id`, unless
+they share one that was set. With `:statsd` and `:signalfx`, the processes of a host, such as the
+workers of a web server, all send the same gauges, so their values cannot be told apart: with
+`:statsd`, the last one to send replaces the others. The values are those of
 [`SemanticLogger.stats`](operations.html#monitoring-the-background-thread), read at each collection.
 In synchronous mode, there is no main queue: its size is that of the entries logged in a signal trap
 that are still to be written, and it has no capacity.

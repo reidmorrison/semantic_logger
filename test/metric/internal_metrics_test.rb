@@ -106,6 +106,25 @@ module Metric
           assert_equal expected, usage
         end
 
+        it "does not keep the counts from being recorded when it raises" do
+          file             = FakeQueue.new("File")
+          processor.queues = [file]
+          internal.baseline(processor)
+          file.set(processed: 4)
+
+          file.stub(:queue_usage, -> { raise "usage" }) do
+            assert_raises(RuntimeError) { internal.record(aggregator, processor) }
+          end
+
+          assert_equal({{"appender" => "File"} => 4}, recorded)
+        end
+
+        it "leaves out a value that the queue does not answer" do
+          processor.queue_usage = {size: 5}
+
+          assert_equal [["semantic_logger.log.queue.size", {"appender" => "main"}]], usage.keys
+        end
+
         it "is not recorded for a queue that is gone" do
           file             = FakeQueue.new("File")
           file.queue_usage = {size: 3, capacity: 5}
@@ -377,6 +396,15 @@ module Metric
         assert_kind_of Integer, usage[["semantic_logger.log.queue.size", "main"]]
         assert_equal 0, usage[["semantic_logger.log.queue.size", queued.name]]
         assert_equal 123, usage[["semantic_logger.log.queue.capacity", queued.name]]
+      end
+
+      it "leaves out the queue of a metric appender, which holds no log entries" do
+        async = SemanticLogger.add_appender(metric: other, async: true)
+        SemanticLogger.add_appender(metric: writing)
+        SemanticLogger.flush
+
+        assert_nil async.queue_usage
+        assert_empty(writing.points.select { |point| point.dimensions["appender"] == async.name })
       end
 
       it "reads no counts while no metric appender writes them" do

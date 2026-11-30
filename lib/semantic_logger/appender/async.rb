@@ -150,10 +150,13 @@ module SemanticLogger
         {processed: processed_count, dropped: dropped_count, failed: failed_count}
       end
 
-      # Returns [Hash] how full the queue is now: its size:, the number of log entries waiting, and its
-      # capacity:, nil when it is uncapped. Takes no lock. Read for Semantic Logger's own metrics (see
-      # Metric::InternalMetrics).
+      # Returns [Hash|nil] how full the queue is now: its size:, the number of log entries waiting, with any
+      # request that waits among them, such as a flush, as for #stats, and its capacity:, nil when it is
+      # uncapped. Nil for a metric appender, whose queue holds snapshots of metrics rather than log
+      # entries. Takes no lock. Read for Semantic Logger's own metrics (see Metric::InternalMetrics).
       def queue_usage
+        return unless queues_log_entries?
+
         {size: queue.size, capacity: capped? ? max_queue_size : nil}
       end
 
@@ -185,6 +188,12 @@ module SemanticLogger
           failed:         failed_count
         }
       end
+
+      private
+
+      # Returns [true|false] whether the queue holds log entries, rather than the snapshots of metrics
+      # that a metric appender is given.
+      def queues_log_entries? = metrics_interval.nil?
     end
   end
 end

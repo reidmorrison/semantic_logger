@@ -219,6 +219,10 @@ module SemanticLogger
 
     private
 
+    # Returns [true]: the main queue holds the log entries for every appender, as well as the snapshots
+    # of metrics.
+    def queues_log_entries? = true
+
     # Hand the removal of the appender over to the worker thread (see #remove), recording it as
     # pending until it is done.
     def hand_over_removal(appender)

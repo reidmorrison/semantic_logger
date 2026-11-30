@@ -23,6 +23,9 @@ module SemanticLogger
     #     The most log entries that a queue can hold, with the dimension "appender". Left out for a queue
     #     without a limit.
     #
+    # An appender's queue that holds snapshots of metrics rather than log entries, that of a metric
+    # appender, has neither of the last two.
+    #
     # Appenders without a queue of their own are written to by the main queue, so they have no count
     # of their own.
     #
@@ -98,13 +101,11 @@ module SemanticLogger
           current   = counts(processor)
           previous  = @previous
           @previous = current
+          record_increases(aggregator, current, previous) if previous
+          # Last, so that one that raises, such as that of a custom appender, keeps none of the increases
+          # from being recorded, which the next collection would leave out. The Collector reports it, and
+          # the usage of the queues after it is left out.
           current.each_pair { |owner, read| record_usage(aggregator, read.name, owner.queue_usage) }
-          next unless previous
-
-          current.each_pair { |owner, read| record_increase(aggregator, read, previous[owner]&.counts) }
-          previous.each_pair do |owner, read|
-            record_gone(aggregator, owner, read) unless current.key?(owner)
-          end
         end
       end
 
@@ -145,11 +146,19 @@ module SemanticLogger
         counts
       end
 
+      # Records what each queue counted since the previous collection, including those gone since.
+      def record_increases(aggregator, current, previous)
+        current.each_pair { |owner, read| record_increase(aggregator, read, previous[owner]&.counts) }
+        previous.each_pair do |owner, read|
+          record_gone(aggregator, owner, read) unless current.key?(owner)
+        end
+      end
+
       # Records each value of the usage of the queue of that name, other than nil, as an internal up-down
       # counter.
       def record_usage(aggregator, name, usage)
         USAGE_NAMES.each_pair do |key, metric|
-          value = usage&.fetch(key)
+          value = usage&.[](key)
           next if value.nil?
 
           aggregator.record(:up_down_counter, metric, value, unit: UNIT, dimensions: {"appender" => name},
