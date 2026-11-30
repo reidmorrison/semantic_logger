@@ -464,8 +464,8 @@ the sum as one that only grows.
 The metrics of each logger are sent in an instrumentation scope (a meter) named after the logger,
 such as `MyApp::Orders`, as the log records of [`appender: :otlp`](appenders.html) are, so the
 metrics of `MyApp::Orders` are sent apart from those of `MyApp::Payments`, even with the same name.
-A receiver that keeps scopes apart, such as Prometheus with its `otel_scope_name` label, then has a
-series for each class that records a name; one that ignores the scope may take two of them, with the
+A receiver that keeps scopes apart, such as Prometheus with its `otel_scope_name` label (see
+[Prometheus](#prometheus) for the setting that it needs), then has a series for each class that records a name; one that ignores the scope may take two of them, with the
 same name and attributes, as one. The metrics of a logger without a name, such as that of an
 anonymous class, are in a scope without a name, as its log records are. Semantic Logger's own
 metrics are in the scope `SemanticLogger`,
@@ -535,6 +535,8 @@ not set, and the `_METRICS_` form of a variable replaces its generic form as a w
 | `OTEL_EXPORTER_OTLP_CLIENT_KEY`, `OTEL_EXPORTER_OTLP_METRICS_CLIENT_KEY` | The `key:` of `ssl:`: the PEM file of the client's private key, for mutual TLS. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `interval:`, in whole milliseconds. |
 | `OTEL_METRIC_EXPORT_TIMEOUT` | `export_timeout:`, in whole milliseconds; `0` means no limit. |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | Nothing: counters and histograms are always sent with delta temporality. `cumulative` logs a warning (see [Prometheus](#prometheus)). |
+| `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` | Nothing: histograms are always sent as base-2 exponential histograms. `explicit_bucket_histogram` logs a warning. |
 | `OTEL_SERVICE_NAME` | `application:` |
 | `OTEL_RESOURCE_ATTRIBUTES` | Attributes of the resource, as `key=value` pairs separated by commas, trimmed and percent-decoded, each value a String, other than `process.pid`. |
 
@@ -553,7 +555,8 @@ basic auth, is left out, with a warning that names it.
 A value it cannot use is ignored, with a warning on the internal logger: a variable that is not valid
 UTF-8 (named, never its value), a timeout or export timeout that is not a whole number of milliseconds,
 an export interval that is not a positive whole number of milliseconds, a protocol other than
-`http/protobuf`, `http/json`, or `grpc`, or a compression other than `gzip` or `none`. A malformed
+`http/protobuf`, `http/json`, or `grpc`, a compression other than `gzip` or `none`, or a temporality
+preference or histogram aggregation that OpenTelemetry does not define. A malformed
 header entry, such as one without `=`, with a name that is not a valid header name, or with a value that
 holds anything other than printable ASCII and tabs once percent-decoded, is left out, and the warning
 names its position only, never its text, since a header may hold credentials. A malformed
@@ -583,6 +586,62 @@ points, is reported on the internal logger, and not sent again.
 > **Note:** a 502 or 504 from a proxy or load balancer in front of the receiver may come after the
 > receiver stored the snapshot, such as when it answered later than the proxy waits. Sending it
 > again, as OTLP/HTTP requires, then counts its data points twice.
+
+#### Prometheus
+
+Counters and histograms are sent with delta temporality: each request holds only what was recorded in
+its interval. Many receivers accept that, and some, such as New Relic and Datadog, prefer it.
+Prometheus expects cumulative totals, and by default drops delta metrics sent to its OTLP receiver.
+There is no option to send cumulative totals, so have Prometheus, or an OpenTelemetry Collector in
+front of it, convert the metrics:
+
+* **In Prometheus** 3.8 or later, start it with its OTLP receiver and
+  [delta conversion](https://prometheus.io/docs/prometheus/latest/feature_flags/) enabled. Earlier
+  versions, from 3.2, also need `native-histograms` among the features, to store the histograms:
+
+  ~~~
+  prometheus --web.enable-otlp-receiver --enable-feature=otlp-deltatocumulative
+  ~~~
+
+  Keep the metrics of each logger apart, in `prometheus.yml` (Prometheus 3.6 or later). Otherwise two
+  loggers that record the same name and dimensions send the same series, with different totals:
+
+  ~~~yaml
+  otlp:
+    promote_scope_metadata: true
+  ~~~
+
+  Then send the metrics to it:
+
+  ~~~ruby
+  SemanticLogger.add_appender(metric: :otlp, url: "http://prometheus:9090/api/v1/otlp")
+  ~~~
+
+  Prometheus can instead store deltas as they are, with `otlp-native-delta-ingestion`, which is
+  experimental and cannot be combined with `otlp-deltatocumulative`. See its page of feature flags,
+  above, for the state of both.
+* **In a Collector**, add its `delta_to_cumulative` processor (`deltatocumulative` in earlier
+  versions) to the metrics pipeline that exports to Prometheus, and check that the exporter keeps the
+  name of the scope as a label. With several Collectors, all the metrics of a process must reach the
+  same one.
+
+Histograms are stored as Prometheus native histograms, so query the metric itself, such as with
+`histogram_quantile(0.95, sum(rate(supplier_add_user_seconds[5m])))`, rather than `_bucket` series.
+
+The conversion keeps the total of each series in memory, so some increases can be missed:
+
+* **A series with no metrics for 5 minutes** (the processor's `max_stale`) is forgotten, and starts
+  again from zero. Semantic Logger sends a counter or histogram only for the intervals in which it was
+  recorded. So one that is recorded every 10 minutes is stored as 1 each time, and its `increase` is
+  about 0. A longer `interval:` does this to every series. Prometheus always uses 5 minutes: use a
+  Collector with a `max_stale` longer than both the `interval:` and the longest gap to expect.
+* **When whatever converts them restarts**, every total starts again from zero.
+
+Prometheus notices that a total started again, as `rate` and `increase` expect, only when the new
+total is lower than the last one it stored.
+
+The `instance` label is the `service.instance.id` of the process, so each process start, and each
+forked worker, adds new series. Aggregate across them in queries, such as with `sum by (job)`.
 
 ### StatsD
 

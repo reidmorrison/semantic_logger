@@ -126,6 +126,12 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   forked after it was given, or last read from the environment, warns once, on the internal logger,
   that it may share it. They also send `telemetry.sdk.name`
   (`SemanticLogger`), `telemetry.sdk.language`, and `telemetry.sdk.version`.
+- `metric: :otlp` warns on the internal logger, when it is added, when
+  `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` is `cumulative`, or
+  `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` is `explicit_bucket_histogram`, since it
+  always sends counters and histograms as deltas, and histograms as base-2 exponential histograms. The
+  docs describe [how to send them to Prometheus](https://logger.reidmorrison.com/metrics.html#prometheus),
+  which drops delta metrics by default.
 - `appender: :otlp` bounds the whole export of each batch with `export_timeout:`, in seconds, from
   `OTEL_BLRP_EXPORT_TIMEOUT` (in milliseconds), or else 30; `0` means no limit. The time starts once
   the request is ready to send. A batch whose time ran out before it was sent is handled as one that could
