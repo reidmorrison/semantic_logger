@@ -787,9 +787,19 @@ reports `Could not connect` to the internal logger rather than raising, and the 
 That includes a misspelled host name, which fails every write: check the internal logger when entries
 do not arrive. An entry is discarded when its write cannot connect. Until one can, each write looks
 the host name up again, which can hold up the thread that writes every appender's entries when the
-resolver is slow to answer: pass `async: true` to give the appender a thread of its own. Reopening it
-when it cannot connect raises, and keeps the socket it has, if any. A `server:` that is not
-`"host:port"` still raises `ArgumentError`.
+resolver is slow to answer: pass `async: true` to give the appender a thread of its own, and
+`non_blocking: true` so that its entries are dropped once its queue is full, rather than holding up
+logging to every appender (see
+[Drop messages instead of blocking](operations.html#drop-messages-instead-of-blocking)). That thread
+stops for good after `async_max_retries` (default `100`) failures in a row, such as writes that
+cannot connect. To keep trying through a long outage, pass `async_max_retries: -1`, always with
+`non_blocking: true`: without it, a server that never becomes available, such as one whose name is
+misspelled, blocks logging for good once the queues are full.
+
+When the appender cannot connect as it is reopened, it keeps the socket it has, if any. Its own
+`reopen` raises the error, unless it was added with `async: true`, when its thread reports the error
+to the internal logger. `SemanticLogger.reopen`, and the reopen after a fork, report it too. A `server:` that is not `"host:port"` still raises `ArgumentError` as the
+appender is added.
 
 Pass `metrics: true` to also send metric-only entries, which have a metric but no message and no
 exception.

@@ -381,8 +381,13 @@ is, rather than discarded; it raises `SemanticLogger::Appender::Http::ConnectErr
 `SocketError` while the host name of its `server:` does not resolve. It reports `Could not connect`
 to the internal logger instead, and the next write connects. That includes a misspelled host name.
 Code that rescued the error from `add_appender` no longer sees it. A `server:` that is not
-`"host:port"` still raises `ArgumentError`, and reopening the appender still raises when it cannot
-connect.
+`"host:port"` still raises `ArgumentError`. Without `async: true`, the appender's own `reopen` still
+raises when it cannot connect; `SemanticLogger.reopen` still reports that to the internal logger.
+
+With `async: true`, its thread stops for good after `async_max_retries` (default `100`) failures in a
+row. To keep trying through a long outage, pass `async_max_retries: -1`, always with
+`non_blocking: true`, so that its entries are dropped once its queue is full, rather than blocking
+logging; see [Drop messages instead of blocking](operations.html#drop-messages-instead-of-blocking).
 
 #### The `benchmark_*` methods have been removed
 

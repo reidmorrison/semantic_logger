@@ -307,7 +307,7 @@ module Appender
           report = internal_logger.events.last
 
           assert_equal :warn, report.level
-          assert_equal "Could not connect: the next write connects", report.message
+          assert_equal "Could not connect to #{udp.server.inspect}: the next write connects", report.message
           assert_kind_of SocketError, report.exception
           assert_nil udp.socket
 

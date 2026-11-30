@@ -87,7 +87,7 @@ module SemanticLogger
         begin
           reopen
         rescue SocketError, SystemCallError => e
-          logger.warn("Could not connect: the next write connects", e)
+          logger.warn("Could not connect to #{server.inspect}: the next write connects", e)
         end
       end
 
