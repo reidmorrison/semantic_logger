@@ -28,6 +28,10 @@ module SemanticLogger
 
       # Create UDP log appender.
       #
+      # When it cannot connect, such as while the server's host name does not resolve, reports that to the
+      # internal logger rather than raising, and the next write connects. Raises ArgumentError for a
+      # server that is not "host:port".
+      #
       #   server: [String]
       #     The server to write UDP messages to, as "host:port", such as "localhost:8088", with an IPv6
       #     address in brackets, as a URL writes it, such as "[::1]:8088". A host name is sent to over
@@ -80,7 +84,11 @@ module SemanticLogger
         @udp_flags = udp_flags
 
         super(**args, &)
-        reopen
+        begin
+          reopen
+        rescue SocketError, SystemCallError => e
+          logger.warn("Could not connect: the next write connects", e)
+        end
       end
 
       # After forking an active process call #reopen to re-open
@@ -99,7 +107,7 @@ module SemanticLogger
       end
 
       # Write the log using the specified protocol and server. Opens a new socket, connected to the server, first
-      # when the appender has none, after #close.
+      # when the appender has none, after #close, or when it could not connect as it was added.
       def log(log)
         (@socket ||= connected_socket).send(format_log(log), udp_flags)
         true

@@ -375,6 +375,15 @@ after the appender could not connect, and fails because the server reset it duri
 or the operating system timed out the connect, is now written again later, as one the server refused
 is, rather than discarded; it raises `SemanticLogger::Appender::Http::ConnectError`.
 
+#### The `:udp` appender starts while its server's name does not resolve
+
+`add_appender(appender: :udp, ...)` no longer raises when it cannot connect, such as with a
+`SocketError` while the host name of its `server:` does not resolve. It reports `Could not connect`
+to the internal logger instead, and the next write connects. That includes a misspelled host name.
+Code that rescued the error from `add_appender` no longer sees it. A `server:` that is not
+`"host:port"` still raises `ArgumentError`, and reopening the appender still raises when it cannot
+connect.
+
 #### The `benchmark_*` methods have been removed
 
 The `benchmark_trace`, `benchmark_debug`, `benchmark_info`, `benchmark_warn`, `benchmark_error`,

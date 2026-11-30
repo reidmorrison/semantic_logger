@@ -292,6 +292,10 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   cannot connect as they are added, or reopened, rather than raising, so that a server that is down
   does not stop the application from starting. They keep the connection they have, if any; with none,
   the next write connects.
+- The `:udp` appender reports to the internal logger when it cannot connect as it is added, such as
+  while its server's host name does not resolve, rather than raising, so that a DNS outage does not
+  stop the application from starting. The next write connects. A `server:` that is not `"host:port"`
+  still raises `ArgumentError`, and a reopen that cannot connect still raises.
 
 ### Deprecated
 
