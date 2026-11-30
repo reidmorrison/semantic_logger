@@ -690,6 +690,7 @@ module Metric
 
       describe "with several threads" do
         it "loses no record" do
+          aggregator # Created now, since each thread could otherwise create its own: `let` takes no lock.
           threads = Array.new(4) do |i|
             Thread.new do
               1_000.times do |j|
