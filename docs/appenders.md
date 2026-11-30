@@ -776,11 +776,30 @@ resolver returns its IPv6 address first, as it does for `localhost` on macOS. It
 IPv6 when it has only IPv6 addresses, or when the socket cannot connect over IPv4, such as on a
 machine with no IPv4 route. Its IPv6 addresses are looked up only when the resolver answers that it
 has no IPv4 address, or when the socket cannot connect to any of them. When looking up its IPv4
-addresses fails for another reason, such as a resolver that does not answer in time, adding or
-reopening the appender raises that `SocketError`. On Linux with glibc, that includes a name whose
+addresses fails for another reason, such as a resolver that does not answer in time, it does not
+connect. On Linux with glibc, that includes a name whose
 only addresses are IPv6 ones in `/etc/hosts`, while DNS cannot be reached: its IPv4 lookup then
 fails, rather than finding no address. On Ruby 3.2 and JRuby, whose `SocketError` does not say why
 a lookup failed, the IPv6 addresses are looked up after any failure.
+
+When the appender cannot connect as it is added, such as while the host name does not resolve, it
+reports `Could not connect` to the internal logger rather than raising, and the next write connects.
+That includes a misspelled host name, which fails every write: check the internal logger when entries
+do not arrive. An entry is discarded when its write cannot connect. Until one can, each write looks
+the host name up again, which can hold up the thread that writes every appender's entries when the
+resolver is slow to answer: pass `async: true` to give the appender a thread of its own, and
+`non_blocking: true` so that its entries are dropped once its queue is full, rather than holding up
+logging to every appender (see
+[Drop messages instead of blocking](operations.html#drop-messages-instead-of-blocking)). That thread
+stops for good after `async_max_retries` (default `100`) failures in a row, such as writes that
+cannot connect. To keep trying through a long outage, pass `async_max_retries: -1`, always with
+`non_blocking: true`: without it, a server that never becomes available, such as one whose name is
+misspelled, blocks logging for good once the queues are full.
+
+When the appender cannot connect as it is reopened, it keeps the socket it has, if any. Its own
+`reopen` raises the error, unless it was added with `async: true`, when its thread reports the error
+to the internal logger. `SemanticLogger.reopen`, and the reopen after a fork, report it too. A `server:` that is not `"host:port"` still raises `ArgumentError` as the
+appender is added.
 
 Pass `metrics: true` to also send metric-only entries, which have a metric but no message and no
 exception.

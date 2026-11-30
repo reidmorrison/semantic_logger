@@ -119,6 +119,17 @@ module Appender
       end
 
       describe "server:" do
+        # Connected before a test stubs how it connects, so that only the reopen uses the stub.
+        before { appender }
+        after { appender.close }
+
+        # Reopens the appender to send to another server, which raises when it cannot connect, where adding it only
+        # reports that.
+        def reopen_to(server)
+          appender.server = server
+          appender.reopen
+        end
+
         # Returns [Hash] the entry that an appender sends to a server listening on the address, given the server's port
         # to return the appender's server: option.
         def received(family, address)
@@ -210,7 +221,7 @@ module Appender
           resolving("logs.example", "127.0.0.1", "::1") do
             unreachable(Socket::AF_INET, Socket::AF_INET6) do |sockets|
               error = assert_raises(Errno::ENETUNREACH) do
-                SemanticLogger::Appender::Udp.new(server: "logs.example:8088")
+                reopen_to("logs.example:8088")
               end
 
               assert_includes error.message, "family #{Socket::AF_INET}"
@@ -225,7 +236,7 @@ module Appender
           resolving("logs.example", "::1") do
             unreachable(Socket::AF_INET6) do
               error = assert_raises(Errno::ENETUNREACH) do
-                SemanticLogger::Appender::Udp.new(server: "logs.example:8088")
+                reopen_to("logs.example:8088")
               end
 
               assert_includes error.message, "family #{Socket::AF_INET6}"
@@ -241,7 +252,7 @@ module Appender
           asked = nil
           error = resolving("logs.example", "127.0.0.1", "::1", failures: {INET: temporary_error}) do |families|
             asked = families
-            assert_raises(SocketError) { SemanticLogger::Appender::Udp.new(server: "logs.example:8088") }
+            assert_raises(SocketError) { reopen_to("logs.example:8088") }
           end
 
           assert_equal "getaddrinfo: Temporary failure in name resolution", error.message
@@ -252,7 +263,7 @@ module Appender
           asked = nil
           error = resolving("logs.example", failures: {INET6: temporary_error}) do |families|
             asked = families
-            assert_raises(SocketError) { SemanticLogger::Appender::Udp.new(server: "logs.example:8088") }
+            assert_raises(SocketError) { reopen_to("logs.example:8088") }
           end
 
           assert_equal "getaddrinfo: Temporary failure in name resolution", error.message
@@ -266,7 +277,7 @@ module Appender
           failed = SocketError.new("getaddrinfo: Temporary failure in name resolution")
           error  = resolving("logs.example", failures: {INET: failed}) do |families|
             asked = families
-            assert_raises(SocketError) { SemanticLogger::Appender::Udp.new(server: "logs.example:8088") }
+            assert_raises(SocketError) { reopen_to("logs.example:8088") }
           end
 
           assert_equal %i[INET INET6], asked
@@ -277,19 +288,54 @@ module Appender
           asked = nil
           error = resolving("logs.example", empty: true) do |families|
             asked = families
-            assert_raises(SocketError) { SemanticLogger::Appender::Udp.new(server: "logs.example:8088") }
+            assert_raises(SocketError) { reopen_to("logs.example:8088") }
           end
 
           assert_equal "getaddrinfo: no address for logs.example", error.message
           assert_equal %i[INET INET6], asked
         end
 
-        it "raises SocketError, as before, for a host name that does not resolve" do
-          not_resolving do
-            assert_raises(SocketError) do
-              SemanticLogger::Appender::Udp.new(server: "logs.example:8088")
+        it "reports, rather than raises, a host name that does not resolve as it is added, then connects at a write" do
+          receiver = UDPSocket.new
+          receiver.bind("127.0.0.1", 0)
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          udp             = SemanticLogger::Processor.stub(:logger, internal_logger) do
+            not_resolving do
+              SemanticLogger::Appender::Udp.new(server: "logs.example:#{receiver.local_address.ip_port}")
             end
           end
+          report = internal_logger.events.last
+
+          assert_equal :warn, report.level
+          assert_equal "Could not connect to #{udp.server.inspect}: the next write connects", report.message
+          assert_kind_of SocketError, report.exception
+          assert_nil udp.socket
+
+          log         = SemanticLogger::Log.new("UdpTest", :info)
+          log.message = amessage
+
+          not_resolving { assert_raises(SocketError) { udp.log(log) } }
+          resolving("logs.example", "127.0.0.1") { udp.log(log) }
+
+          assert receiver.wait_readable(5), "The server received nothing"
+          assert_equal amessage, JSON.parse(receiver.recv(65_535))["message"]
+        ensure
+          udp&.close
+          receiver&.close
+        end
+
+        it "reports, rather than raises, that it cannot connect to any address as it is added, closing the socket" do
+          internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+          SemanticLogger::Processor.stub(:logger, internal_logger) do
+            resolving("logs.example", "127.0.0.1") do
+              unreachable(Socket::AF_INET) do |sockets|
+                assert_nil SemanticLogger::Appender::Udp.new(server: "logs.example:8088").socket
+                assert(sockets.one?(&:closed?))
+              end
+            end
+          end
+
+          assert_instance_of Errno::ENETUNREACH, internal_logger.events.last.exception
         end
 
         it "ignores whitespace after the server, such as an environment variable's newline, as before" do
@@ -300,9 +346,7 @@ module Appender
 
         # An address in brackets is looked up as an IPv6 address only, which asks no resolver.
         it "raises SocketError for an IPv4 address in brackets" do
-          assert_raises(SocketError) do
-            SemanticLogger::Appender::Udp.new(server: "[127.0.0.1]:8088")
-          end
+          assert_raises(SocketError) { reopen_to("[127.0.0.1]:8088") }
         end
 
         it "raises ArgumentError for a server without a port" do

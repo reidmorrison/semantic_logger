@@ -8,7 +8,7 @@ Semantic Logger is a Ruby gem: a feature-rich, multi-destination logging framewo
 
 Rails users should use the sister gem `rails_semantic_logger`, not this gem directly.
 
-**Sister gem version lockstep:** `rails_semantic_logger` is locked to the same major version of this gem. Its 5.x releases from 5.4 require `semantic_logger "~> 5.3"`, so they never accept v6 (5.0 to 5.3 had no upper bound), and its v6, on its `v6` branch, requires `"~> 6.0"`. Major-version changes here must continue to be mirrored there. The v5 internal refactors (the `QueueProcessor` extraction and the removal of `Appender::AsyncBatch`) have been accounted for; the sister gem does not reference `AsyncBatch` directly. The sister gem lives at `/Users/reidmo/src/rails_semantic_logger` (when checked out locally).
+**Sister gem version lockstep:** `rails_semantic_logger` is locked to the same major version of this gem. Its 5.x releases from 5.4 require `semantic_logger "~> 5.3"`, so they never accept v6 (5.0 to 5.3 had no upper bound), and its v6, on its `main` branch, requires v6 only (`"~> 6.0.beta1"` until 6.0.0 is released, since `"~> 6.0"` leaves out the prereleases). Major-version changes here must continue to be mirrored there. The v5 internal refactors (the `QueueProcessor` extraction and the removal of `Appender::AsyncBatch`) have been accounted for; the sister gem does not reference `AsyncBatch` directly. The sister gem lives at `/Users/reidmo/src/rails_semantic_logger` (when checked out locally).
 
 ## Public interface
 
