@@ -250,9 +250,10 @@ module SemanticLogger
       private
 
       # Delivers the last partial interval as the process exits. Raises only the exception of a signal,
-      # such as Interrupt, which stops the flush: no other code is left for any other exception to be
-      # meant for, not even SystemExit, so it is reported, and the flush carries on. Only its class is
-      # reported, as by Observer#observe.
+      # such as Interrupt, which stops the flush. Any other, even SystemExit, is reported, and the flush
+      # carries on. That includes one raised by a signal handler of the application, such as one that
+      # calls exit, which cannot be told apart from one of a block, so its exit status is not used. Only
+      # the class of an exception rescued here is reported, as Observer#observe does for an unusual one.
       def deliver_at_exit
         deliver(only_raise: SignalException)
       rescue SignalException

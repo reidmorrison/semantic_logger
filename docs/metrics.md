@@ -292,18 +292,26 @@ counters include what they went up by meanwhile. Its `gauge`, `counter`, and
 `up_down_counter` never raise a `StandardError`: a value that is not valid is dropped, as it is for
 `logger.gauge` and `logger.increment`.
 
-Two kinds of exception are raised instead of reported. `SystemExit`, which ends the process, always is.
-While a thread other than `SL Metrics` calls the block, such as for a flush, so is any other that is
-not a `StandardError`, `ScriptError`, `SystemStackError`, `SecurityError`, or `NoMemoryError`, since it
-can be a signal, such as `Interrupt`, or a timeout of the application. On `SL Metrics`, only its class
-is reported. Rescue such an exception in the block when the block itself can raise it: a flush that
-raises it does not write the log entries still waiting, `SemanticLogger.close` closes nothing, and
-removing a metric appender does not remove it.
+Except in the flush at exit (see below), two kinds of exception are raised instead of reported.
+`SystemExit`, which ends the process, always is. While a thread other than `SL Metrics` calls the
+block, such as for a flush, so is any other that is not a `StandardError`, `ScriptError`,
+`SystemStackError`, `SecurityError`, or `NoMemoryError`, since it can be a signal, such as `Interrupt`,
+or a timeout of the application. On `SL Metrics`, only its class is reported. Rescue such an exception
+in the block when the block itself can raise it: a flush that raises it does not write the log entries
+still waiting, `SemanticLogger.close` closes nothing, and removing a metric appender does not remove it.
 
-In the flush at exit, no exception of a block, not even `SystemExit`, keeps the log entries or the other
-metrics from being written, and it does not change the exit status. Only its class is reported. The
-exception of a signal, such as `Interrupt`, is still raised, so that Ctrl-C stops the flush: a block that
-raises one itself at exit loses the log entries still waiting.
+When the flush at exit calls a block that raises an exception, even `SystemExit`, it reports it, then
+still writes the log entries and the other metrics, and the exit status does not change. Only the class
+is reported of an exception other than a `StandardError`, `ScriptError`, `SystemStackError`,
+`SecurityError`, or `NoMemoryError`. These are the limits:
+
+- The exception of a signal, such as `Interrupt`, is still raised, so that Ctrl-C stops the flush. A
+  block that raises one itself at exit loses the log entries still waiting.
+- When a signal handler of the application calls `exit` while the flush calls a block, or raises an
+  exception that is not that of a signal, it cannot be told apart from one that the block raises. It
+  ends only that call: the flush carries on, and the exit status that the handler gave is not used.
+- A block that the `SL Metrics` thread was already running when the process began to exit can still stop
+  the flush, and change the exit status, by calling `exit`. The log entries still waiting are then lost.
 
 **Removing it.** `observe_metrics` returns an object whose `remove` stops the calls to the block and
 lets go of it. Remove it once the component is no longer used, since until then the block keeps it
