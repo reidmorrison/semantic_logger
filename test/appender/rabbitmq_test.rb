@@ -1,6 +1,7 @@
 require_relative "../test_helper"
 require_relative "fake_bunny"
 require_relative "../forked_child_helper"
+require_relative "../tls_server"
 
 module Appender
   class RabbitmqTest < Minitest::Test
@@ -46,6 +47,25 @@ module Appender
 
           assert @appender.should_log?(metric_only)
         end
+      end
+
+      # Once the TLS handshake succeeds, Bunny writes the server's certificate through Logger#add.
+      it "takes Bunny's reports of a TLS connection that it opened" do
+        server          = TlsServer.new
+        internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+        SemanticLogger::Processor.stub(:logger, internal_logger) do
+          @appender = SemanticLogger::Appender::Rabbitmq.new(
+            rabbitmq_host: "127.0.0.1", port: server.port, tls: true, verify_peer: false,
+            tls_silence_warnings: true, read_timeout: 0.5
+          )
+        rescue Timeout::Error
+          # The server does not answer as RabbitMQ does.
+          nil
+        end
+
+        assert(internal_logger.events.any? { |event| event.message.to_s.include?("Peer's leaf certificate") })
+      ensure
+        server&.close
       end
 
       it "sends log messages in JSON format" do

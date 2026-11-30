@@ -350,6 +350,10 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Fixed
 
+- The `:rabbitmq` appender connects to RabbitMQ over TLS, rather than raising `NoMethodError` for `add`
+  once it has opened the connection, with a Bunny version that writes the server's certificate to its
+  logger, such as 3.1.0. The internal logger that appenders give to client libraries can now be used as
+  a Ruby `Logger`.
 - The HTTP appenders no longer fail to send with `compress: true` in an application that has not loaded
   `stringio` itself, where each request raised a `NameError`.
 - The detail that Ruby adds to the message of a logged exception (see `log_exception_details`) is no
