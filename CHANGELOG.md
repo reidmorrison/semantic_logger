@@ -14,7 +14,7 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   Docker Compose stack of ClickHouse, the OpenTelemetry Collector, and Grafana, its Collector
   configuration, a sample application, and the test that checks its rows arrive.
 - `appender: :otlp` and `formatter: :otlp_json_lines` write an exception logged without a message as the
-  body of its record, as `ArgumentError: the message`, rather than no body, so that log views
+  body of its record, as `ArgumentError: the message`, so that log views
   that show the body, such as Grafana's, show what happened. So do the `examples/filelog/` receivers.
 - `examples/filelog/` holds a `filelog` receiver for the files that `formatter: :json` writes, tested
   with the OpenTelemetry Collector, Datadog's DDOT, Elastic's EDOT, and, in its own syntax, Grafana
@@ -66,7 +66,7 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   the summary of the last partial interval is written too. Its entries carry no tags of
   the thread that writes them.
 - `add_appender(metric: :otlp)` sends the metrics of each interval to an OpenTelemetry collector, or
-  any other OTLP/HTTP receiver, as OTLP/JSON posted to `<url>/v1/metrics` (default
+  any other OTLP/HTTP receiver, posted to `<url>/v1/metrics` (default
   `http://localhost:4318`), without any OpenTelemetry gems: counters as monotonic sums and histograms
   as base-2 exponential histograms, both with delta temporality. `endpoint:` gives the full url
   instead, and `resource_attributes:` adds to the resource (`service.name`, `host.name`,
@@ -102,8 +102,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   bounded by the time left, as well as by `open_timeout:` and `read_timeout:`. A snapshot whose time
   ran out before its request was sent is sent with the next one.
 - `metric: :otlp` sends OTLP's binary Protobuf encoding (`http/protobuf`) by default, as the
-  OpenTelemetry specification asks, rather than the OTLP/JSON of `6.0.0.beta1`, written by Semantic
-  Logger itself, without the `google-protobuf` gem. `protocol: "http/json"`, or
+  OpenTelemetry specification asks, written by Semantic Logger itself, without the
+  `google-protobuf` gem. `protocol: "http/json"`, or
   `OTEL_EXPORTER_OTLP_[METRICS_]PROTOCOL=http/json`, sends OTLP/JSON. The environment's `grpc` sends
   `http/protobuf`, with a warning, since the appender speaks OTLP/HTTP only. A partial success is read
   from a response in either encoding.
@@ -119,8 +119,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   batch again after a 502 or 504, as OTLP/HTTP asks. Its formatter is
   `SemanticLogger::Formatters::Otlp`, or a subclass of it.
 - `metric: :otlp` sends the metrics of each logger in an instrumentation scope named after the logger,
-  as `appender: :otlp` sends its log records, rather than all of them in the scope `SemanticLogger`,
-  which now holds only Semantic Logger's own metrics, with the gem's version. A name recorded by the
+  as `appender: :otlp` sends its log records. The scope `SemanticLogger` holds Semantic Logger's own
+  metrics, with the gem's version. A name recorded by the
   loggers of two classes is two metrics, which count twice towards the limit of 2000 metrics per
   interval, each with up to 2000 series; a name still has one kind and one unit in every class. The other metric appenders are given the series of every logger
   merged, unless a custom one answers true to `metric_scopes?`, and is then given each point's `scope`.
@@ -175,8 +175,21 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   logger returned by `SemanticLogger[...]` or an appender as `logger:`. See
   [Reporting to an appender's destination](https://logger.reidmorrison.com/config.html#reporting-to-an-appenders-destination).
 
+- An appender, or its formatter, returns from `#source_captures` what to keep on each entry from the
+  thread that logged it, such as a client's scope, for the entries that it writes, while it is added.
+  The built-in appenders use it rather than `on_log` subscribers, so it runs after those. See
+  [Appenders capture what the logging thread knows](https://logger.reidmorrison.com/upgrading.html#appenders-capture-what-the-logging-thread-knows-with-source_captures).
+
 ### Changed
 
+- No backtrace is captured for every entry by default: `backtrace_level` is `nil`, rather than
+  `:error`. `call_site_level` is `:error`, rather than `nil`, so the entries at `:error` and above
+  still say where they were logged, at a fraction of the cost. `:sentry_ruby`, `:bugsnag`, and
+  `:honeybadger` capture a backtrace themselves. See
+  [No backtrace is captured for every entry](https://logger.reidmorrison.com/upgrading.html#no-backtrace-is-captured-for-every-entry-and-backtrace_level-is-deprecated).
+- The `:json` and `:fluentd` formatters, and so the appenders that write `:json` by default, add
+  `trace_id`, `span_id`, and `trace_flags` to an entry logged in a trace, from the current span when
+  the `opentelemetry-api` gem is loaded, or else `trace_id` and `span_id` from the named tags.
 - The file appender creates the directory of its log file when it is missing, along with any missing
   above it, each time it opens the file, once the directives in `file_name:` are replaced, so that
   `log/%Y/app.log` writes to a new directory each year. Previously a missing directory raised
@@ -205,9 +218,9 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 - A log call that passes `call_site: false` has no file name and line number in the text and JSON
   formatters or the OpenTelemetry `code.file.path` and `code.line.number`, rather than taking them
   from the entry's backtrace or the logged exception's backtrace, which is still kept. See
-  [`call_site: false` leaves out the file name and line number](https://logger.reidmorrison.com/upgrading.html#callsite-false-leaves-out-the-file-name-and-line-number).
-- The HTTP appender, and every appender built on it, such as `:otlp`, `:loki`, and the `:otlp` metric
-  appender, reports to the internal logger, rather than raising from `add_appender` or a reopen, when
+  [`call_site: false` leaves out the file name and line number](https://logger.reidmorrison.com/upgrading.html#call_site-false-leaves-out-the-file-name-and-line-number).
+- The HTTP appender, and every appender built on it, such as `:loki`, and the new `:otlp` appenders,
+  reports to the internal logger, rather than raising from `add_appender` or a reopen, when
   it cannot connect, such as while a collector is not listening yet; the next request connects. Any
   other failure, such as a certificate that does not verify, still raises.
 - A request of the HTTP appenders that starts the connection, such as the first one after the
@@ -304,6 +317,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   be removed in v7: use `appender: :otlp`, which needs no OpenTelemetry gems. It warns while
   deprecation warnings are on, see
   [Seeing deprecation warnings](https://logger.reidmorrison.com/upgrading.html#seeing-deprecation-warnings).
+- Setting `SemanticLogger.backtrace_level` is deprecated, and will be removed in v7. It still captures
+  a backtrace for every entry at that level and above.
 
 ### Removed
 
