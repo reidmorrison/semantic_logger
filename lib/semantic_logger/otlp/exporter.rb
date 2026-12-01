@@ -35,9 +35,6 @@ module SemanticLogger
       # Returns [Otlp::Protocol] the encoding of the requests, http/protobuf or http/json.
       attr_reader :protocol
 
-      # Returns [Otlp::Resource] the resource of each request.
-      attr_reader :resource
-
       # Parameters, where SIGNAL is the `variable` of the appender's Signal, such as METRICS or LOGS:
       #   url: [String]
       #     Base url of the OTLP/HTTP receiver. The requests are posted to the `path` of the signal,
@@ -69,7 +66,10 @@ module SemanticLogger
       #   `process.pid` (see below). Highest first:
       #   `resource_attributes:`; `application:`, `host:`, and `environment:` when given, and
       #   ENV["OTEL_SERVICE_NAME"]; ENV["OTEL_RESOURCE_ATTRIBUTES"]; then the defaults of
-      #   SemanticLogger.application, .host, and .environment.
+      #   SemanticLogger.application, .host, and .environment. Each request has the application, host, and
+      #   environment as they are when it is built, so a change to one after the appender was created,
+      #   such as by a framework as it starts, takes effect (see #resource). The environment variables
+      #   are read once, as the appender is created.
       #
       #   protocol: [String]
       #     How to encode each request: "http/protobuf", OTLP's binary Protobuf encoding, or "http/json",
@@ -144,11 +144,19 @@ module SemanticLogger
         @full_path           = endpoint ? @path : "#{@path.delete_suffix('/')}/#{otlp_signal.path}"
         @resource            = Resource.new(
           otel:       otel,
-          defaults:   {application: self.application, host: host, environment: environment},
-          given:      {application: @application, host: @host, environment: @environment},
+          **resource_values,
           attributes: resource_attributes,
           logger:     logger
         )
+      end
+
+      # Returns [Otlp::Resource] the resource of each request, with the application, host, and environment
+      # that the appender has now.
+      #
+      # It is held in one instance variable, replaced whole, since requests may be built on several
+      # threads at once, and in a signal trap.
+      def resource
+        @resource = @resource.with(**resource_values)
       end
 
       # Returns [Float|nil] the seconds that each export may take in all, nil for no limit (see
@@ -170,6 +178,15 @@ module SemanticLogger
       end
 
       private
+
+      # Returns [Hash] the application, host, and environment of the appender now, as Resource takes them:
+      # its `defaults:`, and those `given:` to the appender itself.
+      def resource_values
+        {
+          defaults: {application: application, host: host, environment: environment},
+          given:    {application: @application, host: @host, environment: @environment}
+        }
+      end
 
       # Returns [Hash] the attributes of the resource of a request: #resource_attributes, with the
       # `process.pid` and `service.instance.id` of the process that sends it, unless they were given (see

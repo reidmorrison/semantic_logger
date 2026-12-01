@@ -87,6 +87,20 @@ module Appender
         end
       end
 
+      it "sends the application and environment as they are when it sends each batch" do
+        appender
+
+        SemanticLogger.stub(:application, "late_app") do
+          SemanticLogger.stub(:environment, "late_env") do
+            resource   = body([entry("Orders", :info, "Hello")]).dig("resourceLogs", 0, "resource", "attributes")
+            attributes = resource.to_h { |attribute| [attribute["key"], attribute["value"]["stringValue"]] }
+
+            assert_equal "late_app", attributes["service.name"]
+            assert_equal "late_env", attributes["deployment.environment.name"]
+          end
+        end
+      end
+
       it "has the current span captured once per entry, however many :otlp appenders there are" do
         first  = new_appender
         second = new_appender

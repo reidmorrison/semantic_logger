@@ -186,6 +186,82 @@ module SemanticLogger
           end
         end
 
+        describe "#with" do
+          let(:given) { {application: nil, host: nil, environment: nil} }
+
+          it "is the same resource when the values are the same" do
+            original = resource(given: given)
+
+            assert_same original, original.with(defaults: defaults.dup, given: given.dup)
+          end
+
+          it "has the new values, and leaves the original as it was" do
+            original = resource(given: given)
+            changed  = original.with(
+              defaults: defaults.merge(application: "late_app", environment: "production"),
+              given:    given.merge(host: "late_host")
+            )
+
+            assert_equal({"service.name" => "late_app", "host.name" => "late_host",
+                          "deployment.environment.name" => "production"},
+                         changed.attributes.except(*Resource::SDK.keys))
+            assert_equal({"service.name" => "default_app", "host.name" => "default_host"},
+                         original.attributes.except(*Resource::SDK.keys))
+            assert_predicate changed.attributes, :frozen?
+          end
+
+          it "leaves out an environment that is now nil" do
+            original = resource(given: given.merge(environment: "production"))
+
+            refute original.with(defaults: defaults, given: given).attributes.key?("deployment.environment.name")
+          end
+
+          it "keeps the order in which values win" do
+            env["OTEL_RESOURCE_ATTRIBUTES"] = "host.name=env_host,deployment.environment.name=env"
+            original = resource(given: given, attributes: {"deployment.environment.name" => "extra"})
+            changed  = original.with(defaults: defaults.merge(host: "late_host"),
+                                     given:    given.merge(environment: "late_env"))
+
+            assert_equal "env_host", changed.attributes["host.name"]
+            assert_equal "extra", changed.attributes["deployment.environment.name"]
+          end
+
+          it "goes back to OTEL_SERVICE_NAME once no application is given" do
+            env["OTEL_SERVICE_NAME"] = "service"
+            original = resource(given: given.merge(application: "given"))
+
+            assert_equal "given", original.attributes["service.name"]
+            assert_equal "service", original.with(defaults: defaults, given: given).attributes["service.name"]
+          end
+
+          it "does not read the environment, nor warn about it, again" do
+            env["OTEL_RESOURCE_ATTRIBUTES"] = "process.pid=1,team=core"
+            logger = Minitest::Mock.new
+            logger.expect(:warn, nil, [/process.pid/])
+            original = resource(given: given, logger: logger)
+            env["OTEL_RESOURCE_ATTRIBUTES"] = "process.pid=2,team=other"
+            changed = original.with(defaults: defaults.merge(application: "late_app"), given: given)
+
+            assert_equal "core", changed.attributes["team"]
+            refute changed.attributes.key?("process.pid")
+            logger.verify
+          end
+
+          it "still warns in a forked child about a service.instance.id given before the fork" do
+            messages = []
+            logger   = Object.new
+            logger.define_singleton_method(:warn) { |message| messages << message }
+            original = resource(given: given, attributes: {"service.instance.id" => "web-1"}, logger: logger)
+
+            sent = in_forked_child do
+              changed = original.with(defaults: defaults.merge(application: "late_app"), given: given)
+              [changed.process_attributes["service.instance.id"], messages.size].join(",")
+            end
+
+            assert_equal "web-1,1", sent
+          end
+        end
+
         it "is frozen" do
           assert_predicate resource.attributes, :frozen?
         end
