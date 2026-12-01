@@ -390,6 +390,10 @@ dimension starts another series.
 Not every destination takes dimensions: StatsD and New Relic record the series of a metric
 together, under its name alone. See [Metric appenders](#metric-appenders).
 
+There is no need to give the application, environment, or host as dimensions: the appenders whose
+destination can hold them send them already (see
+[Application, environment, and host](#application-environment-and-host)).
+
 [`SemanticLogger.sensitive_keys=`](security.html#metric-dimensions) redacts the dimensions too: the
 value of a dimension whose key is sensitive is replaced, such as with `"[FILTERED]"`, once per
 interval as the metrics are collected, and the series that differed only by that value are merged.
@@ -574,6 +578,25 @@ dropped.
 
 ## Metric appenders
 
+### Application, environment, and host
+
+`SemanticLogger.application`, `.environment`, and `.host` describe the process that records the
+metrics, not one measurement, so they are not among the dimensions of each metric. Each metric
+appender sends them in the way that its destination expects, or leaves them out when it has no place
+for them:
+
+| Appender | Application, environment, and host |
+|----------|------------------------------------|
+| `:otlp` | Sent once in each request, as the attributes `service.name`, `deployment.environment.name`, and `host.name` of the resource, as OpenTelemetry names them, rather than on each data point. The receiver decides how to show them: Datadog, for example, maps the first two to its `service` and `env` tags. For Prometheus, see [below](#prometheus). |
+| `:splunk_observability`, `:signalfx` | Sent as the dimensions `application`, `environment`, and `host` of each datapoint, unless the metric has a dimension of that name of its own. |
+| `:summary` | Left out of the `dimensions` of its log entries. Each log appender writes its own with them, when its formatter does, such as `formatter: :json`. |
+| `:statsd`, `:new_relic` | Not sent, since they send no dimensions. To keep the metrics of applications or environments apart, include them in the namespace of the StatsD `url:`, or in the New Relic `prefix:`, such as `"Custom/MyApp"`. |
+| A custom appender | Not in `point.dimensions`: call the `application`, `environment`, and `host` methods of the appender (see [Write a custom metric appender](#write-a-custom-metric-appender)). |
+
+`environment` is left out when there is none. `:otlp` and `:splunk_observability` take their own
+`application:`, `environment:`, and `host:` when they are added, which override the global ones. For
+`:otlp`, the [environment variables](#opentelemetry-otlp) can override the global ones too.
+
 ### OpenTelemetry (OTLP)
 
 Sends the metrics of each interval to an OpenTelemetry collector, or any other receiver of
@@ -752,7 +775,15 @@ front of it, convert the metrics:
   ~~~yaml
   otlp:
     promote_scope_metadata: true
+    promote_resource_attributes:
+      - deployment.environment.name
   ~~~
+
+  The second setting adds the environment to every series, as the label
+  `deployment_environment_name`. Prometheus stores the application as the `job` label without any
+  setting, as `<service.namespace>/<service.name>` when the resource has a `service.namespace`, but
+  by default keeps the environment and host only as labels of its `target_info` metric, which a query
+  has to join. Add `host.name` to the list as well to have the host as a label.
 
   Then send the metrics to it:
 
@@ -1032,7 +1063,7 @@ class MyMetrics < SemanticLogger::Subscriber
   def write_metrics(snapshot)
     snapshot.each do |point|
       if point.counter?
-        @client.count(point.name, point.value, tags: point.dimensions)
+        @client.count(point.name, point.value, tags: tags(point))
       elsif point.histogram?
         histogram = point.value
         @client.distribution(
@@ -1043,10 +1074,10 @@ class MyMetrics < SemanticLogger::Subscriber
           max:   histogram.max,
           p99:   histogram.quantile(0.99),
           unit:  point.unit,
-          tags:  point.dimensions
+          tags:  tags(point)
         )
       elsif point.gauge? || point.up_down_counter?
-        @client.gauge(point.name, point.value, tags: point.dimensions)
+        @client.gauge(point.name, point.value, tags: tags(point))
       end
     end
   end
@@ -1068,10 +1099,21 @@ class MyMetrics < SemanticLogger::Subscriber
   def flush
     super.tap { @client.flush }
   end
+
+  private
+
+  # The application, environment, and host of this appender, then the metric's own dimensions, which
+  # replace those with the same name. The environment is nil when there is none.
+  def tags(point)
+    {"application" => application, "environment" => environment, "host" => host}.compact.merge(point.dimensions)
+  end
 end
 
 SemanticLogger.add_appender(metric: MyMetrics.new(client: client, interval: 10))
 ~~~
+
+Leave out the tags of `tags(point)` that the client already adds itself, such as the `service` and
+`env` that a Datadog client takes from `DD_SERVICE` and `DD_ENV`.
 
 Check for each kind of point that the appender writes, as above, and skip any other, rather than
 treating every point that is not a counter as a histogram: a later version may add a kind of metric,
