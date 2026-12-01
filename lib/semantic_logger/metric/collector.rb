@@ -57,6 +57,7 @@ module SemanticLogger
         @internal_metrics            = internal_metrics
         @observers                   = observers
         @collecting                  = false
+        @exiting                     = nil
         @thread                      = nil
         @lock                        = Mutex.new
         @wakeup                      = Thread::Queue.new
@@ -166,13 +167,13 @@ module SemanticLogger
       # delivers the last partial interval. The snapshots of two calls at once may reach the appenders
       # in either order, which they allow for (see Snapshots#log_metrics).
       #
-      # any_exception: given as true by the thread, so that no exception of an observer's block ends it,
-      # other than SystemExit (see Observer#observe).
-      def deliver(now = nil, any_exception: false)
+      # only_raise: given by the thread, and by the flush at exit, as the only exceptions of an observer's
+      # block to raise (see Observer#observe).
+      def deliver(now = nil, only_raise: nil)
         return false unless @collecting
 
         renew_after_fork unless @pid == ::Process.pid
-        snapshot = collect(now, any_exception: any_exception)
+        snapshot = collect(now, only_raise: only_raise)
         return false unless snapshot
 
         report_dropped(snapshot) if snapshot.dropped?
@@ -206,10 +207,17 @@ module SemanticLogger
       # the metric appenders are given the metrics recorded so far, which they write as they are flushed.
       # The processor writes and flushes the log entries that a metric appender writes as it is flushed,
       # such as Metric::Summary, before its flush returns (see Processor#log_aside), such as the flush at
-      # exit.
+      # exit, which failing to collect the metrics does not stop (see #deliver_at_exit).
       def flushing
-        deliver
+        @exiting.equal?(Thread.current) ? deliver_at_exit : deliver
         yield
+      end
+
+      # Tells it whether the calling thread is about to flush as the process exits, true before the flush
+      # at exit, and false once it has returned. It applies to that thread only, since an exception
+      # raised on any other one can be meant for its code, such as that of a timeout.
+      def process_exiting=(exiting)
+        @exiting = exiting ? Thread.current : nil
       end
 
       # Runs the block, which closes every appender, and returns its value, once the metric appenders are
@@ -240,6 +248,19 @@ module SemanticLogger
       end
 
       private
+
+      # Delivers the last partial interval as the process exits. Raises only the exception of a signal,
+      # such as Interrupt, which stops the flush. Any other, even SystemExit, is reported, and the flush
+      # carries on. That includes one raised by a signal handler of the application, such as one that
+      # calls exit, which cannot be told apart from one of a block, so its exit status is not used. Only
+      # the class of an exception rescued here is reported, as Observer#observe does for an unusual one.
+      def deliver_at_exit
+        deliver(only_raise: SignalException)
+      rescue SignalException
+        raise
+      rescue Exception => e
+        report(:error, "Failed to collect metrics at exit: #{Utils.exception_name(e)}")
+      end
 
       # Runs the block holding the lock, or, where it cannot be locked, such as in a signal trap that
       # adds an appender, without it.
@@ -273,8 +294,8 @@ module SemanticLogger
       # what the observers report (see Observers#observe) and Semantic Logger's own metrics (see
       # InternalMetrics#record), its dimensions redacted (see #redact), or nil in a signal trap. Each
       # collection of the process runs here, by the thread or a flush.
-      def collect(now, any_exception: false)
-        safely { @observers.observe(self, any_exception: any_exception) }
+      def collect(now, only_raise: nil)
+        safely { @observers.observe(self, only_raise: only_raise) }
         safely { @internal_metrics.record(@aggregator) }
         redact(@aggregator.collect(now || Time.now))
       rescue ThreadError
@@ -415,7 +436,8 @@ module SemanticLogger
           next @wakeup.pop(timeout: remaining) if remaining.positive?
 
           last_tick = monotonic
-          safely { deliver(any_exception: true) }
+          # Only SystemExit ends the process when it is raised on a thread other than the main one.
+          safely { deliver(only_raise: SystemExit) }
         end
       end
 

@@ -154,10 +154,10 @@ module SemanticLogger
       # a time (see Observers).
       #
       # Raises an exception of any other class than those rescued first, since it can be meant for the code
-      # that called it, such as that of a timeout, or Interrupt. Given `any_exception: true`, on the
-      # collector's own thread, which it would end, raises only SystemExit, which ends the process, and
-      # reports only the class of any other, since its message is not known to be safe to write.
-      def observe(any_exception: false)
+      # that called it, such as that of a timeout, or Interrupt. Where none can be, given `only_raise:`,
+      # raises only an exception of that class, and reports only the class of any other, since its
+      # message is not known to be safe to write.
+      def observe(only_raise: nil)
         block = @block
         return unless block
 
@@ -169,10 +169,8 @@ module SemanticLogger
         rescue StandardError, ScriptError, SystemStackError, SecurityError, NoMemoryError => e
           report(:failed, :error, block, "raised an exception. Further ones are not reported.", e)
           nil
-        rescue SystemExit
-          raise
         rescue Exception => e
-          raise unless any_exception
+          raise if only_raise.nil? || e.is_a?(only_raise)
 
           report(:failed, :error, block, "raised #{Utils.exception_name(e)}. Further exceptions are not reported.")
           nil
