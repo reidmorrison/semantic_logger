@@ -95,7 +95,9 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `http://localhost:4318`), without any OpenTelemetry gems: counters as monotonic sums and histograms
   as base-2 exponential histograms, both with delta temporality. `endpoint:` gives the full url
   instead, and `resource_attributes:` adds to the resource (`service.name`, `host.name`,
-  `deployment.environment.name`, and `process.pid`). It reads `OTEL_EXPORTER_OTLP_ENDPOINT`,
+  `deployment.environment.name`, and `process.pid`). Each request, as with `appender: :otlp`, has the
+  application, host, and environment as they are when it is built, such as a
+  `SemanticLogger.application` set after the appender was added. It reads `OTEL_EXPORTER_OTLP_ENDPOINT`,
   `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_SERVICE_NAME` when the matching option is not
   given, takes the options of the HTTP appender, such as `header:` and `compress:`, sends a snapshot
   that the receiver asks to send later (408, 429, 502, 503, 504) or cannot be reached with the next

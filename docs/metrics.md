@@ -683,6 +683,9 @@ not set, and the `_METRICS_` form of a variable replaces its generic form as a w
 The attributes of the resource come from, highest first: `resource_attributes:`; `application:`,
 `host:`, and `environment:` when given, and `OTEL_SERVICE_NAME`; `OTEL_RESOURCE_ATTRIBUTES`; then
 `SemanticLogger.application`, `.host`, and `.environment`, and the `telemetry.sdk.*` attributes.
+Each request has the application, host, and environment as they are when it is built, so one set after
+the appender was added, such as by a framework as it starts, takes effect. The environment variables
+are read once, as the appender is added.
 
 The headers of the environment are sent to whatever url the appender posts to, including a `url:`
 or `endpoint:` given, as the OpenTelemetry specification asks. Since they often hold credentials,

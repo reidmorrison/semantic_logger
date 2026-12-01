@@ -67,17 +67,25 @@ module SemanticLogger
       def initialize(otel:, defaults:, given: {}, attributes: nil, logger: nil,
                      origin: CoreExt::Process.origin)
         @logger        = logger
-        given          = given.merge(application: given[:application] || otel.service_name)
+        @service_name  = otel.service_name
         from_env       = otel.resource_attributes
-        resource       = SDK.merge(named(defaults))
         if from_env.key?(PID_ATTRIBUTE)
           logger&.warn("Ignoring #{PID_ATTRIBUTE} in OTEL_RESOURCE_ATTRIBUTES: each process sends its own")
         end
-        from_env       = without_blank_id(from_env.except(PID_ATTRIBUTE))
-        attributes     = without_blank_id((attributes || {}).transform_keys(&:to_s))
-        @id_origin     = attributes.key?(InstanceId::ATTRIBUTE) ? origin : CoreExt::Process.origin
-        resource.merge!(from_env, named(given), attributes)
-        @attributes = resource.freeze
+        @from_env      = without_blank_id(from_env.except(PID_ATTRIBUTE))
+        @extra         = without_blank_id((attributes || {}).transform_keys(&:to_s))
+        @id_origin     = @extra.key?(InstanceId::ATTRIBUTE) ? origin : CoreExt::Process.origin
+        assign(defaults, given)
+      end
+
+      # Returns [Otlp::Resource] this resource with these `defaults:` and `given:` values instead (see
+      # #initialize): itself when they are the same, or else a copy. A copy keeps the attributes of the
+      # environment, which is not read again, nor warned about again, and the process in which its
+      # `service.instance.id` was given or read, so that a forked child still warns that it is shared.
+      def with(defaults:, given:)
+        return self if defaults == @defaults && given == @given
+
+        dup.tap { |copy| copy.assign(defaults, given) }
       end
 
       # Returns [Hash<String, Object>] the attributes of the resource of a request: #attributes, with the
@@ -95,6 +103,16 @@ module SemanticLogger
         attributes.merge(PID_ATTRIBUTE => ::Process.pid, InstanceId::ATTRIBUTE => InstanceId.current) do |_, given, _|
           given
         end
+      end
+
+      protected
+
+      # Sets the values that may be given or defaulted, and the attributes that result.
+      def assign(defaults, given)
+        @defaults   = defaults
+        @given      = given
+        given       = given.merge(application: given[:application] || @service_name)
+        @attributes = SDK.merge(named(defaults), @from_env, named(given), @extra).freeze
       end
 
       private

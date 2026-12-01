@@ -357,6 +357,47 @@ module Metric
           )
         end
 
+        it "follows SemanticLogger.application, host, and environment as they change" do
+          assert_equal SemanticLogger.application, appender.resource_attributes["service.name"]
+
+          SemanticLogger.stub(:application, "late_app") do
+            SemanticLogger.stub(:host, "late_host") do
+              SemanticLogger.stub(:environment, "late_env") do
+                assert_equal({"stringValue" => "late_app"}, resource["service.name"])
+                assert_equal({"stringValue" => "late_host"}, resource["host.name"])
+                assert_equal({"stringValue" => "late_env"}, resource["deployment.environment.name"])
+              end
+            end
+          end
+        end
+
+        it "follows its own application, host, and environment as they change" do
+          ENV["OTEL_RESOURCE_ATTRIBUTES"] = "host.name=env_host"
+
+          assert_equal "env_host", appender.resource_attributes["host.name"]
+
+          appender.application = "late_app"
+          appender.host        = "late_host"
+          appender.environment = "late_env"
+
+          assert_equal({"stringValue" => "late_app"}, resource["service.name"])
+          assert_equal({"stringValue" => "late_host"}, resource["host.name"])
+          assert_equal({"stringValue" => "late_env"}, resource["deployment.environment.name"])
+        end
+
+        it "keeps the values of the environment variables when SemanticLogger's change" do
+          ENV["OTEL_SERVICE_NAME"]        = "from-env"
+          ENV["OTEL_RESOURCE_ATTRIBUTES"] = "deployment.environment.name=env"
+          appender
+
+          SemanticLogger.stub(:application, "late_app") do
+            SemanticLogger.stub(:environment, "late_env") do
+              assert_equal({"stringValue" => "from-env"}, resource["service.name"])
+              assert_equal({"stringValue" => "env"}, resource["deployment.environment.name"])
+            end
+          end
+        end
+
         it "adds resource_attributes, which replace the others" do
           appender = new_appender(resource_attributes: {"service.version" => "1.2.3", "service.name": "override",
                                                         "process.pid" => 7})
