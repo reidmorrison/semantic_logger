@@ -12,9 +12,12 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 - The `:rabbitmq` appender has `queue_options:`, the options that it declares its queue with, such as
   `{arguments: {"x-queue-type" => "quorum"}}` for a quorum queue.
-- A [ClickHouse guide](https://logger.reidmorrison.com/clickhouse.html), with `examples/clickhouse/`: a
-  Docker Compose stack of ClickHouse, the OpenTelemetry Collector, and Grafana, its Collector
-  configuration, a sample application, and the test that checks its rows arrive.
+- A [ClickHouse guide](https://logger.reidmorrison.com/clickhouse.html): the OpenTelemetry Collector's
+  configuration, what ClickHouse holds, and how to run it in production.
+- An [Observability guide](https://logger.reidmorrison.com/observability.html), with a demo that starts
+  ClickHouse, the OpenTelemetry Collector, and Grafana with a sample application in one command. The
+  demo is Rails Semantic Logger's, which shows the Overview, Logs, Metrics, and Semantic Logger
+  dashboards of any Ruby application beside its Rails ones.
 - `appender: :otlp` and `formatter: :otlp_json_lines` write an exception logged without a message as the
   body of its record, as `ArgumentError: the message`, so that log views
   that show the body, such as Grafana's, show what happened. So do the `examples/filelog/` receivers.

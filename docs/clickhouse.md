@@ -11,16 +11,17 @@ Semantic Logger sends log entries and metrics as OpenTelemetry (OTLP), which the
 Collector writes to ClickHouse with its `clickhouse` exporter. No OpenTelemetry gems are needed in the
 application: `appender: :otlp` and `metric: :otlp` write OTLP themselves.
 
-To try it, [Observability](observability.html) starts the whole stack in Docker, with Grafana
-dashboards, and shows sample queries. This page is the reference behind it: how the stack is
-configured, what ClickHouse holds, and how to run it in production. In Rails, see
+To try it, [Observability](observability.html) starts the whole stack in Docker, with a demo
+application and Grafana dashboards, and shows sample queries. This page is the reference behind it:
+how the stack is configured, what ClickHouse holds, and how to run it in production. In Rails, see
 [Rails Observability](rails-observability.html).
 
 ## The Collector
 
-[otel-collector.yaml](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/otel-collector.yaml)
-receives OTLP/HTTP and writes logs and metrics to the `otel` database, creating its tables. In
-short, without its timeout and retry settings:
+The demo's
+[otel-collector.yaml](https://github.com/reidmorrison/rails_semantic_logger/blob/main/lib/generators/rails_semantic_logger/observability/templates/observability/otel-collector.yaml)
+receives OTLP/HTTP and writes logs and metrics to the `otel` database, creating its tables, as
+the exporter does by default:
 
 ~~~yaml
 receivers:
@@ -33,10 +34,9 @@ exporters:
   clickhouse:
     endpoint: tcp://clickhouse:9000?dial_timeout=10s
     database: otel
-    username: otel
-    password: otel
+    username: dev
+    password: dev
     ttl: 72h
-    create_schema: true
     sending_queue:
       batch:
         flush_timeout: 1s
@@ -89,7 +89,7 @@ one bucket of the durations recorded. Zeros are in no positive bucket, but count
 the query puts that count first, at 0: without it, a percentile leaves out every zero, and is too high
 for a histogram that has them, such as one of `record` with a count that is often 0:
 
-For `orders.charge`, which the application in [Observability](observability.html) records:
+For `http.server.request.duration`, which the demo of [Observability](observability.html) records:
 
 ~~~sql
 SELECT quantileExactWeighted(0.95)(
@@ -98,7 +98,7 @@ SELECT quantileExactWeighted(0.95)(
 FROM otel_metrics_exponential_histogram
 ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS count,
            arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS index
-WHERE ServiceName = 'checkout' AND MetricName = 'orders.charge'
+WHERE ServiceName = 'demo' AND MetricName = 'http.server.request.duration'
   AND TimeUnix > now() - INTERVAL 1 HOUR AND count > 0
 ~~~
 
@@ -107,8 +107,9 @@ query reads no negative buckets, as a duration has none. `record` can be given n
 are counted in `NegativeBucketCounts`: the query leaves them out, so its percentiles are wrong, and
 usually too high, for a histogram that has them, and `nan` when it has nothing else.
 
-[examples/clickhouse/test.rb](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/test.rb)
-checks this query against the demo's data.
+Every percentile of the demo's dashboards uses this query, and the demo's
+[check_values.rb](https://github.com/reidmorrison/rails_semantic_logger/blob/main/demo/check_values.rb)
+checks it against histograms of known values, with and without zeros.
 
 ## In production
 
