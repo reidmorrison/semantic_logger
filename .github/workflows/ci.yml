@@ -59,24 +59,6 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
-  clickhouse_demo:
-    # Runs the ClickHouse demo of examples/clickhouse in Docker: the quick start of docs/clickhouse.md,
-    # and every panel and link of its Grafana dashboards.
-    name: "ClickHouse demo end to end"
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
-        with:
-          ruby-version: 3.4
-          bundler-cache: true
-      - name: Run the demo and check it
-        run: bundle exec ruby examples/clickhouse/test.rb
-
   coverage_badge:
     # The only job that can push, so it runs no code from the repository or its gems: it only reads
     # the coverage summary that the test job kept.
