@@ -25,7 +25,7 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
   raise, each lazy load of an association, the start of an N+1 query, is logged at `:warn` with where
   it happened, and counted by model and association. The queries each action sends to the database
   are recorded too, so the actions that send the most stand out across all of their requests. See
-  [Strict loading violations](#strict-loading-violations) and [Metrics](#metrics).
+  [Strict loading violations](#strict-loading-violations) and [Metrics](rails-metrics.html).
 * **Where each entry came from.** In development, each entry records the file, line, and method of
   the code behind it, such as `orders_controller.rb:12 OrdersController#create`. For Rails' own
   events, such as a query, a redirect, a render, or a job, that is the application code behind them,
@@ -36,7 +36,10 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
   stay searchable.
 * **Metrics without extra instrumentation.** Requests, queries, views, jobs, mailers, and the cache
   are measured under OpenTelemetry's names, whatever is logged, and sent once a metric appender, such
-  as OTLP, is added. See [Metrics](#metrics).
+  as OTLP, is added. See [Rails Metrics](rails-metrics.html).
+* **Dashboards in development.** One generator adds a local OpenTelemetry Collector, ClickHouse, and
+  Grafana, with dashboards for requests, the database, jobs, and the logs. See
+  [Rails Observability](rails-observability.html).
 * **No secrets in the logs.** The keys in `config.filter_parameters`, such as `password` and
   `token`, are redacted from every entry, not only from the request parameters. See
   [Redacting sensitive data](#redacting-sensitive-data).
@@ -48,11 +51,11 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
 
 > **New in v6:** [slow query logging](#slow-queries), [strict loading violations](#strict-loading-violations)
 > at `:warn` with where they happened, the queries each action sends to the database, and
-> [metrics](#metrics) under OpenTelemetry's names, recorded whatever is logged. Rails'
+> [metrics](rails-metrics.html) under OpenTelemetry's names, recorded whatever is logged. Rails'
 > `verbose_query_logs`, `verbose_enqueue_logs`, and `verbose_redirect_logs` record where each entry
 > came from at any level. `bin/rails generate rails_semantic_logger:observability` adds a local
 > OpenTelemetry Collector, ClickHouse, and Grafana with dashboards (see
-> [ClickHouse](clickhouse.html)). Upgrading? See [Upgrading to v6](#upgrading-to-v6), and run
+> [Rails Observability](rails-observability.html)). Upgrading? See [Upgrading to v6](rails-upgrading.html#upgrading-to-v6), and run
 > `bin/rails generate rails_semantic_logger:install` on Rails Semantic Logger 5.4 first, to convert
 > the application off the options removed in v6.
 
@@ -61,8 +64,12 @@ top to bottom: each section builds on the previous one. For the underlying loggi
 methods, tags, metrics, and so on) see the [Programmer's Guide](api.html), and for the full catalog
 of log destinations see [Appenders](appenders.html).
 
+The other Rails pages build on this one: [Rails Observability](rails-observability.html) shows the
+logs and metrics on dashboards, [Rails Metrics](rails-metrics.html) lists every metric, and
+[Upgrading Rails](rails-upgrading.html) covers each version's changes.
+
 > **Upgrading from v4?** The way appenders (log destinations) are configured changed in v5. Jump to
-> [Migrating from v4 to v5](#migrating-from-v4-to-v5), then come back here.
+> [Migrating from v4 to v5](rails-upgrading.html#migrating-from-v4-to-v5), then come back here.
 
 ### Requirements
 
@@ -173,7 +180,7 @@ Semantic Logger default of plain text.
 > `rails console`. The block becomes the single source of truth for every destination. So declare
 > what you want: `add` for an always-on destination (such as the file log), `add_server` for screen
 > output while serving, and `add_console` for the Rails console. The
-> [install generator](#the-deprecated-appender-options-are-removed) writes the block that
+> [install generator](rails-upgrading.html#the-deprecated-appender-options-are-removed) writes the block that
 > reproduces the automatic appenders, for you to change.
 
 ### Step 1: a single log file
@@ -537,7 +544,7 @@ With `config.active_record.action_on_strict_loading_violation = :log`, Active Re
 load of an association that is marked for strict loading, such as an N+1 query, instead of raising.
 Rails Semantic Logger logs each violation at `:warn`, where Rails logs it at `:debug`, with where it
 happened, so that it is seen in production, and counts it as
-`rails.active_record.strict_loading_violations` (see [Metrics](#metrics)).
+`rails.active_record.strict_loading_violations` (see [Metrics](rails-metrics.html)).
 
 ### Re-enable Started, Processing, and Rendered messages
 
@@ -895,7 +902,7 @@ seconds, named after the OpenTelemetry conventions:
 
 A job enqueued by a host whose clock is ahead records a queue duration of zero, and a job without an
 `enqueued_at` records none. `config.rails_semantic_logger.metrics = false` turns them off, with the
-other [Rails metrics](#metrics).
+other [Rails metrics](rails-metrics.html).
 
 #### Sidekiq job logging context
 
@@ -994,162 +1001,9 @@ CustomControllerBase.include(SemanticLogger::Loggable)
 ## Metrics
 
 Rails Semantic Logger records metrics for requests, database queries, jobs, views, mailers, and the
-cache, whatever is logged. They are named after the
-[OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) where one
-exists, so dashboards built for those conventions work unchanged, and under the system that owns
-the event otherwise. Each duration histogram is in seconds, and
-`rails.action_controller.process_action.queries` counts queries.
-
-Nothing is sent until a [metric appender](metrics.html) is added, such as OTLP to a local
-OpenTelemetry Collector; until then a metric costs about 40 ns:
-
-~~~ruby
-config.rails_semantic_logger.appenders do |appenders|
-  appenders.add(file_name: "log/#{Rails.env}.log")
-  appenders.add(metric: :otlp)
-end
-~~~
-
-To record none of them, Sidekiq's included, set this in `config/application.rb` or
-`config/environments/*.rb`:
-
-~~~ruby
-config.rails_semantic_logger.metrics = false
-~~~
-
-| Metric | Kind | What it measures | Dimensions |
-|--------|------|------------------|------------|
-| `http.server.request.duration` | histogram | Each request, from the first middleware until its body is closed | `http.request.method`, `url.scheme`, `http.route` (`/articles/:id`), `http.response.status_code`, `error.type` |
-| `rack.request.queue.duration` | histogram | How long each request waited between the proxy and the application; see [Request queue time](#request-queue-time) | |
-| `rails.action_controller.process_action.duration` | histogram | The controller action, without the middleware | `code.function.name` (`ArticlesController#show`), `http.response.status_code`, `error.type` |
-| `rails.action_controller.redirects` | counter | Redirects | `code.function.name`, `http.response.status_code` |
-| `rails.action_controller.halted_callbacks` | counter | Filter chains halted by a callback | `rails.action_controller.filter` |
-| `rails.action_controller.rescued_exceptions` | counter | Exceptions handled by `rescue_from` (Rails 8.1+) | `error.type` |
-| `rails.action_controller.unsafe_redirects` | counter | Open and path relative redirects reported with `:notify` (Rails 8.1+) | `rails.action_controller.redirect.kind` |
-| `rails.action_controller.csrf_events` | counter | CSRF checks that failed or fell back (Rails 8.2+) | `rails.action_controller.csrf.reason` |
-| `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` | histogram | Sending files and data, and fragment caching | `rails.cache.operation.name` (fragment cache) |
-| `rails.action_view.render.duration` | histogram | Each template, partial, layout, and collection rendered | `rails.action_view.render.kind`, `rails.action_view.template` (`articles/show.html.erb`) |
-| `rails.action_controller.process_action.queries` | histogram | The queries an action sent to the database before it returned: all but schema and transaction statements, and those served from the query cache. A high count points to an N+1 query | `code.function.name` |
-| `db.client.operation.duration` | histogram | Each query sent to the database (not cached, schema, or explain queries) | `db.system.name`, `db.namespace`, `db.query.summary` (`Article Load`), `error.type` |
-| `db.client.connection.count` | up-down counter | The open connections of each pool. A dead connection, which a thread checked out and never returned before it ended, is `used` until Rails reclaims it | `db.client.connection.pool.name` (`primary`), `db.client.connection.state` (`used` or `idle`) |
-| `db.client.connection.limit` | up-down counter | The most connections each pool allows. None for a pool without a limit (Rails 8.1+) | `db.client.connection.pool.name` |
-| `db.client.connection.pending_requests` | up-down counter | The threads waiting for a connection from each pool | `db.client.connection.pool.name` |
-| `rails.active_record.strict_loading_violations` | counter | Strict loading violations, with `action_on_strict_loading_violation = :log` | `rails.active_record.model` (`Article`), `rails.active_record.association` (`comments`) |
-| `messaging.client.sent.messages` | counter | Attempts to enqueue a job, including those that failed; see [Jobs enqueued](#jobs-enqueued) | `messaging.system.name` (`active_job`), `messaging.destination.name` (the queue), `active_job.job.class`, `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `error.type` |
-| `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `active_job.job.class` |
-| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job` or `sidekiq`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `active_job.job.class` or `sidekiq.job.class`, by the system, `error.type` |
-| `active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class` |
-| `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, and for the first three `error.type` |
-| `active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, `active_job.step.name`, `active_job.step.interrupted`, `error.type` |
-| `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
-| `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
-| `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
-
-Sidekiq's own metrics are described in [Sidekiq metrics](#sidekiq-metrics). A job that Active Job
-runs on Sidekiq is recorded by both, under `messaging.system.name` `active_job` and `sidekiq`: sum
-one system or the other, never both.
-
-`error.type` is set only when the operation did not complete as usual. It is the exception's class, or
-for a request without one, the status code of a 5xx response. These are its other values:
-
-- `failed` and `partial`, when `perform_all_later` enqueued none or only some of its jobs, without
-  raising. A job that it did not enqueue is also counted as `failed` when nothing says why.
-- `aborted`, when a callback halted a job. A job halted as it was enqueued is timed, with `aborted`,
-  but not counted as sent.
-- `enqueue_error`, when Solid Queue could not enqueue a recurring task.
-- `_OTHER`, when the exception's class has no name.
-
-Every dimension has a small, fixed set of values, so no id, path, or
-SQL text becomes a series, as long as the application's own names keep to that too (see
-[Query summaries](#query-summaries)).
-
-### Request queue time
-
-`rack.request.queue.duration` shows when requests wait for a free thread before they reach Rails. It
-needs the proxy to send when it received each request, in an `X-Request-Start` header, or else an
-`X-Queue-Start` one. With NGINX:
-
-~~~
-proxy_set_header X-Request-Start "t=${msec}";
-proxy_set_header X-Queue-Start "";
-~~~
-
-With HAProxy, use `date(0,ms)`, as the microseconds of `%[date()]%[date_us()]` have no leading zeros,
-so the time could be misread:
-
-~~~
-http-request set-header X-Request-Start t=%[date(0,ms)]
-http-request del-header X-Queue-Start
-~~~
-
-The time is the seconds, milliseconds, or microseconds since the epoch, with or without `t=` before
-it. Without a header nothing is recorded, nor for a time that is invalid, in the future, or over an
-hour old. If the proxy's clock is ahead of the application's, the shortest waits look like times in the
-future and are left out, so keep the clocks synchronized. The time that Puma waited for a slow client
-to send the request body is left out of the wait.
-
-Have the proxy set or remove both headers, as above: a client can send them too, and would otherwise
-choose the wait that is recorded.
-
-### Query summaries
-
-`db.query.summary` is the name that Rails gives a query: `TRANSACTION`, or a model and an operation,
-such as `Article Load` or `Admin::User Update All`. It is never parsed from the SQL. A query with any
-other name has no summary, as an application can choose that name, which could change with each query
-or hold sensitive data:
-
-~~~ruby
-# "Article Load"
-Article.where(published: true).to_a
-
-# No summary
-Article.with_connection do |connection|
-  connection.select_all(sql, "Report for #{customer.email}")
-end
-~~~
-
-Only the shape of the name is checked, so do not put a value that changes in a name of that shape,
-such as `"Tenant#{id} Load"`. Rails names some of its own queries `SQL`, so they have no summary: before
-Rails 8.1, the one that loads the records of `eager_load`, and on any version, the one that first finds
-their ids, as when there is also a limit on a collection association.
-
-### Connection pools
-
-Each process reports its own pools each time the metrics are collected, without checking out a
-connection. `db.client.connection.pool.name` is the name of the database configuration in
-`config/database.yml`, and pools of the same name are added together.
-
-Alert when `db.client.connection.pending_requests` stays above zero, or when the `used` connections
-are close to the `limit`, for each process and pool. That needs a destination that keeps the
-dimensions, and tells the processes apart, as `:otlp` does by their `service.instance.id`, unless they
-share one that was set:
-
-- `:statsd` and `:new_relic` have no dimensions, so `db.client.connection.count` is the total of the
-  used and idle connections of every pool. The total `limit` leaves out the pools without a limit, so
-  do not compare the two when there are any.
-- With `:statsd` and `:signalfx`, the processes of a host send the same gauges, so their values cannot
-  be told apart. With `:statsd`, the last one to send replaces the others, which can hide a pool whose
-  threads are waiting.
-
-### Jobs enqueued
-
-`messaging.client.sent.messages` counts every attempt to enqueue a job. One that failed has an
-`error.type`, and one that succeeded has none, so count the jobs enqueued as those without it.
-
-- A job that a callback halted or skipped is not counted, as it was never sent. One whose callback
-  raised before it was sent is counted as failed, as Rails does not tell that apart from a failure to
-  send it. One whose callback raised after it was sent is counted as sent.
-- Before Rails 8.1, a job deferred until its transaction commits (`enqueue_after_transaction_commit`)
-  is counted as sent when it is deferred, even if the transaction rolls back. A skipped job that failed
-  to be enqueued before is counted as failed, as it keeps that error.
-- With `perform_all_later`, every job that Rails tries to enqueue is counted, as sent or failed. From
-  Rails 8.1, the jobs deferred until their transaction commits are counted only then, and not at all
-  if it rolls back. A failed job has the class of its
-  own `enqueue_error`, else of the exception raised, else `failed`. When it raises, every job not
-  marked as enqueued is counted as failed, which can include jobs that the adapter had yet to try, or
-  had sent without marking them.
-- Some adapters, such as Sidekiq's, say only how many jobs they enqueued. When only some were, both the
-  sent and the failed ones have the queue and job class only if all the jobs share them.
+cache, whatever is logged, under OpenTelemetry's names. They are sent once a metric appender is
+added. See [Rails Metrics](rails-metrics.html) for every metric and its dimensions, and
+[Rails Observability](rails-observability.html) to see them on dashboards in development.
 
 ---
 
@@ -1213,7 +1067,7 @@ they initialize, it also replaces the loggers of these libraries when present:
 - Solid Queue (unless `replace_solid_queue_logger = false`)
 
 Each of these loggers is the one through which its component or library logs. The
-[metrics](#metrics) of Active Record, Action Controller, Action View, Action Mailer, Active Job, the
+[metrics](rails-metrics.html) of Active Record, Action Controller, Action View, Action Mailer, Active Job, the
 cache store, Sidekiq, and Solid Queue are recorded through it too. Action Controller logs each
 controller's entries through that controller's own logger, named after it, such as
 `ArticlesController`, and only its metrics through `ActionController::Base`'s.
@@ -1258,468 +1112,7 @@ record no Rails metrics, set `config.rails_semantic_logger.metrics = false`.
 
 ---
 
-## Upgrading to v6
+## Upgrading
 
-v6 requires Semantic Logger v6; see [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6)
-for the changes there. For a Rails application the largest change is the metrics: renamed after the
-OpenTelemetry conventions, and recorded apart from the logs.
-
-### The deprecated appender options are removed
-
-`config.rails_semantic_logger.format`, `ap_options`, `filter`, `console_logger`, and
-`add_file_appender` have warned since v5 and are gone: setting one raises `NoMethodError`, which names
-the `rails_semantic_logger:install` generator that converts them. Declare the destinations in the
-[appenders block](#configuring-where-logs-go-the-appenders-block) instead:
-
-| Removed option | Instead |
-|----------------|---------|
-| `config.rails_semantic_logger.format = :json` | `appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: :json)` |
-| `config.rails_semantic_logger.ap_options = {multiline: true}` | `formatter: {color: {ap: {multiline: true}}}` on the appender |
-| `config.rails_semantic_logger.filter = /MyClass/` | `filter: /MyClass/` on the appender |
-| `config.rails_semantic_logger.console_logger = false` | Declare your appenders, without an `add_console` one |
-| `config.rails_semantic_logger.add_file_appender = false` | Declare your appenders: declaring any replaces the default file appender |
-
-Without an appenders block nothing changes: Rails Semantic Logger writes `log/<environment>.log` in
-color (plain text when `config.colorize_logging` is `false`), and to the screen under `rails server`,
-Sidekiq, and `rails console`.
-
-`bin/rails generate rails_semantic_logger:install`, added in Rails Semantic Logger 5.4, converts an
-existing application. Run it on 5.4 before you upgrade, where the options it converts still work, so
-that you can check the logs of the converted application first. The default lines of the block that
-5.4 writes work unchanged in v6, except that the log file is `config.paths["log"].first`: if the path
-of `config.root` contains a `%`, change that to `RailsSemanticLogger.default_log_file_name(config)`
-once you are on v6. The generator copies the arguments of your own
-`config.semantic_logger.add_appender` calls into the block as they are, and v6 refuses some of them,
-which stops the boot. Change those as for any other appender, see
-[Options that now raise `ArgumentError`](upgrading.html#options-that-now-raise-argumenterror),
-[Options given with an appender instance raise `ArgumentError`](upgrading.html#options-given-with-an-appender-instance-raise-argumenterror),
-and the appenders removed in [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6).
-You can also run the generator after you upgrade. In v6:
-
-* It removes the Rails logger settings that Rails Semantic Logger replaces: `config.logger`,
-  `config.log_formatter`, and a `RAILS_LOG_TO_STDOUT` block that only sets the Rails logger. It keeps
-  `config.log_level` and `config.log_tags`, which are used.
-* In each environment file that declares no appenders, unless `config/application.rb` declares them,
-  it writes an appenders block with today's defaults, the log file at
-  `RailsSemanticLogger.default_log_file_name(config)`: `config.paths["log"].first`, with each `%` of
-  `config.root` doubled, so that an application under a directory such as `my%20app` boots and logs
-  to that file, since Semantic Logger reads a `%` in a file name as a format directive. A directive
-  in the log path itself, such as `config.paths["log"] = "log/app-%p.log"`, still expands.
-  The deployed environments also get commented-out alternatives: JSON on standard out for a
-  container, or text on standard out with the logs and metrics over OTLP to a Collector. Since
-  declarations from every file add up, it writes no environment blocks at all when `config/application.rb` declares appenders.
-* It applies the removed options to the lines of that block: `format`, `ap_options`, and `filter` to
-  the default file appender, and `add_file_appender = false` or `console_logger = false` comment out
-  the default lines they turned off. Top-level `config.semantic_logger.add_appender(...)` calls become
-  `appenders.add(...)` lines. A converted appender that writes to standard out or standard error
-  comments out the default screen lines, so that nothing is written twice.
-* Where appenders are already declared, it removes the removed options and reports them, for you to
-  carry into your block.
-* It leaves settings inside a condition, such as an `if ENV["RAILS_LOG_TO_STDOUT"].present?` block
-  that sets `add_file_appender`, in place, and reports them, for you to move into the appenders block.
-
-If you set `add_file_appender = false` or `console_logger = false`, do not just delete the line:
-that brings back `log/<environment>.log`, or the screen output, which `console_logger` also turned off
-under `rails server` and Sidekiq. Move every appender into the appenders block instead, including
-those added with `config.semantic_logger.add_appender`. Declaring any appender there turns off the
-default file appender and the default screen appenders:
-
-~~~ruby
-# v5
-config.rails_semantic_logger.add_file_appender = false
-config.rails_semantic_logger.console_logger    = false
-config.semantic_logger.add_appender(io: $stdout, formatter: :json)
-
-# v6
-config.rails_semantic_logger.appenders do |appenders|
-  appenders.add(io: $stdout, formatter: :json)
-end
-~~~
-
-The default file appender no longer changes the formatter of the file and IO appenders that an
-application adds itself with `config.semantic_logger.add_appender`: each keeps the formatter it was
-given.
-
-`Rails.application.deprecators[:rails_semantic_logger]` is still registered, so configuration that
-silences it keeps working.
-
-### The metrics are renamed, and recorded apart from the logs
-
-The metrics take OpenTelemetry names where a convention exists, gain dimensions, and are recorded
-whatever is logged, so the log entries no longer carry a `metric`. Update any dashboard or alert
-that reads the old names; see [Metrics](#metrics) for the new ones:
-
-| v5 | v6 |
-|----|----|
-| `rails.controller.process_action` | `http.server.request.duration` for the whole request, and `rails.action_controller.process_action.duration` for the action |
-| `rails.controller.redirect_to`, `halted_callback`, `rescue_from_callback`, `open_redirect`, `unsafe_redirect`, `csrf_*` | `rails.action_controller.redirects`, `halted_callbacks`, `rescued_exceptions`, `unsafe_redirects`, `csrf_events` |
-| `rails.controller.send_file`, `send_data`, and the fragment cache events | `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` |
-| `rails.view.render.template`, `partial`, `layout`, `collection` | `rails.action_view.render.duration`, by `rails.action_view.render.kind` |
-| none | `rack.request.queue.duration`, `db.client.operation.duration`, `db.client.connection.count`, `limit`, `pending_requests`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, and `rails.active_record.strict_loading_violations` |
-| `rails.job.enqueue`, `enqueue_at`, `enqueue_all` | `messaging.client.sent.messages` and `messaging.client.operation.duration` |
-| `rails.job.perform`, `perform_start` | `messaging.process.duration` and `active_job.queue.duration` |
-| `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
-| `rails.mailer.deliver` | `rails.action_mailer.delivery.duration` |
-| `rails.solid_queue.<event>` | `solid_queue.operation.duration`, by `solid_queue.operation.name` |
-| `sidekiq.queue.latency`, the `metric_amount` of the `Start #perform` entry, in milliseconds | `sidekiq.queue.duration`, a histogram in seconds |
-| `sidekiq.job.perform`, the `duration` of the `Completed #perform` entry | `messaging.process.duration`, a histogram in seconds |
-
-v5 recorded a metric only with an entry logged at `:info` or above, so it recorded no render metric
-by default; v6 records every render, query, and job. Turning off the Sidekiq perform messages with
-`perform_messages = false` or `skip_default_job_logging` no longer turns off its metrics; set
-`config.rails_semantic_logger.metrics = false` for that.
-
-### Log output changes
-
-* `config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and
-  `config.action_dispatch.verbose_redirect_logs` record each entry's call site instead of a `source`
-  in its payload: the text formatters write it after the thread, such as `user.rb:12 User.recent`,
-  the `:json` formatter as `file`, `line`, and `method`, where `file` is the full path rather than
-  one relative to `Rails.root`, and the OpenTelemetry formatter as `code.file.path`,
-  `code.line.number`, and `code.function.name`. Update any query or alert that reads `source`. They
-  record it at any level, even with `call_site_level = nil`.
-* A strict loading violation is logged at `:warn` instead of `:debug`.
-* A query no longer carries a backtrace of its own while the deprecated `backtrace_level` is set:
-  its call site says where it ran. Without one, as outside development while `verbose_query_logs`
-  is off, or for a query that no application code ran, as in a migration, the entry keeps the
-  backtrace that Semantic Logger captures, which starts in Active Support, and names no file and
-  line. Outside development, set `config.semantic_logger.call_site_level = :debug`, or turn on
-  `verbose_query_logs`, to record where each query ran.
-* Development records the call site of every entry whatever `call_site_level` was before the
-  application's configuration is read. Set it in `config/application.rb`,
-  `config/environments/development.rb`, or an initializer.
-
-### `add_server` and `add_console` give only a stream or a file the color formatter
-
-A metric appender, which refuses a formatter in Semantic Logger v6, an appender instance, a logger
-(`logger:`), and an appender named by a Symbol (such as `appender: :syslog`) keep their own default
-formatter, so the last two no longer write colored text.
-
-### Backtraces with no application frames are shortened
-
-An exception with none of your application's frames, such as an
-`ActionController::InvalidAuthenticityToken` raised by Rails' own callbacks, now logs the framework's
-frames shortened by `Rails.backtrace_cleaner`, as in Rails' own log, such as
-`actionpack (8.1.4) lib/...`, rather than every frame with its absolute path. See
-[Cleaning exception backtraces](#cleaning-exception-backtraces).
-
-`SemanticLogger.backtrace_cleaner` is now a `RailsSemanticLogger::BacktraceCleaner` that wraps
-`Rails.backtrace_cleaner`, and has only `#clean`. Add silencers and filters to
-`Rails.backtrace_cleaner`, as `config/initializers/backtrace_silencers.rb` does: a call such as
-`SemanticLogger.backtrace_cleaner.add_silencer { ... }` now raises `NoMethodError`.
-
-### Other log output changes
-
-Each of these makes the text log match Rails' own. Update a log search or alert that matches the old
-text.
-
-* Active Job: a job is performed `from` its queue, as in
-  `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms`, where it said `to`, and the
-  `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming` and step messages no longer
-  name the queue.
-* Active Job's `arguments` and Action Mailer's `args` are JSON on one line, such as `[7]`, rather than
-  pretty-printed across several lines. Active Job's `scheduled_at` is to the nanosecond, as Active Job
-  serializes it.
-* Action Mailer: a field that the event does not have, such as the `subject` of the
-  `processed outbound mail` entry, is left out rather than logged as `nil`.
-* Action Controller: the fragment cache entries name the expanded key, such as
-  `Read fragment views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
-  entry of an action that raised no longer has `exception_object` in its payload: the exception is
-  logged on its own entry when `ActionDispatch::DebugExceptions` renders it.
-
----
-
-## Upgrading to v5.4
-
-v5.4 needs no configuration changes.
-
-### The install generator moves an application off the deprecated options
-
-The install generator replaces the deprecated appender options, which
-[v6 removes](#the-deprecated-appender-options-are-removed), and the Rails logger settings that Rails
-Semantic Logger ignores, with an explicit appenders block in each environment. This is what it does
-in v5.4; see [Upgrading to v6](#the-deprecated-appender-options-are-removed) for what it does in v6.
-The deprecation warnings of those options now name the generator, and are not emitted while
-`rails generate` runs, since it loads the application's configuration.
-
-    bin/rails generate rails_semantic_logger:install
-
-In `config/application.rb` and each `config/environments/*.rb`, the generator:
-
-* Removes the logger settings that Rails Semantic Logger replaces or ignores, when set without a
-  condition: `config.logger`, `config.log_formatter`, the `if ENV["RAILS_LOG_TO_STDOUT"].present?`
-  block of Rails 6 and 7.0 when it holds only logger settings, and commented-out examples of another
-  logger, such as `Syslog::Logger`. One with a condition, or a `RAILS_LOG_TO_STDOUT` block that does
-  more, is left for you to move.
-* Writes an explicit [appenders block](#configuring-where-logs-go-the-appenders-block) at the top of
-  each environment's settings, listing the appenders that Rails Semantic Logger was already
-  creating, so that nothing changes until you edit them.
-* Carries the deprecated options (`format`, `ap_options`,
-  `filter`, `add_file_appender`, `console_logger`) and the appenders added with
-  `config.semantic_logger.add_appender` into that block, and removes them.
-
-For a production application that set `config.rails_semantic_logger.format = :json`, it writes:
-
-~~~ruby
-# config/environments/production.rb
-Rails.application.configure do
-  # Where the logs go. Rails Semantic Logger creates exactly the appenders listed here, so change this
-  # block to send them elsewhere. ...
-  config.rails_semantic_logger.appenders do |appenders|
-    appenders.add(file_name: config.paths["log"].first, formatter: :json)
-    appenders.add_server(io: $stdout, formatter: :color)
-    appenders.add_console(io: $stderr, formatter: :color)
-
-    # Or, in a container (Docker, Kubernetes), replace the lines above with JSON on stdout, one line
-    # per entry, and no log file:
-    #   appenders.add(io: $stdout, formatter: :json)
-  end
-
-  # ...
-end
-~~~
-
-`config.paths["log"].first` is the file Rails Semantic Logger wrote to by default,
-`log/production.log` under the application's root. Since the block now lists every destination,
-change it there: see [Common recipes](#common-recipes).
-
-The generator writes no block where it cannot keep the same logging, and says why for each
-environment and each setting it left in place:
-
-* An environment that already declares its appenders gets no block, nor does any environment when
-  `config/application.rb` declares them. Their ignored logger settings are still removed.
-* An environment that loads another one, such as a `staging.rb` that starts with
-  `require_relative "production"`, gets no block of its own: it gets the other one's.
-* An environment is left unchanged when a block would override a setting that has to stay where it
-  is: a deprecated option or a screen appender inside a condition (`... if ENV["JSON"]`), an option
-  set to a computed value, a conditional or computed `config.colorize_logging`, or
-  `config.paths["log"]` set in that file. So is an environment that another one loads when the
-  loading file sets any deprecated appender option, adds an appender that writes to the screen,
-  declares its own appenders, sets `config.colorize_logging`, or sets `config.paths["log"]`, since
-  the block would apply to it too. Move such a setting into the block by hand, then run the
-  generator again.
-* An environment is also left unchanged when its block would declare no appender at all (both
-  `add_file_appender` and `console_logger` false, and no appender added), which would bring back
-  the default appenders, or when its file has no `.configure do` block
-  (`Rails.application.configure` or `MyApp::Application.configure`).
-* When any environment is left unchanged, or declares its own appenders, the deprecated options and
-  appenders of `config/application.rb` stay where they are, since they apply to that environment
-  too. Its deprecated options then keep every environment from taking a block.
-* An appender whose arguments read a local variable, call a method of the file, or read `config`
-  stays in place, since the block goes at the top of the settings, where they may not exist yet.
-  When it writes to standard out or standard error, its environment is left unchanged, since the
-  block's screen appenders would repeat its output.
-
-One change to expect: before, the default log file gave its formatter to every file and IO
-appender (standard out, standard error) that the application added with
-`config.semantic_logger.add_appender`. Listed in the block, such an appender keeps the formatter it
-was given, or the default text formatter when it was given none.
-
-Read the changes with `git diff` before you commit them. `bin/rails destroy rails_semantic_logger:install`
-does nothing, since the generator cannot put back what it removed.
-
-### A declared log file has its directory created
-
-A log file declared in `config.rails_semantic_logger.appenders`, such as
-`appenders.add(file_name: "log/json/production.log")`, has its directory created, as the default
-log file always had. Before, an `add` log file could not be opened, and Rails Semantic Logger fell
-back to logging to standard error at the `:warn` level (see
-[A log file that cannot be opened now fails at boot](#a-log-file-that-cannot-be-opened-now-fails-at-boot)),
-and an `add_server` or `add_console` one raised.
-
-## Upgrading to v5.3
-
-v5.3 requires Semantic Logger v5.3; see [Upgrading to Semantic Logger v5.3](upgrading.html#upgrading-to-semantic-logger-v53)
-for the changes there. It needs no configuration changes, but several log entries change. Review
-these before you upgrade if a log query, dashboard, or alert depends on them.
-
-### Exception backtraces are cleaned
-
-The backtraces of logged exceptions are now cleaned with `Rails.backtrace_cleaner`, as in Rails' own
-log: only your application's frames are written, relative to `Rails.root`. Error services, such as
-Sentry, still receive the full backtrace. To log full backtraces again, set the `BACKTRACE`
-environment variable, or turn cleaning off in `config/application.rb`:
-
-~~~ruby
-config.semantic_logger.backtrace_cleaner = nil
-~~~
-
-A request for a missing route, and the other exceptions in
-`ActionDispatch::ExceptionWrapper.silent_exceptions`, is now logged on one line, without the exception
-itself, when none of its frames is your application's. Semantic Logger's own error service appenders,
-such as `sentry_ruby`, therefore receive a message for it rather than an exception. See
-[Cleaning exception backtraces](#cleaning-exception-backtraces).
-
-### `config.filter_parameters` are redacted from every entry
-
-The keys in `config.filter_parameters` are now redacted from the payload, named tags, and context of
-every log entry, not only from the request parameters. A filter matches any key that contains it, so
-Rails' default filters also redact keys such as `email`, `max_tokens`, `cache_key`, and
-`api_key_id`. Rails' defaults do not match the `Authorization` or `Cookie` headers, so consider adding
-them. To turn redaction off:
-
-~~~ruby
-config.rails_semantic_logger.redact_filter_parameters = false
-~~~
-
-See [Redacting sensitive data](#redacting-sensitive-data).
-
-### Call sites are recorded in development
-
-In development, each entry now records the file, line, and method of the code behind it. The text
-formatters write it after the thread name, and the `:json` formatter as `file`, `line`, and `method`.
-In the Rails console it replaces capturing a backtrace for every entry. To turn it off:
-
-~~~ruby
-config.semantic_logger.call_site_level = nil
-~~~
-
-See [Source file name, line number, and method](#source-file-name-line-number-and-method).
-
-### Other log output changes
-
-* Active Record: SQL bind values that have no column name are keyed by position (`$1`, `$2`, ...),
-  as in Rails 8.2's own log, instead of all under a `nil` key. Update anything that matches
-  `payload.binds.nil`.
-* Active Job: the message of an enqueue that failed now closes its parentheses:
-  `Failed enqueuing MyJob (Job ID: 1a2b) to Sidekiq(default): RuntimeError (boom)`.
-* Action Controller: the `source` of a `Redirected to` entry, written when
-  `ActionDispatch.verbose_redirect_logs` is on, is now relative to `Rails.root` instead of an absolute
-  path.
-* `config.active_record.verbose_query_logs` and `config.active_job.verbose_enqueue_logs`, which new
-  Rails applications turn on in development, are now honored: query and enqueue entries gain a
-  `source` in their payload.
-* Rails 8.1+: open redirects and path relative redirects reported with `:notify` are now logged at
-  `:warn`. On Rails 8.2, CSRF failures are logged at `:warn` again.
-
-See the [CHANGELOG](https://github.com/reidmorrison/rails_semantic_logger/blob/main/CHANGELOG.md)
-for the full list, including Rails 8.2 support.
-
----
-
-## Upgrading to v5.1
-
-v5.1 requires Semantic Logger v5.1 and needs no configuration changes. Two behaviors differ.
-
-### A log file that cannot be opened now fails at boot
-
-Semantic Logger v5.1 opens the file appender's log file when the appender is created, rather than on
-the first write. A missing directory, a bad path, or insufficient permissions therefore raises
-during boot, where Rails Semantic Logger catches it and falls back to logging to standard error at
-the `:warn` level, with a message explaining the problem.
-
-Previously that failure surfaced asynchronously on the appender thread after the application had
-already booted, so the fallback never ran and the app kept running against an appender that silently
-dropped every message. If you have been running with an unwritable log path without noticing, this
-release is when you will find out.
-
-As a side effect, the log file is created as soon as the appender is added, even if nothing has been
-logged yet. This matches the standard Ruby and Rails loggers.
-
-### Sidekiq v4, v5, and v6 are no longer supported
-
-Sidekiq v7 and v8 are supported and tested. The patches for older versions have been removed, along
-with the pre-7.1.6 error handler branches. Sidekiq v7 and v8 both predate this gem's Rails 7.2 and
-Ruby 3.2 minimums, so upgrading Sidekiq is the path forward.
-
-On Sidekiq 8 two of its own settings are now honored: `logged_job_attributes` adds job attributes to
-the logging context, and `skip_default_job_logging` suppresses the `Start #perform` /
-`Completed #perform` messages (an alternative to
-`RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = false`). See
-[Sidekiq](#sidekiq) for the logging configuration.
-
----
-
-## Migrating from v4 to v5
-
-### Ruby and Rails minimums
-
-v5 requires Ruby 3.2+ and Rails 7.2+. It also depends on Semantic Logger v5; review the
-[Semantic Logger upgrade notes](upgrading.html) for changes there (the most relevant for Rails apps
-is that appenders are now reopened automatically after fork, so you can remove manual reopen hooks).
-
-### Appender configuration is the main change
-
-In v4 the log file, its format, and any extra destinations were configured through several separate
-options (`format`, `add_file_appender`, `ap_options`, `filter`, `console_logger`) plus direct
-`config.semantic_logger.add_appender(...)` calls. In v5 all of that lives in one place, the
-[appenders block](#configuring-where-logs-go-the-appenders-block).
-
-These v4 options still work in v5 but emit a deprecation warning, and were **removed in v6**.
-Migrate them as follows:
-
-| v4 | v5 |
-|----|----|
-| `config.rails_semantic_logger.format = :json` | `appenders.add(file_name: "log/#{Rails.env}.log", formatter: :json)` |
-| `config.rails_semantic_logger.add_file_appender = false` then `config.semantic_logger.add_appender(...)` | Declare your destinations with `appenders.add(...)` (declaring any appender already replaces the default file appender) |
-| `config.rails_semantic_logger.ap_options = {multiline: false}` | `appenders.add(..., formatter: {color: {ap: {multiline: false}}})` |
-| `config.rails_semantic_logger.filter = /MyClass/` | `appenders.add(..., filter: /MyClass/)` |
-| `config.rails_semantic_logger.console_logger = false` | Omit `add_console` (declare a console appender only if you want one) |
-
-A v4 Heroku / standard-out configuration like:
-
-~~~ruby
-# v4
-if ENV["RAILS_LOG_TO_STDOUT"].present?
-  $stdout.sync = true
-  config.rails_semantic_logger.add_file_appender = false
-  config.semantic_logger.add_appender(io: $stdout, formatter: config.rails_semantic_logger.format)
-end
-~~~
-
-becomes, in v5 and v6:
-
-~~~ruby
-# v5 and v6
-if ENV["RAILS_LOG_TO_STDOUT"].present?
-  config.rails_semantic_logger.appenders do |appenders|
-    appenders.add(io: $stdout, formatter: :json)
-  end
-end
-~~~
-
-In v6 `add_file_appender` raises `NoMethodError`. The `rails_semantic_logger:install` generator (see
-[Upgrading to v6](#upgrading-to-v6)) leaves such a block in place and reports it: replace it by hand
-with the one above.
-
-### Server standard-out behavior
-
-In v4, running `rails server` always added a standard-out logger, which you suppressed with
-`bin/rails s --daemon` or Puma's `--quiet`. In v5 this is the job of `add_server`: when you use the
-appenders block, declare an `add_server` appender to log to the screen while serving, or omit it to
-stay silent. If you do not use the appenders block at all, the v4 behavior is preserved.
-
----
-
-## Migrating from earlier versions
-
-These notes apply to upgrades between older releases and are retained for reference.
-
-### v4.16: Sidekiq metrics support
-
-Rails Semantic Logger added support for Sidekiq metrics, available when the JSON logging format is
-used:
-
-* `sidekiq.job.perform` &mdash; the duration of each Sidekiq job; `duration` contains the time in
-  milliseconds that the job took to run.
-* `sidekiq.queue.latency` &mdash; the time between when a Sidekiq job was enqueued and when it was
-  started; `metric_amount` contains the time in milliseconds that the job was waiting in the queue.
-
-### v4.15 and v4.16: Sidekiq support
-
-Rails Semantic Logger introduced direct support for Sidekiq v4, v5, v6, and v7. Remove any previous
-custom patches or configurations used to make Sidekiq work with Semantic Logger. To see the complete
-list of patches and to contribute your own, see
-[Sidekiq Patches](https://github.com/reidmorrison/rails_semantic_logger/blob/v5.0.0/lib/rails_semantic_logger/extensions/sidekiq/sidekiq.rb).
-Support for Sidekiq v4, v5, and v6 ended after Rails Semantic Logger v5.0; Sidekiq v7 and v8 are
-supported and tested.
-
-### v4.4
-
-With some forking frameworks it was necessary to call `reopen` after the fork. As of v4.4 the
-workaround for Ruby 2.5 crashes is no longer needed. Remove the following line if it is called
-anywhere:
-
-~~~ruby
-SemanticLogger::Processor.instance.instance_variable_set(:@queue, Queue.new)
-~~~
+Upgrading from an earlier version of Rails Semantic Logger, such as v5 to v6, or from v4? See
+[Upgrading Rails](rails-upgrading.html).

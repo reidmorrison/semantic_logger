@@ -940,8 +940,6 @@ and without `async: true`, it is the thread that writes to every appender, so th
 wait too; with `SemanticLogger.sync!`, that is the thread that logged, and every other thread that
 logs waits for it. The entries still not indexed are discarded, and reported to the internal logger.
 
-For an end-to-end walkthrough with Kibana, see [Centralized Logging](operations.html#centralized-logging).
-
 ### OpenSearch
 
 Forward all log entries to OpenSearch, for example AWS OpenSearch (requires the `opensearch-ruby`

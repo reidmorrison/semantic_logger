@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 40 920 140" width="920" height="140" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="title">The observability stack</title>
+  <desc id="desc">The application, through Semantic Logger, sends its logs and metrics over OTLP/HTTP to the OpenTelemetry Collector, which writes them to ClickHouse. Grafana reads them from ClickHouse to show dashboards and search the logs.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="40" width="920" height="140" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+
+  <!-- Application -->
+  <rect x="20" y="60" width="170" height="100" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <text x="105" y="98" text-anchor="middle" font-size="16" font-weight="600" fill="#0f172a">Your application</text>
+  <text x="105" y="122" text-anchor="middle" font-size="13" fill="#334155">Semantic Logger</text>
+  <text x="105" y="142" text-anchor="middle" font-size="12" fill="#64748b">logs and metrics</text>
+
+  <!-- Collector -->
+  <rect x="284" y="60" width="170" height="100" rx="10" fill="#ffffff" stroke="#7c3aed" stroke-width="2"/>
+  <text x="369" y="102" text-anchor="middle" font-size="16" font-weight="600" fill="#0f172a">OpenTelemetry</text>
+  <text x="369" y="124" text-anchor="middle" font-size="16" font-weight="600" fill="#0f172a">Collector</text>
+  <text x="369" y="146" text-anchor="middle" font-size="12" fill="#64748b">receives, batches</text>
+
+  <!-- ClickHouse -->
+  <rect x="544" y="60" width="150" height="100" rx="10" fill="#ffffff" stroke="#ca8a04" stroke-width="2"/>
+  <text x="619" y="106" text-anchor="middle" font-size="16" font-weight="600" fill="#0f172a">ClickHouse</text>
+  <text x="619" y="128" text-anchor="middle" font-size="12" fill="#64748b">stores, answers SQL</text>
+
+  <!-- Grafana -->
+  <rect x="790" y="60" width="110" height="100" rx="10" fill="#ffffff" stroke="#ea580c" stroke-width="2"/>
+  <text x="845" y="106" text-anchor="middle" font-size="16" font-weight="600" fill="#0f172a">Grafana</text>
+  <text x="845" y="128" text-anchor="middle" font-size="12" fill="#64748b">dashboards</text>
+
+  <!-- Arrows -->
+  <line x1="190" y1="110" x2="280" y2="110" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="235" y="98" text-anchor="middle" font-size="12" fill="#334155">OTLP/HTTP</text>
+  <text x="235" y="130" text-anchor="middle" font-size="11" fill="#64748b">port 4318</text>
+
+  <line x1="454" y1="110" x2="540" y2="110" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="497" y="98" text-anchor="middle" font-size="12" fill="#334155">writes</text>
+
+  <line x1="788" y1="110" x2="698" y2="110" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="742" y="98" text-anchor="middle" font-size="12" fill="#334155">queries</text>
+
+</svg>

@@ -19,7 +19,8 @@ end
 
 desc "Regenerate docs/llms-full.txt from the docs markdown pages"
 task :llms_full do
-  pages  = %w[index api config appenders log metrics clickhouse rails testing operations security upgrading]
+  pages  = %w[index api observability config appenders metrics clickhouse rails rails-observability rails-metrics
+              rails-upgrading operations security log testing upgrading]
   header = <<~HEADER
     # Semantic Logger - Complete Documentation
 
