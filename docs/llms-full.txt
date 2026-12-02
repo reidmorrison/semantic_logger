@@ -913,6 +913,261 @@ end
 
 ---
 
+<!-- source: docs/observability.md -->
+
+## Observability
+
+Observability is being able to tell what your application is doing, and why, from what it reports
+about itself. It grew out of centralized logging, which collects the log entries of every process
+and server in one place to search them. Observability adds the metrics, such as how many requests
+were served, how long they took, and how many failed, and puts both side by side, on dashboards that
+show at a glance whether something is wrong and where to look.
+
+Semantic Logger already records both: each log entry with its structured data, and the
+[metrics](metrics.html) that you count and time. It sends them in the OpenTelemetry format (OTLP),
+which every modern observability tool accepts, with no OpenTelemetry gems needed in your application.
+
+This page starts a complete stack on your machine, in Docker, to show what that gives you:
+
+
+* The **OpenTelemetry Collector** receives the logs and metrics, and writes them to ClickHouse.
+* **ClickHouse** is a database that stores them, and answers SQL over them quickly.
+* **Grafana** shows them on dashboards, and searches the log entries.
+
+All three are open source, and the same stack can run in production (see
+[Going to production](#going-to-production)).
+
+Using Rails? `bin/rails generate rails_semantic_logger:observability` adds this stack to your
+application, with dashboards for requests, the database, and jobs. See
+[Rails Observability](rails-observability.html).
+
+## Start the demo
+
+You need Docker with Compose, and a checkout of Semantic Logger, for its
+[examples/clickhouse](https://github.com/reidmorrison/semantic_logger/tree/main/examples/clickhouse)
+directory:
+
+~~~shell
+git clone https://github.com/reidmorrison/semantic_logger.git
+cd semantic_logger
+docker compose -f examples/clickhouse/compose.yml up -d --wait
+~~~
+
+This starts ClickHouse, the Collector, and Grafana, and `storefront`: a pretend online store, two
+processes of a small Ruby program that keep taking orders, charging payments, and reserving stock,
+and log and record metrics as they go. One minute in every five its payment gateway has an incident,
+with more failures and slower charges, so that there is something to find. The first `up` builds the
+store's image, which takes about a minute. Every port listens on your machine only.
+
+## Look at the dashboards
+
+Open Grafana at [http://localhost:3000](http://localhost:3000). It needs no sign-in, and opens on the
+Overview dashboard. The others are in the Semantic Logger folder, and linked across the top of each
+dashboard. Each shows the last 30 minutes, and refreshes every 10 seconds; the time range at the top
+right applies to every panel. Metrics are sent every 10 seconds, so the rates and percentiles appear
+10 to 30 seconds after the stack starts.
+
+Each dashboard answers one question:
+
+| Dashboard | It answers | Panels |
+|-----------|------------|--------|
+| **Overview** | Is the service healthy, and where should I look? | Log entries, errors, the share of entries that are errors, the processes reporting, and entries lost; entries by level, the top exceptions, and each process with its entries, errors, and when it was last seen |
+| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the latest 500 entries, filtered by level, logger, exception, trace id, text, and process |
+| **Metrics** | What are my own metrics doing? | Every metric with its type, unit, series, and when it was last seen. Click one to see its rate by dimension, its percentiles (p50, p95, p99) for a histogram, or its latest value for a gauge or an up-down counter |
+| **Semantic Logger** | Is logging keeping up, and are entries lost? | Entries written per second by appender, entries lost per second (dropped or failed), how full each queue is, and each process's queues |
+
+Click a number, a bar, or a row, such as an exception, a level, or a process on Overview, to open
+the Logs dashboard with its filters set: the log entries behind that number, in the same time range
+and process. On Logs, the trace id of an entry opens every entry of its trace. Hover over the title
+of a panel to read what it shows.
+
+The service menu at the top of each dashboard chooses the application, by its
+`SemanticLogger.application`: here `storefront`, and `checkout` once you run `app.rb` below. The
+process menu shows every process, or one of them, by its host and process id. In Docker, the host is the
+container id, and the process id is usually 1.
+
+
+### What they look like
+
+These show the first nine minutes after the stack started, which include a minute when the store's
+payment gateway had an incident, from 20:24 to 20:25.
+
+**Overview.** Fewer entries, and more warnings and errors, during the incident, and the two exceptions
+behind the 99 errors. Click an exception or a process to see its log entries.
+
+
+**Logs.** The filters across the top, then the volume by level, errors by exception, the loggers that
+log the most (Storefront::Checkout and Storefront::Payments log the warnings and errors), and the
+latest entries.
+
+
+**Metrics**, with `payments.charge` chosen. The store's metrics with their type and unit, then the
+charges per second by gateway, with the failures by `error.type`, and the 95th percentile of a charge
+rising from 0.04 to about 0.2 seconds during the incident.
+
+
+**Semantic Logger.** About 35 entries a second through the main queue and the OTLP appender's own
+queue, none lost, and each queue under 1% full.
+
+
+## Send your own application's logs and metrics
+
+Add the two OTLP appenders to your application. Both send to `http://localhost:4318` by default,
+where the demo's Collector listens:
+
+~~~ruby
+SemanticLogger.application = "checkout"
+SemanticLogger.environment = "development"
+
+SemanticLogger.add_appender(appender: :otlp)
+SemanticLogger.add_appender(metric: :otlp, interval: 10)
+
+logger = SemanticLogger["Orders"]
+logger.info("Created order", order_id: 42)
+logger.increment("orders.created", dimensions: {plan: "pro"})
+logger.time("orders.charge", dimensions: {gateway: "stripe"}) { charge(order) }
+~~~
+
+`SemanticLogger.application` becomes the service name that each dashboard's service menu chooses.
+The metrics are sent every 10 seconds, the interval that the dashboards are built for.
+[app.rb](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/app.rb) sends a
+few of each: `bundle exec ruby examples/clickhouse/app.rb`.
+
+The [OTLP appender](appenders.html#otlp) and [OTLP metrics](metrics.html#opentelemetry-otlp) describe what each
+sends, and their options. The Semantic Logger dashboard, and the entries lost on Overview, need
+`internal_metrics: true` on the metric appender, as the store has (see
+[Internal metrics](metrics.html#internal-metrics)): without it, Overview says `internal_metrics off`.
+
+[traffic.rb](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/traffic.rb),
+the store, is a longer example: named tags, trace ids, exceptions with a cause, a gauge, and an
+up-down counter from `observe_metrics`.
+
+## Query ClickHouse
+
+Every panel is a SQL query, and you can write your own. Use Grafana's Explore view on the ClickHouse
+data source, or send SQL to ClickHouse over HTTP, with the user `otel` and the password `otel`:
+
+~~~shell
+curl -u otel:otel 'http://localhost:8123/?database=otel' --data-binary @- <<'SQL'
+SELECT Timestamp, SeverityText, ScopeName, Body, LogAttributes
+FROM otel_logs
+WHERE ServiceName = 'checkout'
+ORDER BY Timestamp DESC
+LIMIT 20
+FORMAT Vertical
+SQL
+~~~
+
+The Collector creates four tables in the `otel` database:
+
+| Table | Holds |
+|-------|-------|
+| `otel_logs` | One row for each log entry |
+| `otel_metrics_sum` | Counters, such as those of `increment` |
+| `otel_metrics_exponential_histogram` | Durations, such as those of `time`, and the values of `record` |
+| `otel_metrics_gauge` | Gauges, such as those of `gauge` |
+
+[What ClickHouse holds](clickhouse.html#what-clickhouse-holds) describes the columns that each
+field of an entry or a metric is written to.
+
+The latest errors, with their exception:
+
+~~~sql
+SELECT Timestamp, ScopeName, Body, LogAttributes['exception.type'] AS type,
+       LogAttributes['exception.stacktrace'] AS stacktrace
+FROM otel_logs
+WHERE ServiceName = 'checkout' AND SeverityNumber >= 17
+ORDER BY Timestamp DESC
+LIMIT 20
+~~~
+
+Every entry logged in a trace, by its trace id:
+
+~~~sql
+SELECT Timestamp, ScopeName, Body
+FROM otel_logs
+WHERE TraceId = '5b8efff798038103d269b633813fc60c'
+ORDER BY Timestamp
+~~~
+
+A counter, `increment`, per minute:
+
+~~~sql
+SELECT toStartOfMinute(TimeUnix) AS minute, Attributes['plan'] AS plan, sum(Value) AS created
+FROM otel_metrics_sum
+WHERE ServiceName = 'checkout' AND MetricName = 'orders.created'
+GROUP BY minute, plan
+ORDER BY minute
+~~~
+
+A duration's percentiles need a query of their own, as each is stored as a histogram: see
+[Percentiles](clickhouse.html#percentiles).
+
+## How the demo is put together
+
+[examples/clickhouse](https://github.com/reidmorrison/semantic_logger/tree/main/examples/clickhouse)
+holds the whole stack, to read or to copy:
+
+| File | What it does |
+|------|--------------|
+| `compose.yml` | Starts the services below |
+| `otel-collector.yaml` | Receives OTLP/HTTP on port 4318, and writes the logs and metrics to ClickHouse, keeping them for 72 hours |
+| `grafana-datasource.yaml` | Connects Grafana to ClickHouse |
+| `grafana-dashboards.yaml`, `grafana/dashboards/` | Loads the four dashboards into Grafana |
+| `traffic.rb`, `traffic.Dockerfile` | The store, which keeps sending log entries and metrics |
+| `app.rb` | Sends a few log entries and metrics, then exits |
+| `test.rb`, `check_dashboards.rb` | Runs the demo on ports of its own, and checks that the data arrives, that every dashboard panel shows it, and that every link finds log entries |
+
+| Service | Image | On this host |
+|---------|-------|--------------|
+| ClickHouse | `clickhouse/clickhouse-server:26.8.46.6` | SQL over HTTP on `localhost:8123`, user and password `otel` |
+| OpenTelemetry Collector | `otel/opentelemetry-collector-contrib:0.166.0` | OTLP/HTTP on `localhost:4318` |
+| Grafana | `grafana/grafana:13.3.2`, with `grafana-clickhouse-datasource` 4.24.0 | `localhost:3000`, without sign-in |
+| Traffic | Built from `traffic.Dockerfile`, two copies | Sends to the Collector |
+
+The store runs this checkout's `lib`, so the demo needs a checkout of Semantic Logger, not only the
+installed gem. Grafana lets anyone who can reach it change anything, which is safe only because it
+listens on your machine alone: do not open its port to others. [ClickHouse](clickhouse.html)
+describes the Collector's configuration in detail.
+
+### When something does not work
+
+* **A port is in use.** Set `CLICKHOUSE_PORT`, `OTLP_PORT`, or `GRAFANA_PORT` before `up`, and point
+  the application at the Collector with `OTEL_EXPORTER_OTLP_ENDPOINT`, such as
+  `http://localhost:4319`.
+* **ClickHouse stops with `memory limit exceeded`.** It needs about 1 GB of memory: give Docker more,
+  such as with `colima start --memory 4`.
+* **Nothing arrives at first.** `up --wait` returns once the Collector has started, which may be a
+  moment before it accepts connections. Metrics arrive up to 10 seconds after they are recorded.
+* **The dashboards are empty.** Check that the time range covers when the data was sent, and that the
+  service menu names the application. The rates and percentiles need 10 to 30 seconds after the
+  stack starts.
+* **Check the whole demo.** `bundle exec ruby examples/clickhouse/test.rb` starts it on ports of its
+  own and checks every panel and link, as CI does.
+
+## Stop the demo
+
+~~~shell
+docker compose -f examples/clickhouse/compose.yml stop traffic   # stop only the store
+docker compose -f examples/clickhouse/compose.yml stop      # stop it, keeping the data
+docker compose -f examples/clickhouse/compose.yml down -v   # remove it, and delete its data
+~~~
+
+## Going to production
+
+The demo keeps its data for 72 hours, uses fixed passwords, and runs everything on one machine. In
+production, Semantic Logger should write only to its own host, such as to a Collector beside the
+application, which owns the network, the retries, and a buffer on disk, so that a ClickHouse that is
+down or slow never reaches the application. See [In production](clickhouse.html#in-production).
+
+ClickHouse is one choice among many. The OTLP appenders send to any backend that accepts OTLP,
+directly or through the Collector, such as Grafana Cloud, Honeycomb, Datadog, New Relic, or Elastic.
+Semantic Logger also writes to many other destinations of its own: see [Appenders](appenders.html)
+for log destinations, and [Metrics](metrics.html) for metric destinations.
+
+
+---
+
 <!-- source: docs/config.md -->
 
 ## Configuration
@@ -3205,8 +3460,9 @@ Note: `:trace` level messages are mapped to `:debug`.
 ### Elasticsearch
 
 Forward all log entries to Elasticsearch (requires the `elasticsearch` gem). By default entries are
-written to a daily index named `semantic_logger-YYYY.MM.DD`. `index:` sets the name before the date,
-and `date_pattern:` the date, such as `"%Y.%m"` for a monthly index:
+written to a daily index named `semantic_logger-YYYY.MM.DD`, so search them in Kibana with a data view
+of `semantic_logger-*` and the time field `timestamp`. `index:` sets the name before the date, and
+`date_pattern:` the date, such as `"%Y.%m"` for a monthly index:
 
 ~~~ruby
 SemanticLogger.add_appender(
@@ -3239,8 +3495,6 @@ thread when it writes in batches, as it does by default, or with `async: true`. 
 and without `async: true`, it is the thread that writes to every appender, so the other appenders
 wait too; with `SemanticLogger.sync!`, that is the thread that logged, and every other thread that
 logs waits for it. The entries still not indexed are discarded, and reported to the internal logger.
-
-For an end-to-end walkthrough with Kibana, see [Centralized Logging](operations.html#centralized-logging).
 
 ### OpenSearch
 
@@ -4017,147 +4271,6 @@ end
 
 Note: once an appender has been registered with Semantic Logger, do not also call it directly.
 Non-deterministic concurrency issues arise when it is used across threads.
-
-
----
-
-<!-- source: docs/log.md -->
-
-## Log Event
-
-Every call to a logger (`logger.info`, `logger.measure_error`, and so on) builds a single **Log
-event** object. That object is the unit of work that flows through the whole pipeline: it is
-handed to each [filter](config.html#filtering), then to each appender's [formatter](config.html#custom-formatters), and
-finally written out by the [appender](appenders.html) itself, usually on a background thread so the
-calling application is not blocked.
-
-You meet the Log event whenever you customize Semantic Logger:
-
-* A **filter** Proc receives it and returns `true` to keep the entry. See [Filtering](config.html#filtering).
-* A **formatter** receives it and turns it into the final output (text, JSON, ...). See [Custom formatters](config.html#custom-formatters).
-* A custom **appender**'s `#log(log)` method receives it and writes it to a destination.
-
-In every one of those places you are reading the same object documented here.
-
-### The event is mutable
-
-The Log event is a plain mutable Ruby object: every attribute below has both a reader and a
-writer. All appenders share one event instance per log call, so change it only before it is handed
-to them: in an [`on_log`](config.html#capturing-context-with-on_log) subscriber, which runs for
-every entry, or in the `filter` of a logger instance, which runs for that logger's entries. For
-example, to add context to every entry:
-
-```ruby
-SemanticLogger.on_log do |log|
-  log.set_context(:request_id, Thread.current[:request_id])
-end
-```
-
-To redact sensitive data, see [Redacting sensitive data](security.html#redacting-sensitive-data).
-
-Do not change the event in an appender's `filter` or in a formatter: the appenders that ran before
-it have already written the event, and one that runs asynchronously may be reading it on its own
-thread at the same time.
-
-### Which fields are always present
-
-A handful of attributes are populated for **every** event:
-
-* `level`, `level_index`, `name`, `time`, `thread_name`, `tags`, `named_tags`.
-
-The rest are **situational**: they are set only when relevant to that particular call. For example
-`duration` is present only for `measure_*` calls, `exception` only when an exception was logged,
-`metric`/`metric_amount`/`dimensions` only for metrics, `backtrace` only when the log call supplied
-one or an appender that sends one captured it (see `capture_backtrace!` below), and `call_site` only
-when call site recording is enabled (`SemanticLogger.call_site_level`, `:error` by default) or the log
-call supplied one. Always guard against `nil` when reading a situational field.
-
-### Attributes
-
-|Attribute|Type|Description|
-|---------|----|-----------|
-|`level`|`Symbol`|Log level of the call: `:trace`, `:debug`, `:info`, `:warn`, `:error`, `:fatal`.|
-|`level_index`|`Integer`|Numeric form of the level for fast comparisons: `:trace=>0`, `:debug=>1`, `:info=>2`, `:warn=>3`, `:error=>4`, `:fatal=>5`.|
-|`name`|`String`|Class or component name supplied to the logger, for example the `"MyClass"` in `SemanticLogger["MyClass"]`.|
-|`message`|`String`|The text message. May be `nil` (for example, a metric-only event).|
-|`payload`|`Hash`|Structured data logged alongside the message. `nil` when none was supplied.|
-|`time`|`Time`|The moment the event was created.|
-|`thread_name`|`String`|Name (or id) of the thread that made the log call.|
-|`tags`|`Array<String>`|Tags active on the thread when the call was made.|
-|`named_tags`|`Hash<String, Object>`|Named tags active on the thread when the call was made.|
-|`context`|`Hash`|Named contexts captured in-line at the point the event was created. `nil` when none.|
-|`captures`|`Hash`|Objects an appender or its formatter captured in-line for its own use, such as the current trace (see [Capturing what the logging thread knows](config.html#capturing-what-the-logging-thread-knows)). Unlike `context`, formatters do not write them, except the one that captured them, as `:new_relic_logs` writes the linking metadata it captures. `nil` when none.|
-|`duration`|`Float`|Time in milliseconds taken by a `measure_*` call. `nil` for ordinary log calls.|
-|`exception`|`Exception`|The Ruby exception that was logged. `nil` when none. Use `each_exception` to walk a `cause` chain.|
-|`backtrace`|`Array<String>`|The backtrace of the code that made the log call: the one it supplied with `backtrace:`, or one captured on the logging thread by an appender that sends it, such as `:sentry_ruby`, or by an `on_log` subscriber (see `capture_backtrace!`), or, while the deprecated `SemanticLogger.backtrace_level` is set, for each entry at that level and above. `nil` otherwise.|
-|`call_site`|`SemanticLogger::CallSite`|Where the entry was logged: the one the log call supplied with `call_site:`, at any level, or else present only when the level is at or above `SemanticLogger.call_site_level`. `nil` for `call_site: false`. See [The call site](#the-call-site).|
-|`metric`|`String`|The metric name, present for log and `measure_*` calls given a `metric:`. See [Metrics](metrics.html#metrics-on-log-and-measure-calls).|
-|`metric_amount`|`Numeric`|Amount to add to a counter metric, for example the quantity purchased. A counter adds 1 when it is `nil`. A negative amount is still logged, but once a metric appender is present its metric is dropped, with a warning on the internal logger, see [Negative metric amounts are dropped](upgrading.html#negative-metric-amounts-are-dropped).|
-|`dimensions`|`Hash`|Dimensions (key/value labels) supplied for a metric.|
-
-### The call site
-
-`call_site` is a frozen value object that records where the entry was logged. See
-[Recording where each entry was logged](config.html#recording-where-each-entry-was-logged) for how
-it is found.
-
-|Method|Returns|Description|
-|------|-------|-----------|
-|`path`|`String`|The file, as in a backtrace, for example `"/app/models/order.rb"`.|
-|`line`|`Integer`|The line number in the file.|
-|`label`|`String` or `nil`|The label Ruby gives the frame, usually the method: `"Order#submit"` on Ruby 3.4 and later, `"submit"` on Ruby 3.2, 3.3, and JRuby.|
-|`file_name_and_line(short_name: false)`|`[String, Integer]`|The path and line. With `short_name: true` the file name has no directory, for example `"order.rb"`.|
-|`to_s`|`String`|The call site as a backtrace line, for example `"/app/models/order.rb:42:in 'Order#submit'"`.|
-
-~~~ruby
-class MyFormatter
-  def call(log, _logger)
-    site = log.call_site
-    location = site ? " (#{site.label} at #{File.basename(site.path)}:#{site.line})" : ""
-    "#{log.level_to_s} #{log.name} -- #{log.message}#{location}"
-  end
-end
-~~~
-
-### Helper methods
-
-These read-only helpers derive convenient values from the attributes above:
-
-|Method|Returns|Description|
-|------|-------|-----------|
-|`payload?`|`true`/`false`|Whether the event carries a non-empty payload.|
-|`dimensions?`|`true`/`false`|Whether the event has a metric with dimensions, a `Hash` that is not empty. The formatters write the dimensions only then.|
-|`payload_to_s`|`String` or `nil`|The payload rendered with `inspect`, or `nil` when absent.|
-|`metric_only?`|`true`/`false`|`true` when the event has a metric but no message and no exception. Its metric is recorded for the metric appenders, which take no log entries; log appenders leave the entry out unless their `metrics` option is true. See [Metrics in log appenders](metrics.html#metrics-in-log-appenders).|
-|`duration_to_s`|`String` or `nil`|The duration in milliseconds as a short string, for example `"12ms"`. `nil` when there is no duration.|
-|`duration_human`|`String` or `nil`|The duration in human readable form, scaling up to seconds, minutes, hours, or days as needed.|
-|`level_to_s`|`String`|The level as a single upper-case character, for example `"I"` for `:info`.|
-|`cleansed_message`|`String`|The message with Rails/ANSI color escape codes stripped. Used to keep terminal codes out of structured output.|
-|`each_exception`|Enumerator|Iterates the exception and its nested `cause` chain, yielding `(exception, depth)`.|
-|`backtrace_to_s(cleaner: nil)`|`String`|The exception backtrace as a string, including every exception in the `cause` chain. Lines are separated by a line break, with none before the first or after the last, so put your own line break before it. With a block, each cause's message and each backtrace line is replaced by the value the block returns, for example to escape it. With a `cleaner`, each backtrace is first cleaned as `backtrace_of` cleans it. Each cause is written as `Cause: Class: message`, with the class named as Ruby names it in `Exception#inspect`: the constant it was assigned to, even when the class overrides `self.name`, or for an anonymous class the class as Ruby writes it, such as `#<Class:0x000...>`. A cause's message, as written and as passed to the block, is always a `String`: when its `#message` raises, the message it was raised with is used instead, and a `nil` message is empty. Text in encodings that cannot be joined, such as a binary message and a UTF-8 backtrace line, is joined as UTF-8, and so are binary or US-ASCII backtrace lines that hold bytes outside ASCII, such as Ruby's own where no locale is set in a directory such as `café`, which would otherwise make the whole text binary or invalid US-ASCII.|
-|`backtrace_of(exception, cleaner: nil)`|`Array<String>` or `nil`|The backtrace of `exception` (this event's exception or one of its causes). With a [backtrace cleaner](config.html#cleaning-backtraces) object, such as `Rails.backtrace_cleaner` (not `true`, as the formatter option accepts), the lines it keeps, or the full backtrace when it keeps none; the exception is not changed. A cleaned backtrace, and each of its lines, is frozen and cached on the event.|
-|`exception_details(exception, source: false)`|`String` or `nil`|The detail Ruby's `Exception#detailed_message` adds to the message of `exception` (this event's exception or one of its causes), such as did_you_mean suggestions, without the class name. `source: true` also includes error_highlight's source snippet. `nil` when there is none. Always valid UTF-8, whatever the encoding of the exception's message, so convert a message that is not UTF-8 before joining them. Cached on the event.|
-|`file_name_and_line(short_name = false, from_exception: true)`|`[String, Integer]` or `nil`|The file name and line number from the event's call site, or else its backtrace or exception. `nil` when the event has no call site because the log call passed `call_site: false`. Pass `true` for just the base file name. With `from_exception: false`, the logged exception's backtrace, which is where it was raised, is not used.|
-|`to_h`|`Hash`|The event as a plain Hash (via the Raw formatter), including `host`, `application`, and `environment`. Handy for inspecting an event or building a custom formatter.|
-|`set_context(key, value)`|`Object`|Lazily initializes `context`, stores a key/value pair on it, and returns the value.|
-|`capture(key, value)`|`Object`|Lazily initializes `captures`, stores a key/value pair on it, and returns the value, for an appender that needs state of the logging thread, such as the current trace, that is not log data.|
-|`captured(key)`|`Object` or `nil`|The value captured with `key`, or `nil` when there is none.|
-|`capture_backtrace!`|`Array<String>`|Captures the backtrace of the code that made the log call, unless the event already has one, and returns it. Call it on the thread that logged the event: in an appender's source capture (see [Capturing what the logging thread knows](config.html#capturing-what-the-logging-thread-knows)) or an `on_log` subscriber. The frames of Semantic Logger, and of the capture above them, are left out. A backtrace is costly to build, so capture one only for the events that need it.|
-
-### Inspecting an event
-
-When writing a filter or formatter, the quickest way to see what a real event contains is to dump
-it with `to_h`:
-
-```ruby
-SemanticLogger.add_appender(
-  io:     $stdout,
-  filter: ->(log) do
-    pp log.to_h   # one-off: inspect the event during development
-    true
-  end
-)
-```
 
 
 ---
@@ -5450,41 +5563,14 @@ assert_equal :counter, metric.kind
 
 Semantic Logger sends log entries and metrics as OpenTelemetry (OTLP), which the OpenTelemetry
 Collector writes to ClickHouse with its `clickhouse` exporter. No OpenTelemetry gems are needed in the
-application: `appender: :otlp` and `metric: :otlp` write OTLP themselves. Grafana, with the ClickHouse
-plugin, shows the logs and graphs the metrics.
+application: `appender: :otlp` and `metric: :otlp` write OTLP themselves.
 
-~~~
-application --OTLP/HTTP--> OpenTelemetry Collector --> ClickHouse <-- Grafana
-~~~
+To try it, [Observability](observability.html) starts the whole stack in Docker, with Grafana
+dashboards, and shows sample queries. This page is the reference behind it: how the stack is
+configured, what ClickHouse holds, and how to run it in production. In Rails, see
+[Rails Observability](rails-observability.html).
 
-## Quick start
-
-The quick start runs ClickHouse, the Collector, and Grafana in Docker, for development or to try it
-out. It needs Docker with Compose, and a checkout of Semantic Logger for its
-[examples/clickhouse](https://github.com/reidmorrison/semantic_logger/tree/main/examples/clickhouse)
-directory.
-
-### 1. Start the stack
-
-~~~shell
-docker compose -f examples/clickhouse/compose.yml up -d --wait
-~~~
-
-[compose.yml](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/compose.yml)
-starts:
-
-| Service | Image | On this host |
-|---------|-------|--------------|
-| ClickHouse | `clickhouse/clickhouse-server:26.8.46.6` | SQL over HTTP on `localhost:8123`, user and password `otel` |
-| OpenTelemetry Collector | `otel/opentelemetry-collector-contrib:0.166.0` | OTLP/HTTP on `localhost:4318` |
-| Grafana | `grafana/grafana:13.3.2`, with `grafana-clickhouse-datasource` 4.24.0 | `localhost:3000`, user and password `admin` |
-
-When another stack has these ports, set `CLICKHOUSE_PORT`, `OTLP_PORT`, or `GRAFANA_PORT` before
-`up`, and point the application at the Collector with `OTEL_EXPORTER_OTLP_ENDPOINT`. ClickHouse needs
-about 1 GB of memory: give Docker more, such as with `colima start --memory 4`, when it stops with
-`memory limit exceeded`.
-
-### 2. The Collector
+## The Collector
 
 [otel-collector.yaml](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/otel-collector.yaml)
 receives OTLP/HTTP and writes logs and metrics to the `otel` database, creating its tables. In
@@ -5519,135 +5605,20 @@ service:
       exporters: [clickhouse]
 ~~~
 
-`ttl` is how long rows are kept: raise it for production. `up --wait` returns once the Collector has
-started, which may be a moment before it accepts connections.
+`ttl` is how long rows are kept: raise it for production.
 
-### 3. The application
+## The application
 
-Send log entries and metrics to `http://localhost:4318`, the default of both appenders:
+The application sends to the Collector with the two OTLP appenders, whose default is
+`http://localhost:4318`:
 
 ~~~ruby
-SemanticLogger.application = "checkout"
-SemanticLogger.environment = "development"
-
 SemanticLogger.add_appender(appender: :otlp)
 SemanticLogger.add_appender(metric: :otlp, interval: 10)
-
-logger = SemanticLogger["Orders"]
-logger.info("Created order", order_id: 42)
-logger.increment("orders.created", dimensions: {plan: "pro"})
-logger.time("orders.charge", dimensions: {gateway: "stripe"}) { charge(order) }
 ~~~
 
-[app.rb](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/app.rb) sends
-a few of each: `bundle exec ruby examples/clickhouse/app.rb`.
-
-In Rails, with Rails Semantic Logger 6.0 or later, `bin/rails generate rails_semantic_logger:observability`
-adds the same stack, with dashboards, in `compose.observability.yml`, with Grafana on
-`http://localhost:3001`. It first runs `rails_semantic_logger:install`, which writes an explicit
-`config.rails_semantic_logger.appenders` block in each environment file, unless the app already
-declares its appenders, then adds the OTLP appenders to the development one. In a new Rails app:
-
-~~~ruby
-# config/environments/development.rb
-config.rails_semantic_logger.appenders do |appenders|
-  appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: {color: {ap: {multiline: false}}})
-  appenders.add_server(io: $stdout, formatter: :color)
-  appenders.add_console(io: $stderr, formatter: :color)
-
-  # Send the logs and metrics to the local observability stack in compose.observability.yml:
-  # the OpenTelemetry Collector on localhost:4318, ClickHouse, and Grafana on http://localhost:3001.
-  # Added by `bin/rails generate rails_semantic_logger:observability`.
-  appenders.add(appender: :otlp)
-  appenders.add(metric: :otlp, interval: 10)
-end
-
-# The service.name of the logs and metrics sent to the observability stack.
-config.semantic_logger.application = "my_shop"
-~~~
-
-It adds only an OTLP appender, for logs or for metrics, that the app does not already have. When the
-app has one that applies only some of the time, such as `add_server` or inside a condition, it leaves
-it as it is and says so.
-
-See [Configuring where logs go](rails.html#configuring-where-logs-go-the-appenders-block).
-
-The [OTLP appender](appenders.html#otlp) and [OTLP metrics](metrics.html) pages describe what each
-sends and their options.
-
-### 4. Check that the data arrived
-
-Query ClickHouse over HTTP, or open Grafana's Explore view on the ClickHouse data source:
-
-~~~shell
-curl -u otel:otel 'http://localhost:8123/?database=otel' --data-binary @- <<'SQL'
-SELECT Timestamp, SeverityText, ScopeName, Body, LogAttributes
-FROM otel_logs
-WHERE ServiceName = 'checkout'
-ORDER BY Timestamp DESC
-LIMIT 20
-FORMAT Vertical
-SQL
-~~~
-
-The latest errors, with their exception:
-
-~~~sql
-SELECT Timestamp, ScopeName, Body, LogAttributes['exception.type'] AS type,
-       LogAttributes['exception.stacktrace'] AS stacktrace
-FROM otel_logs
-WHERE ServiceName = 'checkout' AND SeverityNumber >= 17
-ORDER BY Timestamp DESC
-LIMIT 20
-~~~
-
-Every entry logged in a trace, by its trace id:
-
-~~~sql
-SELECT Timestamp, ScopeName, Body
-FROM otel_logs
-WHERE TraceId = '5b8efff798038103d269b633813fc60c'
-ORDER BY Timestamp
-~~~
-
-A counter, `increment`, per minute:
-
-~~~sql
-SELECT toStartOfMinute(TimeUnix) AS minute, Attributes['plan'] AS plan, sum(Value) AS created
-FROM otel_metrics_sum
-WHERE MetricName = 'orders.created'
-GROUP BY minute, plan
-ORDER BY minute
-~~~
-
-Each duration, of `time`, or of `measure_*` given `metric:`, arrives as a delta base-2 exponential
-histogram, in seconds.
-Its 95th percentile weights each positive bucket by its count, at the bucket's middle,
-2<sup>(PositiveOffset + i + 0.5) × 2<sup>-Scale</sup></sup>, with `i` counted from 0, which is within
-one bucket of the durations recorded. Zeros are in no positive bucket, but counted in `ZeroCount`, so
-the query puts that count first, at 0: without it, a percentile leaves out every zero, and is too high
-for a histogram that has them, such as one of `record` with a count that is often 0:
-
-~~~sql
-SELECT quantileExactWeighted(0.95)(
-         if(index = 1, 0, pow(2, (PositiveOffset + index - 2 + 0.5) * pow(2, -Scale))), count
-       ) AS p95_seconds
-FROM otel_metrics_exponential_histogram
-ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS count,
-           arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS index
-WHERE MetricName = 'orders.charge' AND TimeUnix > now() - INTERVAL 1 HOUR AND count > 0
-~~~
-
-`count > 0` leaves out the empty buckets, so that 0 is only a result when zeros were recorded. The
-query reads no negative buckets, as a duration has none. `record` can be given negative values, which
-are counted in `NegativeBucketCounts`: the query leaves them out, so its percentiles are wrong, and
-usually too high, for a histogram that has them, and `nan` when it has nothing else.
-
-[examples/clickhouse/test.rb](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/test.rb)
-runs this quick start, on ports of its own, and checks the rows with these queries.
-
-Stop the stack with `docker compose -f examples/clickhouse/compose.yml down`, and add `-v` to delete
-its data.
+The [OTLP appender](appenders.html#otlp) and [OTLP metrics](metrics.html#opentelemetry-otlp) pages
+describe what each sends and their options.
 
 ## What ClickHouse holds
 
@@ -5661,6 +5632,37 @@ its data.
 Every row also has the resource of the process: `ServiceName`, and `ResourceAttributes` with
 `host.name`, `deployment.environment.name`, `process.pid`, `service.instance.id`, and the
 `telemetry.sdk.*` attributes.
+
+## Percentiles
+
+Each duration, of `time`, or of `measure_*` given `metric:`, arrives as a delta base-2 exponential
+histogram, in seconds.
+Its 95th percentile weights each positive bucket by its count, at the bucket's middle,
+2<sup>(PositiveOffset + i + 0.5) × 2<sup>-Scale</sup></sup>, with `i` counted from 0, which is within
+one bucket of the durations recorded. Zeros are in no positive bucket, but counted in `ZeroCount`, so
+the query puts that count first, at 0: without it, a percentile leaves out every zero, and is too high
+for a histogram that has them, such as one of `record` with a count that is often 0:
+
+For `orders.charge`, which the application in [Observability](observability.html) records:
+
+~~~sql
+SELECT quantileExactWeighted(0.95)(
+         if(index = 1, 0, pow(2, (PositiveOffset + index - 2 + 0.5) * pow(2, -Scale))), count
+       ) AS p95_seconds
+FROM otel_metrics_exponential_histogram
+ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS count,
+           arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS index
+WHERE ServiceName = 'checkout' AND MetricName = 'orders.charge'
+  AND TimeUnix > now() - INTERVAL 1 HOUR AND count > 0
+~~~
+
+`count > 0` leaves out the empty buckets, so that 0 is only a result when zeros were recorded. The
+query reads no negative buckets, as a duration has none. `record` can be given negative values, which
+are counted in `NegativeBucketCounts`: the query leaves them out, so its percentiles are wrong, and
+usually too high, for a histogram that has them, and `nan` when it has nothing else.
+
+[examples/clickhouse/test.rb](https://github.com/reidmorrison/semantic_logger/blob/main/examples/clickhouse/test.rb)
+checks this query against the demo's data.
 
 ## In production
 
@@ -5726,7 +5728,7 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
   raise, each lazy load of an association, the start of an N+1 query, is logged at `:warn` with where
   it happened, and counted by model and association. The queries each action sends to the database
   are recorded too, so the actions that send the most stand out across all of their requests. See
-  [Strict loading violations](#strict-loading-violations) and [Metrics](#metrics).
+  [Strict loading violations](#strict-loading-violations) and [Metrics](rails-metrics.html).
 * **Where each entry came from.** In development, each entry records the file, line, and method of
   the code behind it, such as `orders_controller.rb:12 OrdersController#create`. For Rails' own
   events, such as a query, a redirect, a render, or a job, that is the application code behind them,
@@ -5737,7 +5739,10 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
   stay searchable.
 * **Metrics without extra instrumentation.** Requests, queries, views, jobs, mailers, and the cache
   are measured under OpenTelemetry's names, whatever is logged, and sent once a metric appender, such
-  as OTLP, is added. See [Metrics](#metrics).
+  as OTLP, is added. See [Rails Metrics](rails-metrics.html).
+* **Dashboards in development.** One generator adds a local OpenTelemetry Collector, ClickHouse, and
+  Grafana, with dashboards for requests, the database, jobs, and the logs. See
+  [Rails Observability](rails-observability.html).
 * **No secrets in the logs.** The keys in `config.filter_parameters`, such as `password` and
   `token`, are redacted from every entry, not only from the request parameters. See
   [Redacting sensitive data](#redacting-sensitive-data).
@@ -5749,11 +5754,11 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
 
 > **New in v6:** [slow query logging](#slow-queries), [strict loading violations](#strict-loading-violations)
 > at `:warn` with where they happened, the queries each action sends to the database, and
-> [metrics](#metrics) under OpenTelemetry's names, recorded whatever is logged. Rails'
+> [metrics](rails-metrics.html) under OpenTelemetry's names, recorded whatever is logged. Rails'
 > `verbose_query_logs`, `verbose_enqueue_logs`, and `verbose_redirect_logs` record where each entry
 > came from at any level. `bin/rails generate rails_semantic_logger:observability` adds a local
 > OpenTelemetry Collector, ClickHouse, and Grafana with dashboards (see
-> [ClickHouse](clickhouse.html)). Upgrading? See [Upgrading to v6](#upgrading-to-v6), and run
+> [Rails Observability](rails-observability.html)). Upgrading? See [Upgrading to v6](rails-upgrading.html#upgrading-to-v6), and run
 > `bin/rails generate rails_semantic_logger:install` on Rails Semantic Logger 5.4 first, to convert
 > the application off the options removed in v6.
 
@@ -5762,8 +5767,12 @@ top to bottom: each section builds on the previous one. For the underlying loggi
 methods, tags, metrics, and so on) see the [Programmer's Guide](api.html), and for the full catalog
 of log destinations see [Appenders](appenders.html).
 
+The other Rails pages build on this one: [Rails Observability](rails-observability.html) shows the
+logs and metrics on dashboards, [Rails Metrics](rails-metrics.html) lists every metric, and
+[Upgrading Rails](rails-upgrading.html) covers each version's changes.
+
 > **Upgrading from v4?** The way appenders (log destinations) are configured changed in v5. Jump to
-> [Migrating from v4 to v5](#migrating-from-v4-to-v5), then come back here.
+> [Migrating from v4 to v5](rails-upgrading.html#migrating-from-v4-to-v5), then come back here.
 
 ### Requirements
 
@@ -5872,7 +5881,7 @@ Semantic Logger default of plain text.
 > `rails console`. The block becomes the single source of truth for every destination. So declare
 > what you want: `add` for an always-on destination (such as the file log), `add_server` for screen
 > output while serving, and `add_console` for the Rails console. The
-> [install generator](#the-deprecated-appender-options-are-removed) writes the block that
+> [install generator](rails-upgrading.html#the-deprecated-appender-options-are-removed) writes the block that
 > reproduces the automatic appenders, for you to change.
 
 ### Step 1: a single log file
@@ -6236,7 +6245,7 @@ With `config.active_record.action_on_strict_loading_violation = :log`, Active Re
 load of an association that is marked for strict loading, such as an N+1 query, instead of raising.
 Rails Semantic Logger logs each violation at `:warn`, where Rails logs it at `:debug`, with where it
 happened, so that it is seen in production, and counts it as
-`rails.active_record.strict_loading_violations` (see [Metrics](#metrics)).
+`rails.active_record.strict_loading_violations` (see [Metrics](rails-metrics.html)).
 
 ### Re-enable Started, Processing, and Rendered messages
 
@@ -6591,7 +6600,7 @@ seconds, named after the OpenTelemetry conventions:
 
 A job enqueued by a host whose clock is ahead records a queue duration of zero, and a job without an
 `enqueued_at` records none. `config.rails_semantic_logger.metrics = false` turns them off, with the
-other [Rails metrics](#metrics).
+other [Rails metrics](rails-metrics.html).
 
 #### Sidekiq job logging context
 
@@ -6690,162 +6699,9 @@ CustomControllerBase.include(SemanticLogger::Loggable)
 ## Metrics
 
 Rails Semantic Logger records metrics for requests, database queries, jobs, views, mailers, and the
-cache, whatever is logged. They are named after the
-[OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) where one
-exists, so dashboards built for those conventions work unchanged, and under the system that owns
-the event otherwise. Each duration histogram is in seconds, and
-`rails.action_controller.process_action.queries` counts queries.
-
-Nothing is sent until a [metric appender](metrics.html) is added, such as OTLP to a local
-OpenTelemetry Collector; until then a metric costs about 40 ns:
-
-~~~ruby
-config.rails_semantic_logger.appenders do |appenders|
-  appenders.add(file_name: "log/#{Rails.env}.log")
-  appenders.add(metric: :otlp)
-end
-~~~
-
-To record none of them, Sidekiq's included, set this in `config/application.rb` or
-`config/environments/*.rb`:
-
-~~~ruby
-config.rails_semantic_logger.metrics = false
-~~~
-
-| Metric | Kind | What it measures | Dimensions |
-|--------|------|------------------|------------|
-| `http.server.request.duration` | histogram | Each request, from the first middleware until its body is closed | `http.request.method`, `url.scheme`, `http.route` (`/articles/:id`), `http.response.status_code`, `error.type` |
-| `rack.request.queue.duration` | histogram | How long each request waited between the proxy and the application; see [Request queue time](#request-queue-time) | |
-| `rails.action_controller.process_action.duration` | histogram | The controller action, without the middleware | `code.function.name` (`ArticlesController#show`), `http.response.status_code`, `error.type` |
-| `rails.action_controller.redirects` | counter | Redirects | `code.function.name`, `http.response.status_code` |
-| `rails.action_controller.halted_callbacks` | counter | Filter chains halted by a callback | `rails.action_controller.filter` |
-| `rails.action_controller.rescued_exceptions` | counter | Exceptions handled by `rescue_from` (Rails 8.1+) | `error.type` |
-| `rails.action_controller.unsafe_redirects` | counter | Open and path relative redirects reported with `:notify` (Rails 8.1+) | `rails.action_controller.redirect.kind` |
-| `rails.action_controller.csrf_events` | counter | CSRF checks that failed or fell back (Rails 8.2+) | `rails.action_controller.csrf.reason` |
-| `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` | histogram | Sending files and data, and fragment caching | `rails.cache.operation.name` (fragment cache) |
-| `rails.action_view.render.duration` | histogram | Each template, partial, layout, and collection rendered | `rails.action_view.render.kind`, `rails.action_view.template` (`articles/show.html.erb`) |
-| `rails.action_controller.process_action.queries` | histogram | The queries an action sent to the database before it returned: all but schema and transaction statements, and those served from the query cache. A high count points to an N+1 query | `code.function.name` |
-| `db.client.operation.duration` | histogram | Each query sent to the database (not cached, schema, or explain queries) | `db.system.name`, `db.namespace`, `db.query.summary` (`Article Load`), `error.type` |
-| `db.client.connection.count` | up-down counter | The open connections of each pool. A dead connection, which a thread checked out and never returned before it ended, is `used` until Rails reclaims it | `db.client.connection.pool.name` (`primary`), `db.client.connection.state` (`used` or `idle`) |
-| `db.client.connection.limit` | up-down counter | The most connections each pool allows. None for a pool without a limit (Rails 8.1+) | `db.client.connection.pool.name` |
-| `db.client.connection.pending_requests` | up-down counter | The threads waiting for a connection from each pool | `db.client.connection.pool.name` |
-| `rails.active_record.strict_loading_violations` | counter | Strict loading violations, with `action_on_strict_loading_violation = :log` | `rails.active_record.model` (`Article`), `rails.active_record.association` (`comments`) |
-| `messaging.client.sent.messages` | counter | Attempts to enqueue a job, including those that failed; see [Jobs enqueued](#jobs-enqueued) | `messaging.system.name` (`active_job`), `messaging.destination.name` (the queue), `active_job.job.class`, `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `error.type` |
-| `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `active_job.job.class` |
-| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job` or `sidekiq`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `active_job.job.class` or `sidekiq.job.class`, by the system, `error.type` |
-| `active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class` |
-| `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, and for the first three `error.type` |
-| `active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, `active_job.step.name`, `active_job.step.interrupted`, `error.type` |
-| `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
-| `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
-| `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
-
-Sidekiq's own metrics are described in [Sidekiq metrics](#sidekiq-metrics). A job that Active Job
-runs on Sidekiq is recorded by both, under `messaging.system.name` `active_job` and `sidekiq`: sum
-one system or the other, never both.
-
-`error.type` is set only when the operation did not complete as usual. It is the exception's class, or
-for a request without one, the status code of a 5xx response. These are its other values:
-
-- `failed` and `partial`, when `perform_all_later` enqueued none or only some of its jobs, without
-  raising. A job that it did not enqueue is also counted as `failed` when nothing says why.
-- `aborted`, when a callback halted a job. A job halted as it was enqueued is timed, with `aborted`,
-  but not counted as sent.
-- `enqueue_error`, when Solid Queue could not enqueue a recurring task.
-- `_OTHER`, when the exception's class has no name.
-
-Every dimension has a small, fixed set of values, so no id, path, or
-SQL text becomes a series, as long as the application's own names keep to that too (see
-[Query summaries](#query-summaries)).
-
-### Request queue time
-
-`rack.request.queue.duration` shows when requests wait for a free thread before they reach Rails. It
-needs the proxy to send when it received each request, in an `X-Request-Start` header, or else an
-`X-Queue-Start` one. With NGINX:
-
-~~~
-proxy_set_header X-Request-Start "t=${msec}";
-proxy_set_header X-Queue-Start "";
-~~~
-
-With HAProxy, use `date(0,ms)`, as the microseconds of `%[date()]%[date_us()]` have no leading zeros,
-so the time could be misread:
-
-~~~
-http-request set-header X-Request-Start t=%[date(0,ms)]
-http-request del-header X-Queue-Start
-~~~
-
-The time is the seconds, milliseconds, or microseconds since the epoch, with or without `t=` before
-it. Without a header nothing is recorded, nor for a time that is invalid, in the future, or over an
-hour old. If the proxy's clock is ahead of the application's, the shortest waits look like times in the
-future and are left out, so keep the clocks synchronized. The time that Puma waited for a slow client
-to send the request body is left out of the wait.
-
-Have the proxy set or remove both headers, as above: a client can send them too, and would otherwise
-choose the wait that is recorded.
-
-### Query summaries
-
-`db.query.summary` is the name that Rails gives a query: `TRANSACTION`, or a model and an operation,
-such as `Article Load` or `Admin::User Update All`. It is never parsed from the SQL. A query with any
-other name has no summary, as an application can choose that name, which could change with each query
-or hold sensitive data:
-
-~~~ruby
-# "Article Load"
-Article.where(published: true).to_a
-
-# No summary
-Article.with_connection do |connection|
-  connection.select_all(sql, "Report for #{customer.email}")
-end
-~~~
-
-Only the shape of the name is checked, so do not put a value that changes in a name of that shape,
-such as `"Tenant#{id} Load"`. Rails names some of its own queries `SQL`, so they have no summary: before
-Rails 8.1, the one that loads the records of `eager_load`, and on any version, the one that first finds
-their ids, as when there is also a limit on a collection association.
-
-### Connection pools
-
-Each process reports its own pools each time the metrics are collected, without checking out a
-connection. `db.client.connection.pool.name` is the name of the database configuration in
-`config/database.yml`, and pools of the same name are added together.
-
-Alert when `db.client.connection.pending_requests` stays above zero, or when the `used` connections
-are close to the `limit`, for each process and pool. That needs a destination that keeps the
-dimensions, and tells the processes apart, as `:otlp` does by their `service.instance.id`, unless they
-share one that was set:
-
-- `:statsd` and `:new_relic` have no dimensions, so `db.client.connection.count` is the total of the
-  used and idle connections of every pool. The total `limit` leaves out the pools without a limit, so
-  do not compare the two when there are any.
-- With `:statsd` and `:signalfx`, the processes of a host send the same gauges, so their values cannot
-  be told apart. With `:statsd`, the last one to send replaces the others, which can hide a pool whose
-  threads are waiting.
-
-### Jobs enqueued
-
-`messaging.client.sent.messages` counts every attempt to enqueue a job. One that failed has an
-`error.type`, and one that succeeded has none, so count the jobs enqueued as those without it.
-
-- A job that a callback halted or skipped is not counted, as it was never sent. One whose callback
-  raised before it was sent is counted as failed, as Rails does not tell that apart from a failure to
-  send it. One whose callback raised after it was sent is counted as sent.
-- Before Rails 8.1, a job deferred until its transaction commits (`enqueue_after_transaction_commit`)
-  is counted as sent when it is deferred, even if the transaction rolls back. A skipped job that failed
-  to be enqueued before is counted as failed, as it keeps that error.
-- With `perform_all_later`, every job that Rails tries to enqueue is counted, as sent or failed. From
-  Rails 8.1, the jobs deferred until their transaction commits are counted only then, and not at all
-  if it rolls back. A failed job has the class of its
-  own `enqueue_error`, else of the exception raised, else `failed`. When it raises, every job not
-  marked as enqueued is counted as failed, which can include jobs that the adapter had yet to try, or
-  had sent without marking them.
-- Some adapters, such as Sidekiq's, say only how many jobs they enqueued. When only some were, both the
-  sent and the failed ones have the queue and job class only if all the jobs share them.
+cache, whatever is logged, under OpenTelemetry's names. They are sent once a metric appender is
+added. See [Rails Metrics](rails-metrics.html) for every metric and its dimensions, and
+[Rails Observability](rails-observability.html) to see them on dashboards in development.
 
 ---
 
@@ -6909,7 +6765,7 @@ they initialize, it also replaces the loggers of these libraries when present:
 - Solid Queue (unless `replace_solid_queue_logger = false`)
 
 Each of these loggers is the one through which its component or library logs. The
-[metrics](#metrics) of Active Record, Action Controller, Action View, Action Mailer, Active Job, the
+[metrics](rails-metrics.html) of Active Record, Action Controller, Action View, Action Mailer, Active Job, the
 cache store, Sidekiq, and Solid Queue are recorded through it too. Action Controller logs each
 controller's entries through that controller's own logger, named after it, such as
 `ArticlesController`, and only its metrics through `ActionController::Base`'s.
@@ -6954,6 +6810,423 @@ record no Rails metrics, set `config.rails_semantic_logger.metrics = false`.
 
 ---
 
+## Upgrading
+
+Upgrading from an earlier version of Rails Semantic Logger, such as v5 to v6, or from v4? See
+[Upgrading Rails](rails-upgrading.html).
+
+
+---
+
+<!-- source: docs/rails-observability.md -->
+
+## Rails Observability
+
+Rails Semantic Logger records structured logs and [metrics](rails-metrics.html) for every request,
+query, and job. One generator adds a stack that collects them on your machine and shows them in
+Grafana, so that you can see what your application is doing, while you develop, with nothing to sign
+up for:
+
+~~~shell
+bin/rails generate rails_semantic_logger:observability
+docker compose -f compose.observability.yml up -d
+bin/rails semantic_logger:traffic
+open http://localhost:3001
+~~~
+
+Grafana opens on the Rails dashboard. The stack is the one described in
+[Observability](observability.html), with four dashboards made for Rails:
+
+
+The stack is for development only: Grafana needs no sign-in, and ClickHouse has a fixed password, so
+each of its ports listens only on your own machine. To send the same logs and metrics to a shared stack, see
+[Production](#production).
+
+## Add the stack
+
+Run the generator in the root of the application. It needs Rails Semantic Logger 6.0 or later, and
+Docker with Compose to run the stack.
+
+~~~shell
+bin/rails generate rails_semantic_logger:observability
+~~~
+
+It writes:
+
+| File | What it is |
+|------|------------|
+| `compose.observability.yml` | The stack: ClickHouse, the OpenTelemetry Collector, and Grafana |
+| `observability/otel-collector.yaml` | Receives OTLP on port 4318 and writes the logs and metrics to ClickHouse, keeping them for 72 hours |
+| `observability/grafana/` | Grafana's ClickHouse data source, and the Rails, Database, Jobs, and Logs dashboards |
+| `lib/tasks/semantic_logger.rake` | `bin/rails semantic_logger:traffic`, which sends sample requests, log entries, and metrics |
+
+It then runs `rails_semantic_logger:install`, which writes an explicit appenders block into each
+environment file, unless the application already declares its appenders (see
+[Configuring where logs go](rails.html#configuring-where-logs-go-the-appenders-block)), and adds two
+OTLP appenders to the development one. In a new application, `config/environments/development.rb`
+then has:
+
+~~~ruby
+config.rails_semantic_logger.appenders do |appenders|
+  appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: {color: {ap: {multiline: false}}})
+  appenders.add_server(io: $stdout, formatter: :color)
+  appenders.add_console(io: $stderr, formatter: :color)
+
+  # Send the logs and metrics to the local observability stack in compose.observability.yml:
+  # the OpenTelemetry Collector on localhost:4318, ClickHouse, and Grafana on http://localhost:3001.
+  # Added by `bin/rails generate rails_semantic_logger:observability`.
+  appenders.add(appender: :otlp)
+  appenders.add(metric: :otlp, interval: 10)
+end
+
+# The service.name of the logs and metrics sent to the observability stack.
+config.semantic_logger.application = "my_shop"
+~~~
+
+The log file and the screen keep working as before: the OTLP appenders are added beside them. The
+metrics are sent every 10 seconds, the interval that the dashboards are built for.
+
+The generator changes no other environment, and adds only what development is missing:
+
+* When development already sends its logs or its metrics over OTLP, it adds only the other one.
+* When an OTLP appender applies only some of the time, such as one added with `add_server` or inside
+  a condition, it leaves it as it is and says so, since another would send each entry twice.
+* When it finds no appenders block to add them to, it says so, and shows the lines to add.
+
+## Start it and look around
+
+Start the stack, then send some sample data so that the dashboards have something to show:
+
+~~~shell
+docker compose -f compose.observability.yml up -d
+bin/rails semantic_logger:traffic
+open http://localhost:3001
+~~~
+
+`semantic_logger:traffic` sends 50 requests to the application, and 5 more to a page that does not
+exist, a sample metric, and a sample error.
+Send more with `bin/rails semantic_logger:traffic COUNT=200`, or start `bin/rails server` and use the
+application: everything that it logs and records in development now goes to the stack as well.
+
+Grafana needs no login. Its dashboards are in the Semantic Logger folder, and the time range at the
+top right applies to every panel: choose the last 15 minutes while you try it out.
+
+ClickHouse answers SQL at `http://localhost:8123/play`, with the user `dev` and the password `dev`.
+The tables it holds, and queries to start from, are described in
+[Observability](observability.html#query-clickhouse). Its queries are for Semantic Logger's own demo:
+here, use the user `dev` and the password `dev`, and your application's name as the `ServiceName`.
+
+### The dashboards
+
+Each dashboard answers one question. Its service menu, at the top, chooses the application, by its
+`config.semantic_logger.application`.
+
+| Dashboard | It answers | Panels |
+|-----------|------------|--------|
+| **Rails**, the home page | How are the requests doing, and which actions need attention? | Request rate by status, request latency (p50, p95, p99), the share of server errors, the slowest routes and controller actions, render time by kind, and cache hits against misses |
+| **Database** | Is the database, or how the application uses it, slowing it down? | Queries, time in queries, and p95 by query (such as `Order Load`), failed queries, queries by total time, the actions that send the most queries (a sign of N+1 queries), strict loading violations, and the connection pools: connections used against the limit, and threads waiting for one |
+| **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards |
+| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by text, request, action, job, exception, and process |
+
+Each dashboard also has a process menu, which shows every process, or one of them, so that one Puma
+worker with a full connection pool, or one process whose requests are slow, is not hidden by the
+others. A
+link to the logs keeps the process.
+
+Hover over the title of a panel to read what it shows and where its numbers come from. Rates are
+per second, and every duration is in seconds.
+
+### From a number to its log entries
+
+Click a row or a line on the Rails, Database, or Jobs dashboards, such as an action, a query, a
+failed job, or an exception, to open the Logs dashboard with its filters set: the log entries behind
+that number, in the same time range and process.
+
+* **An action**, such as `OrdersController#show`, finds every entry of its requests, not only the
+  one that Rails logs when the request completes, by their `request_id` named tag. Add the tag, as
+  below, or the filter finds only the entries that name the action.
+* **A query** finds the entries whose message is its name, such as `Order Load`. Rails logs each
+  query at `:debug`, so it finds them in development, and elsewhere only the
+  [slow queries](rails.html#slow-queries).
+* **A job** finds the entries about the job, and those logged while it ran.
+* **An exception** finds the entries logged with it, and those of an exception that it caused, such
+  as a failed query behind an error in a view.
+
+## Get more from the dashboards
+
+Some panels stay empty until the application sends what they show.
+
+**The request of each log entry.** Rails sets no named tags in development. Add the request id, so
+that the Logs dashboard can show every entry of a request, in `config/application.rb`:
+
+~~~ruby
+config.log_tags = {request_id: :request_id}
+~~~
+
+See [Named tags](rails.html#named-tags) for more.
+
+**Strict loading violations.** The panel shows the associations that were loaded lazily, where N+1
+queries start, once strict loading reports rather than raises. See
+[Strict loading violations](rails.html#strict-loading-violations).
+
+**Request queue time.** How long each request waited for a free Puma thread needs a proxy in front of
+the application to send the time it received the request. In development there is usually none. See
+[Request queue time](rails-metrics.html#request-queue-time).
+
+**Releases.** Every dashboard marks each release with a purple line, so that you can see whether a
+change began with one, once the application sends its version. Set `service.version` for both OTLP
+appenders when the application starts, such as from your deploy:
+
+~~~shell
+OTEL_RESOURCE_ATTRIBUTES="service.version=$(git rev-parse --short HEAD)" bin/rails server
+~~~
+
+Or pass it to each appender with `resource_attributes: {"service.version" => "1.4.2"}`. A process that
+starts with another version than the one that started before it is a release, so a rollback is
+marked too, and a restart of the same version is not. Changes less than 10 minutes apart, as when
+the old and new processes of a rolling deploy start in turn, are marked once, and again if they end on
+another version, such as a rollback soon after a release. The oldest version in the data that is kept
+is never marked, as nothing shows what ran before it.
+
+**Jobs.** The Jobs dashboard shows Active Job. Sidekiq's own metrics are recorded too (see
+[Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
+
+## Try the demo
+
+To see every panel filled without an application of your own, run the demo in a checkout of
+[rails_semantic_logger](https://github.com/reidmorrison/rails_semantic_logger). It builds a Rails
+application with the generator, adds endpoints that are fast, slow, failing, and full of N+1 queries,
+and keeps sending traffic to them:
+
+~~~shell
+git clone https://github.com/reidmorrison/rails_semantic_logger.git
+cd rails_semantic_logger
+docker compose -f demo/compose.yml up --build -d
+open http://localhost:3001
+~~~
+
+Its [README](https://github.com/reidmorrison/rails_semantic_logger/tree/main/demo) lists the tasks
+that send a burst of requests, a burst of errors, or use up the database connections.
+
+## Stop or remove it
+
+~~~shell
+docker compose -f compose.observability.yml stop        # stop it, keeping the data
+docker compose -f compose.observability.yml down -v     # remove it, and delete its data
+~~~
+
+While the stack is stopped, the OTLP appenders cannot connect, and say so on the screen. That is
+expected: start the stack again, or comment out the two `appenders.add` lines that the generator
+added to `config/environments/development.rb`.
+
+To remove it for good, delete those lines and the files in [Add the stack](#add-the-stack).
+
+### When something does not work
+
+* **A port is in use.** The stack uses ports 3001 (Grafana), 4318 (the Collector), and 8123
+  (ClickHouse). Stop what else uses them, or change the port on this host in its `ports:` entry in
+  `compose.observability.yml`, such as `127.0.0.1:3002:3000` for Grafana on 3002. When you change 4318, point the application at the new one with
+  `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4319`.
+* **ClickHouse stops with `memory limit exceeded`.** It needs about 1 GB of memory: give Docker more,
+  such as with `colima start --memory 4`.
+* **The dashboards are empty.** Check that the time range covers when the data was sent, and that the
+  service menu names the application. Metrics arrive up to 10 seconds after they are recorded.
+
+## Production
+
+The generated stack keeps its data for 72 hours, has fixed passwords, and has no disk queue: it is
+not meant to run in production. In production, the application should write only to its own host,
+such as to a Collector beside it, which owns the network, the retries, and a buffer on disk. See
+[In production](clickhouse.html#in-production) for how to send the same logs and metrics to a
+ClickHouse that you run, and [Appenders](appenders.html) and [Metrics](metrics.html) for every other
+destination.
+
+The dashboards in `observability/grafana/dashboards/` read the tables that the Collector's
+ClickHouse exporter creates, so they work against any ClickHouse that it writes to: import them into
+your own Grafana and point the data source at it.
+
+
+---
+
+<!-- source: docs/rails-metrics.md -->
+
+## Rails Metrics
+
+Rails Semantic Logger records metrics for requests, database queries, jobs, views, mailers, and the
+cache, whatever is logged. They are named after the
+[OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) where one
+exists, so dashboards built for those conventions work unchanged, and under the system that owns
+the event otherwise. Each duration histogram is in seconds, and
+`rails.action_controller.process_action.queries` counts queries.
+
+To see them on dashboards in development, run the observability generator: see
+[Rails Observability](rails-observability.html).
+
+## Send the metrics
+
+Nothing is sent until a [metric appender](metrics.html) is added, such as OTLP to a local
+OpenTelemetry Collector; until then a metric costs about 40 ns:
+
+~~~ruby
+config.rails_semantic_logger.appenders do |appenders|
+  appenders.add(file_name: "log/#{Rails.env}.log")
+  appenders.add(metric: :otlp)
+end
+~~~
+
+To record none of them, Sidekiq's included, set this in `config/application.rb` or
+`config/environments/*.rb`:
+
+~~~ruby
+config.rails_semantic_logger.metrics = false
+~~~
+
+## Every metric
+
+| Metric | Kind | What it measures | Dimensions |
+|--------|------|------------------|------------|
+| `http.server.request.duration` | histogram | Each request, from the first middleware until its body is closed | `http.request.method`, `url.scheme`, `http.route` (`/articles/:id`), `http.response.status_code`, `error.type` |
+| `rack.request.queue.duration` | histogram | How long each request waited between the proxy and the application; see [Request queue time](#request-queue-time) | |
+| `rails.action_controller.process_action.duration` | histogram | The controller action, without the middleware | `code.function.name` (`ArticlesController#show`), `http.response.status_code`, `error.type` |
+| `rails.action_controller.redirects` | counter | Redirects | `code.function.name`, `http.response.status_code` |
+| `rails.action_controller.halted_callbacks` | counter | Filter chains halted by a callback | `rails.action_controller.filter` |
+| `rails.action_controller.rescued_exceptions` | counter | Exceptions handled by `rescue_from` (Rails 8.1+) | `error.type` |
+| `rails.action_controller.unsafe_redirects` | counter | Open and path relative redirects reported with `:notify` (Rails 8.1+) | `rails.action_controller.redirect.kind` |
+| `rails.action_controller.csrf_events` | counter | CSRF checks that failed or fell back (Rails 8.2+) | `rails.action_controller.csrf.reason` |
+| `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` | histogram | Sending files and data, and fragment caching | `rails.cache.operation.name` (fragment cache) |
+| `rails.action_view.render.duration` | histogram | Each template, partial, layout, and collection rendered | `rails.action_view.render.kind`, `rails.action_view.template` (`articles/show.html.erb`) |
+| `rails.action_controller.process_action.queries` | histogram | The queries an action sent to the database before it returned: all but schema and transaction statements, and those served from the query cache. A high count points to an N+1 query | `code.function.name` |
+| `db.client.operation.duration` | histogram | Each query sent to the database (not cached, schema, or explain queries) | `db.system.name`, `db.namespace`, `db.query.summary` (`Article Load`), `error.type` |
+| `db.client.connection.count` | up-down counter | The open connections of each pool. A dead connection, which a thread checked out and never returned before it ended, is `used` until Rails reclaims it | `db.client.connection.pool.name` (`primary`), `db.client.connection.state` (`used` or `idle`) |
+| `db.client.connection.limit` | up-down counter | The most connections each pool allows. None for a pool without a limit (Rails 8.1+) | `db.client.connection.pool.name` |
+| `db.client.connection.pending_requests` | up-down counter | The threads waiting for a connection from each pool | `db.client.connection.pool.name` |
+| `rails.active_record.strict_loading_violations` | counter | Strict loading violations, with `action_on_strict_loading_violation = :log` | `rails.active_record.model` (`Article`), `rails.active_record.association` (`comments`) |
+| `messaging.client.sent.messages` | counter | Attempts to enqueue a job, including those that failed; see [Jobs enqueued](#jobs-enqueued) | `messaging.system.name` (`active_job`), `messaging.destination.name` (the queue), `active_job.job.class`, `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `error.type` |
+| `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `active_job.job.class` |
+| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job` or `sidekiq`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `active_job.job.class` or `sidekiq.job.class`, by the system, `error.type` |
+| `active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class` |
+| `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, and for the first three `error.type` |
+| `active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, `active_job.step.name`, `active_job.step.interrupted`, `error.type` |
+| `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
+| `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
+| `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
+
+Sidekiq's own metrics are described in [Sidekiq metrics](rails.html#sidekiq-metrics). A job that Active Job
+runs on Sidekiq is recorded by both, under `messaging.system.name` `active_job` and `sidekiq`: sum
+one system or the other, never both.
+
+`error.type` is set only when the operation did not complete as usual. It is the exception's class, or
+for a request without one, the status code of a 5xx response. These are its other values:
+
+- `failed` and `partial`, when `perform_all_later` enqueued none or only some of its jobs, without
+  raising. A job that it did not enqueue is also counted as `failed` when nothing says why.
+- `aborted`, when a callback halted a job. A job halted as it was enqueued is timed, with `aborted`,
+  but not counted as sent.
+- `enqueue_error`, when Solid Queue could not enqueue a recurring task.
+- `_OTHER`, when the exception's class has no name.
+
+Every dimension has a small, fixed set of values, so no id, path, or
+SQL text becomes a series, as long as the application's own names keep to that too (see
+[Query summaries](#query-summaries)).
+
+## Request queue time
+
+`rack.request.queue.duration` shows when requests wait for a free thread before they reach Rails. It
+needs the proxy to send when it received each request, in an `X-Request-Start` header, or else an
+`X-Queue-Start` one. With NGINX:
+
+~~~
+proxy_set_header X-Request-Start "t=${msec}";
+proxy_set_header X-Queue-Start "";
+~~~
+
+With HAProxy, use `date(0,ms)`, as the microseconds of `%[date()]%[date_us()]` have no leading zeros,
+so the time could be misread:
+
+~~~
+http-request set-header X-Request-Start t=%[date(0,ms)]
+http-request del-header X-Queue-Start
+~~~
+
+The time is the seconds, milliseconds, or microseconds since the epoch, with or without `t=` before
+it. Without a header nothing is recorded, nor for a time that is invalid, in the future, or over an
+hour old. If the proxy's clock is ahead of the application's, the shortest waits look like times in the
+future and are left out, so keep the clocks synchronized. The time that Puma waited for a slow client
+to send the request body is left out of the wait.
+
+Have the proxy set or remove both headers, as above: a client can send them too, and would otherwise
+choose the wait that is recorded.
+
+## Query summaries
+
+`db.query.summary` is the name that Rails gives a query: `TRANSACTION`, or a model and an operation,
+such as `Article Load` or `Admin::User Update All`. It is never parsed from the SQL. A query with any
+other name has no summary, as an application can choose that name, which could change with each query
+or hold sensitive data:
+
+~~~ruby
+# "Article Load"
+Article.where(published: true).to_a
+
+# No summary
+Article.with_connection do |connection|
+  connection.select_all(sql, "Report for #{customer.email}")
+end
+~~~
+
+Only the shape of the name is checked, so do not put a value that changes in a name of that shape,
+such as `"Tenant#{id} Load"`. Rails names some of its own queries `SQL`, so they have no summary: before
+Rails 8.1, the one that loads the records of `eager_load`, and on any version, the one that first finds
+their ids, as when there is also a limit on a collection association.
+
+## Connection pools
+
+Each process reports its own pools each time the metrics are collected, without checking out a
+connection. `db.client.connection.pool.name` is the name of the database configuration in
+`config/database.yml`, and pools of the same name are added together.
+
+Alert when `db.client.connection.pending_requests` stays above zero, or when the `used` connections
+are close to the `limit`, for each process and pool. That needs a destination that keeps the
+dimensions, and tells the processes apart, as `:otlp` does by their `service.instance.id`, unless they
+share one that was set:
+
+- `:statsd` and `:new_relic` have no dimensions, so `db.client.connection.count` is the total of the
+  used and idle connections of every pool. The total `limit` leaves out the pools without a limit, so
+  do not compare the two when there are any.
+- With `:statsd` and `:signalfx`, the processes of a host send the same gauges, so their values cannot
+  be told apart. With `:statsd`, the last one to send replaces the others, which can hide a pool whose
+  threads are waiting.
+
+## Jobs enqueued
+
+`messaging.client.sent.messages` counts every attempt to enqueue a job. One that failed has an
+`error.type`, and one that succeeded has none, so count the jobs enqueued as those without it.
+
+- A job that a callback halted or skipped is not counted, as it was never sent. One whose callback
+  raised before it was sent is counted as failed, as Rails does not tell that apart from a failure to
+  send it. One whose callback raised after it was sent is counted as sent.
+- Before Rails 8.1, a job deferred until its transaction commits (`enqueue_after_transaction_commit`)
+  is counted as sent when it is deferred, even if the transaction rolls back. A skipped job that failed
+  to be enqueued before is counted as failed, as it keeps that error.
+- With `perform_all_later`, every job that Rails tries to enqueue is counted, as sent or failed. From
+  Rails 8.1, the jobs deferred until their transaction commits are counted only then, and not at all
+  if it rolls back. A failed job has the class of its
+  own `enqueue_error`, else of the exception raised, else `failed`. When it raises, every job not
+  marked as enqueued is counted as failed, which can include jobs that the adapter had yet to try, or
+  had sent without marking them.
+- Some adapters, such as Sidekiq's, say only how many jobs they enqueued. When only some were, both the
+  sent and the failed ones have the queue and job class only if all the jobs share them.
+
+
+---
+
+<!-- source: docs/rails-upgrading.md -->
+
+## Upgrading Rails
+
+What changes in a Rails application with each version of Rails Semantic Logger, newest first. The
+changes to Semantic Logger itself are in [Upgrading](upgrading.html).
+
 ## Upgrading to v6
 
 v6 requires Semantic Logger v6; see [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6)
@@ -6965,7 +7238,7 @@ OpenTelemetry conventions, and recorded apart from the logs.
 `config.rails_semantic_logger.format`, `ap_options`, `filter`, `console_logger`, and
 `add_file_appender` have warned since v5 and are gone: setting one raises `NoMethodError`, which names
 the `rails_semantic_logger:install` generator that converts them. Declare the destinations in the
-[appenders block](#configuring-where-logs-go-the-appenders-block) instead:
+[appenders block](rails.html#configuring-where-logs-go-the-appenders-block) instead:
 
 | Removed option | Instead |
 |----------------|---------|
@@ -7043,7 +7316,7 @@ silences it keeps working.
 
 The metrics take OpenTelemetry names where a convention exists, gain dimensions, and are recorded
 whatever is logged, so the log entries no longer carry a `metric`. Update any dashboard or alert
-that reads the old names; see [Metrics](#metrics) for the new ones:
+that reads the old names; see [Metrics](rails-metrics.html) for the new ones:
 
 | v5 | v6 |
 |----|----|
@@ -7097,7 +7370,7 @@ An exception with none of your application's frames, such as an
 `ActionController::InvalidAuthenticityToken` raised by Rails' own callbacks, now logs the framework's
 frames shortened by `Rails.backtrace_cleaner`, as in Rails' own log, such as
 `actionpack (8.1.4) lib/...`, rather than every frame with its absolute path. See
-[Cleaning exception backtraces](#cleaning-exception-backtraces).
+[Cleaning exception backtraces](rails.html#cleaning-exception-backtraces).
 
 `SemanticLogger.backtrace_cleaner` is now a `RailsSemanticLogger::BacktraceCleaner` that wraps
 `Rails.backtrace_cleaner`, and has only `#clean`. Add silencers and filters to
@@ -7147,7 +7420,7 @@ In `config/application.rb` and each `config/environments/*.rb`, the generator:
   block of Rails 6 and 7.0 when it holds only logger settings, and commented-out examples of another
   logger, such as `Syslog::Logger`. One with a condition, or a `RAILS_LOG_TO_STDOUT` block that does
   more, is left for you to move.
-* Writes an explicit [appenders block](#configuring-where-logs-go-the-appenders-block) at the top of
+* Writes an explicit [appenders block](rails.html#configuring-where-logs-go-the-appenders-block) at the top of
   each environment's settings, listing the appenders that Rails Semantic Logger was already
   creating, so that nothing changes until you edit them.
 * Carries the deprecated options (`format`, `ap_options`,
@@ -7177,7 +7450,7 @@ end
 
 `config.paths["log"].first` is the file Rails Semantic Logger wrote to by default,
 `log/production.log` under the application's root. Since the block now lists every destination,
-change it there: see [Common recipes](#common-recipes).
+change it there: see [Common recipes](rails.html#common-recipes).
 
 The generator writes no block where it cannot keep the same logging, and says why for each
 environment and each setting it left in place:
@@ -7244,7 +7517,7 @@ A request for a missing route, and the other exceptions in
 `ActionDispatch::ExceptionWrapper.silent_exceptions`, is now logged on one line, without the exception
 itself, when none of its frames is your application's. Semantic Logger's own error service appenders,
 such as `sentry_ruby`, therefore receive a message for it rather than an exception. See
-[Cleaning exception backtraces](#cleaning-exception-backtraces).
+[Cleaning exception backtraces](rails.html#cleaning-exception-backtraces).
 
 ### `config.filter_parameters` are redacted from every entry
 
@@ -7258,7 +7531,7 @@ them. To turn redaction off:
 config.rails_semantic_logger.redact_filter_parameters = false
 ~~~
 
-See [Redacting sensitive data](#redacting-sensitive-data).
+See [Redacting sensitive data](rails.html#redacting-sensitive-data).
 
 ### Call sites are recorded in development
 
@@ -7270,7 +7543,7 @@ In the Rails console it replaces capturing a backtrace for every entry. To turn 
 config.semantic_logger.call_site_level = nil
 ~~~
 
-See [Source file name, line number, and method](#source-file-name-line-number-and-method).
+See [Source file name, line number, and method](rails.html#source-file-name-line-number-and-method).
 
 ### Other log output changes
 
@@ -7322,7 +7595,7 @@ On Sidekiq 8 two of its own settings are now honored: `logged_job_attributes` ad
 the logging context, and `skip_default_job_logging` suppresses the `Start #perform` /
 `Completed #perform` messages (an alternative to
 `RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = false`). See
-[Sidekiq](#sidekiq) for the logging configuration.
+[Sidekiq](rails.html#sidekiq) for the logging configuration.
 
 ---
 
@@ -7339,7 +7612,7 @@ is that appenders are now reopened automatically after fork, so you can remove m
 In v4 the log file, its format, and any extra destinations were configured through several separate
 options (`format`, `add_file_appender`, `ap_options`, `filter`, `console_logger`) plus direct
 `config.semantic_logger.add_appender(...)` calls. In v5 all of that lives in one place, the
-[appenders block](#configuring-where-logs-go-the-appenders-block).
+[appenders block](rails.html#configuring-where-logs-go-the-appenders-block).
 
 These v4 options still work in v5 but emit a deprecation warning, and were **removed in v6**.
 Migrate them as follows:
@@ -7419,343 +7692,6 @@ anywhere:
 ~~~ruby
 SemanticLogger::Processor.instance.instance_variable_set(:@queue, Queue.new)
 ~~~
-
-
----
-
-<!-- source: docs/testing.md -->
-
-## Testing
-
-When testing application code, you often want to assert that it logged the right thing: the expected
-message, level, payload, or metric. Semantic Logger logs through a global, asynchronous pipeline, so
-you cannot simply read it back from a normal appender. Instead it ships a test helper that **captures
-log events in memory** during a block, so you can make assertions on them.
-
-The events are captured as raw `SemanticLogger::Log` objects, before any appender or formatter runs,
-so your assertions are not affected by how logging happens to be configured.
-
-Helpers are provided for both Minitest and RSpec. Other frameworks are covered further down.
-
-## Minitest
-
-### Step 1: install the helpers
-
-Add the helper methods to your tests, once, in `test_helper.rb`:
-
-~~~ruby
-Minitest::Test.include SemanticLogger::Test::Minitest
-~~~
-
-### Step 2: capture events
-
-Wrap the code under test in `semantic_logger_events`. It returns every log event created during the
-block:
-
-~~~ruby
-messages = semantic_logger_events do
-  User.new.enable!
-end
-~~~
-
-The events are captured in place of the appenders, so the captures of the appenders (see
-[Capturing what the logging thread knows](config.html#capturing-what-the-logging-thread-knows)), such
-as the current trace, or the Sentry scope, are not taken. Each event at `:error` and above has the
-backtrace of the code that logged it.
-
-By default it captures events from every class. To capture only the events from one class, pass that
-class as `klass:`:
-
-~~~ruby
-messages = semantic_logger_events(klass: ApiClient) do
-  # Only ApiClient log events created during this block are captured.
-end
-~~~
-
-Passing a class replaces that class's `logger` while the block runs, so it captures only the log calls
-made through that logger. Capture without a class instead when:
-
-- the code under test logs through a logger it got some other way, such as `SemanticLogger["Name"]`
-  or a logger handed to it by a framework;
-- an instance of the class called `logger` before the block, since each instance keeps the first
-  logger it is given; or
-- you need to assert on `name`: events captured through a class are named
-  `SemanticLogger::Test::CaptureLogEvents`, not after the class.
-
-### Step 3: assert on the events
-
-Check how many events were produced, then assert on each one with `assert_semantic_logger_event`:
-
-~~~ruby
-require_relative "test_helper"
-
-class UserTest < ActiveSupport::TestCase
-  describe User do
-    it "logs message" do
-      messages = semantic_logger_events do
-        User.new.enable!
-      end
-
-      # How many events were logged
-      assert_equal 2, messages.count, messages
-
-      # The first event
-      assert_semantic_logger_event(
-        messages[0],
-        level:   :info,
-        message: "User enabled"
-      )
-
-      # The second event
-      assert_semantic_logger_event(
-        messages[1],
-        level:   :debug,
-        message: "Completed"
-      )
-    end
-  end
-end
-~~~
-
-Every argument other than the event itself is optional, so you assert only on what matters to the
-test. The available checks are:
-
-| Argument | Checks |
-|----------|--------|
-| `message` | Exact match of the text message. |
-| `message_includes` | Partial (substring) match of the message. |
-| `level` | Log level: `:trace`, `:debug`, `:info`, `:warn`, `:error`, `:fatal`. |
-| `payload` | Exact match of the payload Hash. |
-| `payload_includes` | Partial match: the given keys/values, ignoring any others. |
-| `tags` | Tags active on the thread when logged. |
-| `named_tags` | Named tags active on the thread when logged. |
-| `name` | Class name of the logger. |
-| `exception` | The Ruby exception that was logged. |
-| `metric` | The metric name. |
-| `metric_amount` | The metric amount. |
-| `dimensions` | The metric dimensions. |
-| `context` | Named contexts captured with the entry. |
-| `time` | When the entry was created. |
-| `duration` | Duration of a measure call, in milliseconds. |
-| `backtrace` | The backtrace, if any: the one the log call supplied, or the one captured for each entry at `:error` and above. |
-| `call_site` | Where the entry was logged, a `SemanticLogger::CallSite`, when the level is at or above `SemanticLogger.call_site_level`, or the log call supplied one. |
-| `thread_name` | Name of the thread that logged the entry, or its object id when the thread has no name. |
-
-### Match part of a message or payload
-
-For assertions that should not break on incidental detail, match partially.
-
-Use `message_includes` for a substring of the message:
-
-~~~ruby
-assert_semantic_logger_event(
-  messages[0],
-  level:            :info,
-  message_includes: "enabled"
-)
-~~~
-
-Use `payload_includes` to assert specific payload keys while ignoring any extras. Compare with
-`payload`, which must match the whole Hash exactly:
-
-~~~ruby
-# Exact: the payload must be exactly these keys and values
-assert_semantic_logger_event(
-  messages[0],
-  level:   :info,
-  message: "User enabled",
-  payload: {first_name: "Jack", last_name: "Jones"}
-)
-
-# Partial: first_name must be present, other keys are ignored
-assert_semantic_logger_event(
-  messages[0],
-  level:            :info,
-  message:          "User enabled",
-  payload_includes: {first_name: "Jack"}
-)
-~~~
-
-For more examples, see the
-[Rails Semantic Logger tests](https://github.com/reidmorrison/rails_semantic_logger/blob/main/test/active_record_test.rb).
-
-## RSpec
-
-The RSpec helpers mirror the Minitest ones: a capture helper plus matchers for asserting on the
-captured events.
-
-### Step 1: install the helpers
-
-Require the helpers and include them, once, in `spec_helper.rb`:
-
-~~~ruby
-require "semantic_logger/test/rspec"
-
-RSpec.configure do |config|
-  config.include SemanticLogger::Test::RSpec
-end
-~~~
-
-### Step 2: capture events
-
-Wrap the code under test in `capture_semantic_logger_events`. It returns every log event created
-during the block, regardless of the global default log level:
-
-~~~ruby
-events = capture_semantic_logger_events do
-  User.new.enable!
-end
-~~~
-
-By default it captures events from every class. To capture only the events from one class, pass that
-class:
-
-~~~ruby
-events = capture_semantic_logger_events(ApiClient) do
-  # Only ApiClient log events created during this block are captured.
-end
-~~~
-
-Passing a class replaces that class's `logger` until the end of the example, not just the block, so
-it captures only the log calls made through that logger. Log calls made after the block are added to
-the same returned array, so check the event count before running more code that logs. Capture without
-a class instead when:
-
-- the code under test logs through a logger it got some other way, such as `SemanticLogger["Name"]`
-  or a logger handed to it by a framework;
-- an instance of the class called `logger` before the block, since each instance keeps the first
-  logger it is given; or
-- you need to assert on `name`: events captured through a class are named
-  `SemanticLogger::Test::CaptureLogEvents`, not after the class.
-
-### Step 3: assert on the events
-
-Use `be_a_semantic_logger_event` to assert on a single captured event:
-
-~~~ruby
-RSpec.describe User do
-  it "logs message" do
-    events = capture_semantic_logger_events do
-      User.new.enable!
-    end
-
-    expect(events.count).to eq(2)
-
-    expect(events[0]).to be_a_semantic_logger_event(
-      level:   :info,
-      message: "User enabled"
-    )
-
-    expect(events[1]).to be_a_semantic_logger_event(
-      level:   :debug,
-      message: "Completed"
-    )
-  end
-end
-~~~
-
-Every argument is optional, so you assert only on what matters to the test. The available checks are
-the same as the [Minitest table above](#step-3-assert-on-the-events), plus `message_includes`,
-`payload_includes`, and `exception_includes` for partial matches:
-
-~~~ruby
-expect(events[0]).to be_a_semantic_logger_event(
-  level:            :info,
-  message_includes: "enabled",
-  payload_includes: {first_name: "Jack"}
-)
-~~~
-
-An expected value that is a Class matches by type, and `:nil` asserts the attribute is `nil`:
-
-~~~ruby
-expect(events[0]).to be_a_semantic_logger_event(time: Time, exception: :nil)
-~~~
-
-### Match against a list of events
-
-`a_semantic_logger_event` is a composable alias, so it works inside `include` and other matchers:
-
-~~~ruby
-expect(events).to include(
-  a_semantic_logger_event(message: "User enabled")
-)
-~~~
-
-### Assert directly on a block
-
-`log_semantic_logger_event` captures the events for you and passes if any of them match. Pass `on:`
-to capture only one class's events:
-
-~~~ruby
-expect { User.new.enable! }.to(
-  log_semantic_logger_event(level: :info, message: "User enabled")
-)
-
-expect { ApiClient.new.call }.to(
-  log_semantic_logger_event(on: ApiClient, metric: "ApiClient/call")
-)
-~~~
-
-## Metrics
-
-The same helpers capture the metric calls (`increment`, `time`, `record`, `gauge`, and the `metric:` of log
-and `measure_*` calls) as they are made, whether or not a metric appender is present, and whatever
-the log level. While they capture, `collecting_metrics?` answers `true` on the logger they capture
-from: every logger, or the one of the class given as `klass:`.
-The blocks registered meanwhile with `observe_metrics` are called once, at the end, and what they
-report is captured too.
-`semantic_logger_metrics` and `assert_metric` for Minitest:
-
-~~~ruby
-metrics = semantic_logger_metrics { Signup.new.call(user) }
-assert_metric(metrics, name: "users.signup", kind: :counter, value: 1)
-assert_metric(metrics, name: "supplier.add_user", kind: :histogram, unit: "s", value: Float)
-~~~
-
-`capture_semantic_logger_metrics`, `a_semantic_logger_metric`, `be_a_semantic_logger_metric`, and
-`record_semantic_logger_metric` for RSpec:
-
-~~~ruby
-expect { Signup.new.call(user) }.to(
-  record_semantic_logger_metric(name: "users.signup", kind: :counter, value: 1)
-)
-~~~
-
-See [Test metrics](metrics.html#test-metrics) for the details.
-
-## Other test frameworks
-
-The same approach works anywhere: replace the logger with a
-`SemanticLogger::Test::CaptureLogEvents` instance. It looks and behaves like a normal logger, but
-keeps the raw log events in memory instead of writing them, so your assertions are unaffected by the
-configured appenders or their formats.
-
-~~~ruby
-logger = SemanticLogger::Test::CaptureLogEvents.new
-~~~
-
-Stub it onto a single class to capture just that class's logging:
-
-~~~ruby
-User.stub(:logger, logger) do
-  # Capture all logging calls to the User logger.
-end
-~~~
-
-Or stub the global processor to capture logging from every class:
-
-~~~ruby
-SemanticLogger::Logger.stub(:processor, logger) do
-  # Capture all log events during the block.
-end
-~~~
-
-Either way, the captured events are available as `logger.events`, and the metric calls as
-`logger.metric_events`.
-
-If you add helper methods for another framework like the Minitest ones, a pull request would be
-welcome.
 
 
 ---
@@ -8376,90 +8312,21 @@ SemanticLogger.add_signal_handler("USR1", "USR2", 100000)
 ## Centralized logging
 
 Once you run more than one process or server, reading log files one at a time stops scaling. A
-**centralized logging** system collects the events from every process into one place where you can
-search, filter, and build dashboards across all of them at once. This is where Semantic Logger's
-structured output pays off: the payload, tags, duration, and metrics on each entry arrive as real
-fields, not text that has to be re-parsed.
+**centralized logging** system collects the entries of every process in one place, where you can
+search, filter, and build dashboards across all of them at once. Semantic Logger's structured output
+pays off here: the payload, tags, duration, and metrics of each entry arrive as fields, not text that
+has to be parsed again.
 
-This walks through one popular stack end to end as a concrete example:
-
-* **Semantic Logger** forwards structured events from your application.
-* **Elasticsearch** stores and indexes them.
-* **Kibana** provides search and dashboards on top of Elasticsearch.
-
-The same shape applies to other aggregators (Graylog, Splunk, Loki, Logstash, Syslog). See
-[Other destinations](#other-destinations) and [Appenders](appenders.html).
-
-### Step 1: Run Elasticsearch and Kibana
-
-Install and start both. Any installation method works; these notes use
-[homebrew](https://brew.sh) on macOS, follow the product links for other platforms.
-
-~~~
-brew install elasticsearch
-brew install kibana
-~~~
-
-Start each one (follow the on-screen instructions to auto-start them), and confirm Elasticsearch is
-reachable, by default at `http://localhost:9200`, and Kibana at `http://localhost:5601`.
-
-### Step 2: Forward your application's logs
-
-Add the Elasticsearch appender so Semantic Logger ships every entry to Elasticsearch. In a Rails app
-using [rails_semantic_logger](rails.html), put this in an initializer; otherwise add it where you
-configure Semantic Logger at startup:
-
-~~~ruby
-SemanticLogger.add_appender(
-  appender: :elasticsearch,
-  url:      "http://localhost:9200"
-)
-~~~
-
-By default entries are written to a daily index named `semantic_logger-YYYY.MM.DD`, so the index
-pattern to search in Kibana is `semantic_logger-*`. See [Elasticsearch](appenders.html#elasticsearch)
-for options such as a custom index name or data streams.
-
-Restart the application and exercise it so it generates a few log entries. If nothing appears later,
-check the application's own log (for example `log/development.log`) for connection errors.
-
-### Step 3: View the logs in Kibana
-
-1. Open Kibana at [http://localhost:5601](http://localhost:5601).
-2. Create an **index pattern** (called a "data view" in newer Kibana versions) that matches
-   `semantic_logger-*`.
-3. When asked for the time field, choose `timestamp`.
-4. Open **Discover**. Your application's log entries appear. If the list is empty, widen the time
-   range in the top right.
-5. Add a few columns so each entry is readable at a glance, for example `host`, `level`, `name`, and
-   `message`.
-
-The exact menu names vary between Kibana versions, but the three things you need are always the same:
-an index pattern of `semantic_logger-*`, a time field of `timestamp`, and the Discover view.
-
-### Step 4: Search
-
-In Discover, query against the structured fields directly. A few examples:
-
-~~~
-# Only error level entries
-level: error
-
-# Only entries from one host
-host: mymachine
-
-# Find a value in the logging tags
-tags: 17262353
-~~~
-
-Because the payload, tags, and metrics are real fields, you can filter and build dashboards on them
-without writing log-parsing expressions.
+Today this is usually called observability: the logs and the metrics, and often traces, collected
+together. [Observability](observability.html) starts a complete stack on your machine with one
+command: the OpenTelemetry Collector, ClickHouse to store the logs and metrics, and Grafana with
+dashboards. Running it in production is described in [In production](clickhouse.html#in-production).
 
 ### Other destinations
 
-Elasticsearch and Kibana are just one option. Semantic Logger also forwards to other centralized
-logging systems and aggregators, including:
+Semantic Logger also sends to other centralized logging systems and aggregators, including:
 
+* Elasticsearch and OpenSearch
 * Logstash
 * Graylog
 * Splunk
@@ -8841,6 +8708,484 @@ the consuming application, which should run a tool such as
 [bundler-audit](https://github.com/rubysec/bundler-audit) against its own
 `Gemfile.lock`. Pinning dependencies with a committed lockfile, and verifying it in CI
 with `bundle install --frozen`, prevents an unexpected dependency from being pulled in.
+
+
+---
+
+<!-- source: docs/log.md -->
+
+## Log Event
+
+Every call to a logger (`logger.info`, `logger.measure_error`, and so on) builds a single **Log
+event** object. That object is the unit of work that flows through the whole pipeline: it is
+handed to each [filter](config.html#filtering), then to each appender's [formatter](config.html#custom-formatters), and
+finally written out by the [appender](appenders.html) itself, usually on a background thread so the
+calling application is not blocked.
+
+You meet the Log event whenever you customize Semantic Logger:
+
+* A **filter** Proc receives it and returns `true` to keep the entry. See [Filtering](config.html#filtering).
+* A **formatter** receives it and turns it into the final output (text, JSON, ...). See [Custom formatters](config.html#custom-formatters).
+* A custom **appender**'s `#log(log)` method receives it and writes it to a destination.
+
+In every one of those places you are reading the same object documented here.
+
+### The event is mutable
+
+The Log event is a plain mutable Ruby object: every attribute below has both a reader and a
+writer. All appenders share one event instance per log call, so change it only before it is handed
+to them: in an [`on_log`](config.html#capturing-context-with-on_log) subscriber, which runs for
+every entry, or in the `filter` of a logger instance, which runs for that logger's entries. For
+example, to add context to every entry:
+
+```ruby
+SemanticLogger.on_log do |log|
+  log.set_context(:request_id, Thread.current[:request_id])
+end
+```
+
+To redact sensitive data, see [Redacting sensitive data](security.html#redacting-sensitive-data).
+
+Do not change the event in an appender's `filter` or in a formatter: the appenders that ran before
+it have already written the event, and one that runs asynchronously may be reading it on its own
+thread at the same time.
+
+### Which fields are always present
+
+A handful of attributes are populated for **every** event:
+
+* `level`, `level_index`, `name`, `time`, `thread_name`, `tags`, `named_tags`.
+
+The rest are **situational**: they are set only when relevant to that particular call. For example
+`duration` is present only for `measure_*` calls, `exception` only when an exception was logged,
+`metric`/`metric_amount`/`dimensions` only for metrics, `backtrace` only when the log call supplied
+one or an appender that sends one captured it (see `capture_backtrace!` below), and `call_site` only
+when call site recording is enabled (`SemanticLogger.call_site_level`, `:error` by default) or the log
+call supplied one. Always guard against `nil` when reading a situational field.
+
+### Attributes
+
+|Attribute|Type|Description|
+|---------|----|-----------|
+|`level`|`Symbol`|Log level of the call: `:trace`, `:debug`, `:info`, `:warn`, `:error`, `:fatal`.|
+|`level_index`|`Integer`|Numeric form of the level for fast comparisons: `:trace=>0`, `:debug=>1`, `:info=>2`, `:warn=>3`, `:error=>4`, `:fatal=>5`.|
+|`name`|`String`|Class or component name supplied to the logger, for example the `"MyClass"` in `SemanticLogger["MyClass"]`.|
+|`message`|`String`|The text message. May be `nil` (for example, a metric-only event).|
+|`payload`|`Hash`|Structured data logged alongside the message. `nil` when none was supplied.|
+|`time`|`Time`|The moment the event was created.|
+|`thread_name`|`String`|Name (or id) of the thread that made the log call.|
+|`tags`|`Array<String>`|Tags active on the thread when the call was made.|
+|`named_tags`|`Hash<String, Object>`|Named tags active on the thread when the call was made.|
+|`context`|`Hash`|Named contexts captured in-line at the point the event was created. `nil` when none.|
+|`captures`|`Hash`|Objects an appender or its formatter captured in-line for its own use, such as the current trace (see [Capturing what the logging thread knows](config.html#capturing-what-the-logging-thread-knows)). Unlike `context`, formatters do not write them, except the one that captured them, as `:new_relic_logs` writes the linking metadata it captures. `nil` when none.|
+|`duration`|`Float`|Time in milliseconds taken by a `measure_*` call. `nil` for ordinary log calls.|
+|`exception`|`Exception`|The Ruby exception that was logged. `nil` when none. Use `each_exception` to walk a `cause` chain.|
+|`backtrace`|`Array<String>`|The backtrace of the code that made the log call: the one it supplied with `backtrace:`, or one captured on the logging thread by an appender that sends it, such as `:sentry_ruby`, or by an `on_log` subscriber (see `capture_backtrace!`), or, while the deprecated `SemanticLogger.backtrace_level` is set, for each entry at that level and above. `nil` otherwise.|
+|`call_site`|`SemanticLogger::CallSite`|Where the entry was logged: the one the log call supplied with `call_site:`, at any level, or else present only when the level is at or above `SemanticLogger.call_site_level`. `nil` for `call_site: false`. See [The call site](#the-call-site).|
+|`metric`|`String`|The metric name, present for log and `measure_*` calls given a `metric:`. See [Metrics](metrics.html#metrics-on-log-and-measure-calls).|
+|`metric_amount`|`Numeric`|Amount to add to a counter metric, for example the quantity purchased. A counter adds 1 when it is `nil`. A negative amount is still logged, but once a metric appender is present its metric is dropped, with a warning on the internal logger, see [Negative metric amounts are dropped](upgrading.html#negative-metric-amounts-are-dropped).|
+|`dimensions`|`Hash`|Dimensions (key/value labels) supplied for a metric.|
+
+### The call site
+
+`call_site` is a frozen value object that records where the entry was logged. See
+[Recording where each entry was logged](config.html#recording-where-each-entry-was-logged) for how
+it is found.
+
+|Method|Returns|Description|
+|------|-------|-----------|
+|`path`|`String`|The file, as in a backtrace, for example `"/app/models/order.rb"`.|
+|`line`|`Integer`|The line number in the file.|
+|`label`|`String` or `nil`|The label Ruby gives the frame, usually the method: `"Order#submit"` on Ruby 3.4 and later, `"submit"` on Ruby 3.2, 3.3, and JRuby.|
+|`file_name_and_line(short_name: false)`|`[String, Integer]`|The path and line. With `short_name: true` the file name has no directory, for example `"order.rb"`.|
+|`to_s`|`String`|The call site as a backtrace line, for example `"/app/models/order.rb:42:in 'Order#submit'"`.|
+
+~~~ruby
+class MyFormatter
+  def call(log, _logger)
+    site = log.call_site
+    location = site ? " (#{site.label} at #{File.basename(site.path)}:#{site.line})" : ""
+    "#{log.level_to_s} #{log.name} -- #{log.message}#{location}"
+  end
+end
+~~~
+
+### Helper methods
+
+These read-only helpers derive convenient values from the attributes above:
+
+|Method|Returns|Description|
+|------|-------|-----------|
+|`payload?`|`true`/`false`|Whether the event carries a non-empty payload.|
+|`dimensions?`|`true`/`false`|Whether the event has a metric with dimensions, a `Hash` that is not empty. The formatters write the dimensions only then.|
+|`payload_to_s`|`String` or `nil`|The payload rendered with `inspect`, or `nil` when absent.|
+|`metric_only?`|`true`/`false`|`true` when the event has a metric but no message and no exception. Its metric is recorded for the metric appenders, which take no log entries; log appenders leave the entry out unless their `metrics` option is true. See [Metrics in log appenders](metrics.html#metrics-in-log-appenders).|
+|`duration_to_s`|`String` or `nil`|The duration in milliseconds as a short string, for example `"12ms"`. `nil` when there is no duration.|
+|`duration_human`|`String` or `nil`|The duration in human readable form, scaling up to seconds, minutes, hours, or days as needed.|
+|`level_to_s`|`String`|The level as a single upper-case character, for example `"I"` for `:info`.|
+|`cleansed_message`|`String`|The message with Rails/ANSI color escape codes stripped. Used to keep terminal codes out of structured output.|
+|`each_exception`|Enumerator|Iterates the exception and its nested `cause` chain, yielding `(exception, depth)`.|
+|`backtrace_to_s(cleaner: nil)`|`String`|The exception backtrace as a string, including every exception in the `cause` chain. Lines are separated by a line break, with none before the first or after the last, so put your own line break before it. With a block, each cause's message and each backtrace line is replaced by the value the block returns, for example to escape it. With a `cleaner`, each backtrace is first cleaned as `backtrace_of` cleans it. Each cause is written as `Cause: Class: message`, with the class named as Ruby names it in `Exception#inspect`: the constant it was assigned to, even when the class overrides `self.name`, or for an anonymous class the class as Ruby writes it, such as `#<Class:0x000...>`. A cause's message, as written and as passed to the block, is always a `String`: when its `#message` raises, the message it was raised with is used instead, and a `nil` message is empty. Text in encodings that cannot be joined, such as a binary message and a UTF-8 backtrace line, is joined as UTF-8, and so are binary or US-ASCII backtrace lines that hold bytes outside ASCII, such as Ruby's own where no locale is set in a directory such as `café`, which would otherwise make the whole text binary or invalid US-ASCII.|
+|`backtrace_of(exception, cleaner: nil)`|`Array<String>` or `nil`|The backtrace of `exception` (this event's exception or one of its causes). With a [backtrace cleaner](config.html#cleaning-backtraces) object, such as `Rails.backtrace_cleaner` (not `true`, as the formatter option accepts), the lines it keeps, or the full backtrace when it keeps none; the exception is not changed. A cleaned backtrace, and each of its lines, is frozen and cached on the event.|
+|`exception_details(exception, source: false)`|`String` or `nil`|The detail Ruby's `Exception#detailed_message` adds to the message of `exception` (this event's exception or one of its causes), such as did_you_mean suggestions, without the class name. `source: true` also includes error_highlight's source snippet. `nil` when there is none. Always valid UTF-8, whatever the encoding of the exception's message, so convert a message that is not UTF-8 before joining them. Cached on the event.|
+|`file_name_and_line(short_name = false, from_exception: true)`|`[String, Integer]` or `nil`|The file name and line number from the event's call site, or else its backtrace or exception. `nil` when the event has no call site because the log call passed `call_site: false`. Pass `true` for just the base file name. With `from_exception: false`, the logged exception's backtrace, which is where it was raised, is not used.|
+|`to_h`|`Hash`|The event as a plain Hash (via the Raw formatter), including `host`, `application`, and `environment`. Handy for inspecting an event or building a custom formatter.|
+|`set_context(key, value)`|`Object`|Lazily initializes `context`, stores a key/value pair on it, and returns the value.|
+|`capture(key, value)`|`Object`|Lazily initializes `captures`, stores a key/value pair on it, and returns the value, for an appender that needs state of the logging thread, such as the current trace, that is not log data.|
+|`captured(key)`|`Object` or `nil`|The value captured with `key`, or `nil` when there is none.|
+|`capture_backtrace!`|`Array<String>`|Captures the backtrace of the code that made the log call, unless the event already has one, and returns it. Call it on the thread that logged the event: in an appender's source capture (see [Capturing what the logging thread knows](config.html#capturing-what-the-logging-thread-knows)) or an `on_log` subscriber. The frames of Semantic Logger, and of the capture above them, are left out. A backtrace is costly to build, so capture one only for the events that need it.|
+
+### Inspecting an event
+
+When writing a filter or formatter, the quickest way to see what a real event contains is to dump
+it with `to_h`:
+
+```ruby
+SemanticLogger.add_appender(
+  io:     $stdout,
+  filter: ->(log) do
+    pp log.to_h   # one-off: inspect the event during development
+    true
+  end
+)
+```
+
+
+---
+
+<!-- source: docs/testing.md -->
+
+## Testing
+
+When testing application code, you often want to assert that it logged the right thing: the expected
+message, level, payload, or metric. Semantic Logger logs through a global, asynchronous pipeline, so
+you cannot simply read it back from a normal appender. Instead it ships a test helper that **captures
+log events in memory** during a block, so you can make assertions on them.
+
+The events are captured as raw `SemanticLogger::Log` objects, before any appender or formatter runs,
+so your assertions are not affected by how logging happens to be configured.
+
+Helpers are provided for both Minitest and RSpec. Other frameworks are covered further down.
+
+## Minitest
+
+### Step 1: install the helpers
+
+Add the helper methods to your tests, once, in `test_helper.rb`:
+
+~~~ruby
+Minitest::Test.include SemanticLogger::Test::Minitest
+~~~
+
+### Step 2: capture events
+
+Wrap the code under test in `semantic_logger_events`. It returns every log event created during the
+block:
+
+~~~ruby
+messages = semantic_logger_events do
+  User.new.enable!
+end
+~~~
+
+The events are captured in place of the appenders, so the captures of the appenders (see
+[Capturing what the logging thread knows](config.html#capturing-what-the-logging-thread-knows)), such
+as the current trace, or the Sentry scope, are not taken. Each event at `:error` and above has the
+backtrace of the code that logged it.
+
+By default it captures events from every class. To capture only the events from one class, pass that
+class as `klass:`:
+
+~~~ruby
+messages = semantic_logger_events(klass: ApiClient) do
+  # Only ApiClient log events created during this block are captured.
+end
+~~~
+
+Passing a class replaces that class's `logger` while the block runs, so it captures only the log calls
+made through that logger. Capture without a class instead when:
+
+- the code under test logs through a logger it got some other way, such as `SemanticLogger["Name"]`
+  or a logger handed to it by a framework;
+- an instance of the class called `logger` before the block, since each instance keeps the first
+  logger it is given; or
+- you need to assert on `name`: events captured through a class are named
+  `SemanticLogger::Test::CaptureLogEvents`, not after the class.
+
+### Step 3: assert on the events
+
+Check how many events were produced, then assert on each one with `assert_semantic_logger_event`:
+
+~~~ruby
+require_relative "test_helper"
+
+class UserTest < ActiveSupport::TestCase
+  describe User do
+    it "logs message" do
+      messages = semantic_logger_events do
+        User.new.enable!
+      end
+
+      # How many events were logged
+      assert_equal 2, messages.count, messages
+
+      # The first event
+      assert_semantic_logger_event(
+        messages[0],
+        level:   :info,
+        message: "User enabled"
+      )
+
+      # The second event
+      assert_semantic_logger_event(
+        messages[1],
+        level:   :debug,
+        message: "Completed"
+      )
+    end
+  end
+end
+~~~
+
+Every argument other than the event itself is optional, so you assert only on what matters to the
+test. The available checks are:
+
+| Argument | Checks |
+|----------|--------|
+| `message` | Exact match of the text message. |
+| `message_includes` | Partial (substring) match of the message. |
+| `level` | Log level: `:trace`, `:debug`, `:info`, `:warn`, `:error`, `:fatal`. |
+| `payload` | Exact match of the payload Hash. |
+| `payload_includes` | Partial match: the given keys/values, ignoring any others. |
+| `tags` | Tags active on the thread when logged. |
+| `named_tags` | Named tags active on the thread when logged. |
+| `name` | Class name of the logger. |
+| `exception` | The Ruby exception that was logged. |
+| `metric` | The metric name. |
+| `metric_amount` | The metric amount. |
+| `dimensions` | The metric dimensions. |
+| `context` | Named contexts captured with the entry. |
+| `time` | When the entry was created. |
+| `duration` | Duration of a measure call, in milliseconds. |
+| `backtrace` | The backtrace, if any: the one the log call supplied, or the one captured for each entry at `:error` and above. |
+| `call_site` | Where the entry was logged, a `SemanticLogger::CallSite`, when the level is at or above `SemanticLogger.call_site_level`, or the log call supplied one. |
+| `thread_name` | Name of the thread that logged the entry, or its object id when the thread has no name. |
+
+### Match part of a message or payload
+
+For assertions that should not break on incidental detail, match partially.
+
+Use `message_includes` for a substring of the message:
+
+~~~ruby
+assert_semantic_logger_event(
+  messages[0],
+  level:            :info,
+  message_includes: "enabled"
+)
+~~~
+
+Use `payload_includes` to assert specific payload keys while ignoring any extras. Compare with
+`payload`, which must match the whole Hash exactly:
+
+~~~ruby
+# Exact: the payload must be exactly these keys and values
+assert_semantic_logger_event(
+  messages[0],
+  level:   :info,
+  message: "User enabled",
+  payload: {first_name: "Jack", last_name: "Jones"}
+)
+
+# Partial: first_name must be present, other keys are ignored
+assert_semantic_logger_event(
+  messages[0],
+  level:            :info,
+  message:          "User enabled",
+  payload_includes: {first_name: "Jack"}
+)
+~~~
+
+For more examples, see the
+[Rails Semantic Logger tests](https://github.com/reidmorrison/rails_semantic_logger/blob/main/test/active_record_test.rb).
+
+## RSpec
+
+The RSpec helpers mirror the Minitest ones: a capture helper plus matchers for asserting on the
+captured events.
+
+### Step 1: install the helpers
+
+Require the helpers and include them, once, in `spec_helper.rb`:
+
+~~~ruby
+require "semantic_logger/test/rspec"
+
+RSpec.configure do |config|
+  config.include SemanticLogger::Test::RSpec
+end
+~~~
+
+### Step 2: capture events
+
+Wrap the code under test in `capture_semantic_logger_events`. It returns every log event created
+during the block, regardless of the global default log level:
+
+~~~ruby
+events = capture_semantic_logger_events do
+  User.new.enable!
+end
+~~~
+
+By default it captures events from every class. To capture only the events from one class, pass that
+class:
+
+~~~ruby
+events = capture_semantic_logger_events(ApiClient) do
+  # Only ApiClient log events created during this block are captured.
+end
+~~~
+
+Passing a class replaces that class's `logger` until the end of the example, not just the block, so
+it captures only the log calls made through that logger. Log calls made after the block are added to
+the same returned array, so check the event count before running more code that logs. Capture without
+a class instead when:
+
+- the code under test logs through a logger it got some other way, such as `SemanticLogger["Name"]`
+  or a logger handed to it by a framework;
+- an instance of the class called `logger` before the block, since each instance keeps the first
+  logger it is given; or
+- you need to assert on `name`: events captured through a class are named
+  `SemanticLogger::Test::CaptureLogEvents`, not after the class.
+
+### Step 3: assert on the events
+
+Use `be_a_semantic_logger_event` to assert on a single captured event:
+
+~~~ruby
+RSpec.describe User do
+  it "logs message" do
+    events = capture_semantic_logger_events do
+      User.new.enable!
+    end
+
+    expect(events.count).to eq(2)
+
+    expect(events[0]).to be_a_semantic_logger_event(
+      level:   :info,
+      message: "User enabled"
+    )
+
+    expect(events[1]).to be_a_semantic_logger_event(
+      level:   :debug,
+      message: "Completed"
+    )
+  end
+end
+~~~
+
+Every argument is optional, so you assert only on what matters to the test. The available checks are
+the same as the [Minitest table above](#step-3-assert-on-the-events), plus `message_includes`,
+`payload_includes`, and `exception_includes` for partial matches:
+
+~~~ruby
+expect(events[0]).to be_a_semantic_logger_event(
+  level:            :info,
+  message_includes: "enabled",
+  payload_includes: {first_name: "Jack"}
+)
+~~~
+
+An expected value that is a Class matches by type, and `:nil` asserts the attribute is `nil`:
+
+~~~ruby
+expect(events[0]).to be_a_semantic_logger_event(time: Time, exception: :nil)
+~~~
+
+### Match against a list of events
+
+`a_semantic_logger_event` is a composable alias, so it works inside `include` and other matchers:
+
+~~~ruby
+expect(events).to include(
+  a_semantic_logger_event(message: "User enabled")
+)
+~~~
+
+### Assert directly on a block
+
+`log_semantic_logger_event` captures the events for you and passes if any of them match. Pass `on:`
+to capture only one class's events:
+
+~~~ruby
+expect { User.new.enable! }.to(
+  log_semantic_logger_event(level: :info, message: "User enabled")
+)
+
+expect { ApiClient.new.call }.to(
+  log_semantic_logger_event(on: ApiClient, metric: "ApiClient/call")
+)
+~~~
+
+## Metrics
+
+The same helpers capture the metric calls (`increment`, `time`, `record`, `gauge`, and the `metric:` of log
+and `measure_*` calls) as they are made, whether or not a metric appender is present, and whatever
+the log level. While they capture, `collecting_metrics?` answers `true` on the logger they capture
+from: every logger, or the one of the class given as `klass:`.
+The blocks registered meanwhile with `observe_metrics` are called once, at the end, and what they
+report is captured too.
+`semantic_logger_metrics` and `assert_metric` for Minitest:
+
+~~~ruby
+metrics = semantic_logger_metrics { Signup.new.call(user) }
+assert_metric(metrics, name: "users.signup", kind: :counter, value: 1)
+assert_metric(metrics, name: "supplier.add_user", kind: :histogram, unit: "s", value: Float)
+~~~
+
+`capture_semantic_logger_metrics`, `a_semantic_logger_metric`, `be_a_semantic_logger_metric`, and
+`record_semantic_logger_metric` for RSpec:
+
+~~~ruby
+expect { Signup.new.call(user) }.to(
+  record_semantic_logger_metric(name: "users.signup", kind: :counter, value: 1)
+)
+~~~
+
+See [Test metrics](metrics.html#test-metrics) for the details.
+
+## Other test frameworks
+
+The same approach works anywhere: replace the logger with a
+`SemanticLogger::Test::CaptureLogEvents` instance. It looks and behaves like a normal logger, but
+keeps the raw log events in memory instead of writing them, so your assertions are unaffected by the
+configured appenders or their formats.
+
+~~~ruby
+logger = SemanticLogger::Test::CaptureLogEvents.new
+~~~
+
+Stub it onto a single class to capture just that class's logging:
+
+~~~ruby
+User.stub(:logger, logger) do
+  # Capture all logging calls to the User logger.
+end
+~~~
+
+Or stub the global processor to capture logging from every class:
+
+~~~ruby
+SemanticLogger::Logger.stub(:processor, logger) do
+  # Capture all log events during the block.
+end
+~~~
+
+Either way, the captured events are available as `logger.events`, and the metric calls as
+`logger.metric_events`.
+
+If you add helper methods for another framework like the Minitest ones, a pull request would be
+welcome.
 
 
 ---
@@ -9467,7 +9812,7 @@ be created, such as one whose name a file already has, raises as a file that can
 In a Rails application, upgrade `rails_semantic_logger` to v6 together with Semantic Logger. The two
 gems keep their major versions in step: `rails_semantic_logger` v6 requires Semantic Logger v6, and
 `rails_semantic_logger` 5.4 requires Semantic Logger v5, so Bundler does not install it with v6. See
-[Upgrading to v6](rails.html#upgrading-to-v6) in the Rails guide for its own changes.
+[Upgrading to v6](rails-upgrading.html#upgrading-to-v6) in Upgrading Rails for its own changes.
 
 `rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
 Bundler can choose one of them, rather than 5.4, when the `Gemfile` lists `semantic_logger` with no
@@ -9861,7 +10206,7 @@ If you use [rails_semantic_logger](rails.html), its v5.3 release requires Semant
 turns on three of its new features by default: exception backtraces are cleaned with
 `Rails.backtrace_cleaner`, the keys in `config.filter_parameters` are redacted from every log entry,
 and in development each entry records its call site. Each changes the log output and can be turned
-off. See [Upgrading to v5.3](rails.html#upgrading-to-v53) for details.
+off. See [Upgrading to v5.3](rails-upgrading.html#upgrading-to-v53) for details.
 
 #### Other behaviour changes
 
@@ -10510,7 +10855,7 @@ If you use [rails_semantic_logger](rails.html), the companion gem's v5.1 release
 eager open above: a log file that cannot be opened is now caught during boot and the app falls back
 to standard error at the `:warn` level, rather than booting against a silently broken appender. v5.1
 also drops support for Sidekiq v4, v5, and v6. See
-[Upgrading to v5.1](rails.html#upgrading-to-v51) for details.
+[Upgrading to v5.1](rails-upgrading.html#upgrading-to-v51) for details.
 
 ### Upgrading to Semantic Logger v5.0
 
@@ -10614,7 +10959,7 @@ If you use [rails_semantic_logger](rails.html), the companion gem's v5 release m
 configuration into a single `config.rails_semantic_logger.appenders do |appenders| ... end` block.
 The v4 options (`format`, `add_file_appender`, `ap_options`, `filter`, `console_logger`) still work
 but are deprecated and will be removed in v6. See
-[Migrating from v4 to v5](rails.html#migrating-from-v4-to-v5) for the full before/after mapping.
+[Migrating from v4 to v5](rails-upgrading.html#migrating-from-v4-to-v5) for the full before/after mapping.
 
 ### Upgrading to Semantic Logger v4.18
 

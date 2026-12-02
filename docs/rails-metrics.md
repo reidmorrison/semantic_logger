@@ -1,0 +1,177 @@
+---
+layout: default
+title: Rails Metrics
+description: >-
+  The metrics that Rails Semantic Logger records for requests, queries, connection pools,
+  jobs, views, mailers, and the cache, under OpenTelemetry's names, and how to read them.
+---
+
+**Contents**
+
+* TOC
+{:toc}
+
+Rails Semantic Logger records metrics for requests, database queries, jobs, views, mailers, and the
+cache, whatever is logged. They are named after the
+[OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) where one
+exists, so dashboards built for those conventions work unchanged, and under the system that owns
+the event otherwise. Each duration histogram is in seconds, and
+`rails.action_controller.process_action.queries` counts queries.
+
+To see them on dashboards in development, run the observability generator: see
+[Rails Observability](rails-observability.html).
+
+## Send the metrics
+
+Nothing is sent until a [metric appender](metrics.html) is added, such as OTLP to a local
+OpenTelemetry Collector; until then a metric costs about 40 ns:
+
+~~~ruby
+config.rails_semantic_logger.appenders do |appenders|
+  appenders.add(file_name: "log/#{Rails.env}.log")
+  appenders.add(metric: :otlp)
+end
+~~~
+
+To record none of them, Sidekiq's included, set this in `config/application.rb` or
+`config/environments/*.rb`:
+
+~~~ruby
+config.rails_semantic_logger.metrics = false
+~~~
+
+## Every metric
+
+| Metric | Kind | What it measures | Dimensions |
+|--------|------|------------------|------------|
+| `http.server.request.duration` | histogram | Each request, from the first middleware until its body is closed | `http.request.method`, `url.scheme`, `http.route` (`/articles/:id`), `http.response.status_code`, `error.type` |
+| `rack.request.queue.duration` | histogram | How long each request waited between the proxy and the application; see [Request queue time](#request-queue-time) | |
+| `rails.action_controller.process_action.duration` | histogram | The controller action, without the middleware | `code.function.name` (`ArticlesController#show`), `http.response.status_code`, `error.type` |
+| `rails.action_controller.redirects` | counter | Redirects | `code.function.name`, `http.response.status_code` |
+| `rails.action_controller.halted_callbacks` | counter | Filter chains halted by a callback | `rails.action_controller.filter` |
+| `rails.action_controller.rescued_exceptions` | counter | Exceptions handled by `rescue_from` (Rails 8.1+) | `error.type` |
+| `rails.action_controller.unsafe_redirects` | counter | Open and path relative redirects reported with `:notify` (Rails 8.1+) | `rails.action_controller.redirect.kind` |
+| `rails.action_controller.csrf_events` | counter | CSRF checks that failed or fell back (Rails 8.2+) | `rails.action_controller.csrf.reason` |
+| `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` | histogram | Sending files and data, and fragment caching | `rails.cache.operation.name` (fragment cache) |
+| `rails.action_view.render.duration` | histogram | Each template, partial, layout, and collection rendered | `rails.action_view.render.kind`, `rails.action_view.template` (`articles/show.html.erb`) |
+| `rails.action_controller.process_action.queries` | histogram | The queries an action sent to the database before it returned: all but schema and transaction statements, and those served from the query cache. A high count points to an N+1 query | `code.function.name` |
+| `db.client.operation.duration` | histogram | Each query sent to the database (not cached, schema, or explain queries) | `db.system.name`, `db.namespace`, `db.query.summary` (`Article Load`), `error.type` |
+| `db.client.connection.count` | up-down counter | The open connections of each pool. A dead connection, which a thread checked out and never returned before it ended, is `used` until Rails reclaims it | `db.client.connection.pool.name` (`primary`), `db.client.connection.state` (`used` or `idle`) |
+| `db.client.connection.limit` | up-down counter | The most connections each pool allows. None for a pool without a limit (Rails 8.1+) | `db.client.connection.pool.name` |
+| `db.client.connection.pending_requests` | up-down counter | The threads waiting for a connection from each pool | `db.client.connection.pool.name` |
+| `rails.active_record.strict_loading_violations` | counter | Strict loading violations, with `action_on_strict_loading_violation = :log` | `rails.active_record.model` (`Article`), `rails.active_record.association` (`comments`) |
+| `messaging.client.sent.messages` | counter | Attempts to enqueue a job, including those that failed; see [Jobs enqueued](#jobs-enqueued) | `messaging.system.name` (`active_job`), `messaging.destination.name` (the queue), `active_job.job.class`, `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `error.type` |
+| `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `active_job.job.class` |
+| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job` or `sidekiq`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `active_job.job.class` or `sidekiq.job.class`, by the system, `error.type` |
+| `active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class` |
+| `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, and for the first three `error.type` |
+| `active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, `active_job.step.name`, `active_job.step.interrupted`, `error.type` |
+| `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
+| `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
+| `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
+
+Sidekiq's own metrics are described in [Sidekiq metrics](rails.html#sidekiq-metrics). A job that Active Job
+runs on Sidekiq is recorded by both, under `messaging.system.name` `active_job` and `sidekiq`: sum
+one system or the other, never both.
+
+`error.type` is set only when the operation did not complete as usual. It is the exception's class, or
+for a request without one, the status code of a 5xx response. These are its other values:
+
+- `failed` and `partial`, when `perform_all_later` enqueued none or only some of its jobs, without
+  raising. A job that it did not enqueue is also counted as `failed` when nothing says why.
+- `aborted`, when a callback halted a job. A job halted as it was enqueued is timed, with `aborted`,
+  but not counted as sent.
+- `enqueue_error`, when Solid Queue could not enqueue a recurring task.
+- `_OTHER`, when the exception's class has no name.
+
+Every dimension has a small, fixed set of values, so no id, path, or
+SQL text becomes a series, as long as the application's own names keep to that too (see
+[Query summaries](#query-summaries)).
+
+## Request queue time
+
+`rack.request.queue.duration` shows when requests wait for a free thread before they reach Rails. It
+needs the proxy to send when it received each request, in an `X-Request-Start` header, or else an
+`X-Queue-Start` one. With NGINX:
+
+~~~
+proxy_set_header X-Request-Start "t=${msec}";
+proxy_set_header X-Queue-Start "";
+~~~
+
+With HAProxy, use `date(0,ms)`, as the microseconds of `%[date()]%[date_us()]` have no leading zeros,
+so the time could be misread:
+
+~~~
+http-request set-header X-Request-Start t=%[date(0,ms)]
+http-request del-header X-Queue-Start
+~~~
+
+The time is the seconds, milliseconds, or microseconds since the epoch, with or without `t=` before
+it. Without a header nothing is recorded, nor for a time that is invalid, in the future, or over an
+hour old. If the proxy's clock is ahead of the application's, the shortest waits look like times in the
+future and are left out, so keep the clocks synchronized. The time that Puma waited for a slow client
+to send the request body is left out of the wait.
+
+Have the proxy set or remove both headers, as above: a client can send them too, and would otherwise
+choose the wait that is recorded.
+
+## Query summaries
+
+`db.query.summary` is the name that Rails gives a query: `TRANSACTION`, or a model and an operation,
+such as `Article Load` or `Admin::User Update All`. It is never parsed from the SQL. A query with any
+other name has no summary, as an application can choose that name, which could change with each query
+or hold sensitive data:
+
+~~~ruby
+# "Article Load"
+Article.where(published: true).to_a
+
+# No summary
+Article.with_connection do |connection|
+  connection.select_all(sql, "Report for #{customer.email}")
+end
+~~~
+
+Only the shape of the name is checked, so do not put a value that changes in a name of that shape,
+such as `"Tenant#{id} Load"`. Rails names some of its own queries `SQL`, so they have no summary: before
+Rails 8.1, the one that loads the records of `eager_load`, and on any version, the one that first finds
+their ids, as when there is also a limit on a collection association.
+
+## Connection pools
+
+Each process reports its own pools each time the metrics are collected, without checking out a
+connection. `db.client.connection.pool.name` is the name of the database configuration in
+`config/database.yml`, and pools of the same name are added together.
+
+Alert when `db.client.connection.pending_requests` stays above zero, or when the `used` connections
+are close to the `limit`, for each process and pool. That needs a destination that keeps the
+dimensions, and tells the processes apart, as `:otlp` does by their `service.instance.id`, unless they
+share one that was set:
+
+- `:statsd` and `:new_relic` have no dimensions, so `db.client.connection.count` is the total of the
+  used and idle connections of every pool. The total `limit` leaves out the pools without a limit, so
+  do not compare the two when there are any.
+- With `:statsd` and `:signalfx`, the processes of a host send the same gauges, so their values cannot
+  be told apart. With `:statsd`, the last one to send replaces the others, which can hide a pool whose
+  threads are waiting.
+
+## Jobs enqueued
+
+`messaging.client.sent.messages` counts every attempt to enqueue a job. One that failed has an
+`error.type`, and one that succeeded has none, so count the jobs enqueued as those without it.
+
+- A job that a callback halted or skipped is not counted, as it was never sent. One whose callback
+  raised before it was sent is counted as failed, as Rails does not tell that apart from a failure to
+  send it. One whose callback raised after it was sent is counted as sent.
+- Before Rails 8.1, a job deferred until its transaction commits (`enqueue_after_transaction_commit`)
+  is counted as sent when it is deferred, even if the transaction rolls back. A skipped job that failed
+  to be enqueued before is counted as failed, as it keeps that error.
+- With `perform_all_later`, every job that Rails tries to enqueue is counted, as sent or failed. From
+  Rails 8.1, the jobs deferred until their transaction commits are counted only then, and not at all
+  if it rolls back. A failed job has the class of its
+  own `enqueue_error`, else of the exception raised, else `failed`. When it raises, every job not
+  marked as enqueued is counted as failed, which can include jobs that the adapter had yet to try, or
+  had sent without marking them.
+- Some adapters, such as Sidekiq's, say only how many jobs they enqueued. When only some were, both the
+  sent and the failed ones have the queue and job class only if all the jobs share them.

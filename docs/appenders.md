@@ -905,8 +905,9 @@ Note: `:trace` level messages are mapped to `:debug`.
 ### Elasticsearch
 
 Forward all log entries to Elasticsearch (requires the `elasticsearch` gem). By default entries are
-written to a daily index named `semantic_logger-YYYY.MM.DD`. `index:` sets the name before the date,
-and `date_pattern:` the date, such as `"%Y.%m"` for a monthly index:
+written to a daily index named `semantic_logger-YYYY.MM.DD`, so search them in Kibana with a data view
+of `semantic_logger-*` and the time field `timestamp`. `index:` sets the name before the date, and
+`date_pattern:` the date, such as `"%Y.%m"` for a monthly index:
 
 ~~~ruby
 SemanticLogger.add_appender(
@@ -939,8 +940,6 @@ thread when it writes in batches, as it does by default, or with `async: true`. 
 and without `async: true`, it is the thread that writes to every appender, so the other appenders
 wait too; with `SemanticLogger.sync!`, that is the thread that logged, and every other thread that
 logs waits for it. The entries still not indexed are discarded, and reported to the internal logger.
-
-For an end-to-end walkthrough with Kibana, see [Centralized Logging](operations.html#centralized-logging).
 
 ### OpenSearch
 

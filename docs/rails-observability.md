@@ -1,0 +1,237 @@
+---
+layout: default
+title: Rails Observability
+description: >-
+  One generator adds a local OpenTelemetry Collector, ClickHouse, and Grafana to a Rails
+  application, with dashboards for requests, the database, jobs, and the logs, so that you can see
+  what Rails Semantic Logger records while you develop.
+---
+
+**Contents**
+
+* TOC
+{:toc}
+
+Rails Semantic Logger records structured logs and [metrics](rails-metrics.html) for every request,
+query, and job. One generator adds a stack that collects them on your machine and shows them in
+Grafana, so that you can see what your application is doing, while you develop, with nothing to sign
+up for:
+
+~~~shell
+bin/rails generate rails_semantic_logger:observability
+docker compose -f compose.observability.yml up -d
+bin/rails semantic_logger:traffic
+open http://localhost:3001
+~~~
+
+Grafana opens on the Rails dashboard. The stack is the one described in
+[Observability](observability.html), with four dashboards made for Rails:
+
+![Your Rails application sends logs and metrics over OTLP to the OpenTelemetry Collector, which writes them to ClickHouse, where Grafana reads them](images/observability-pipeline.svg)
+
+The stack is for development only: Grafana needs no sign-in, and ClickHouse has a fixed password, so
+each of its ports listens only on your own machine. To send the same logs and metrics to a shared stack, see
+[Production](#production).
+
+## Add the stack
+
+Run the generator in the root of the application. It needs Rails Semantic Logger 6.0 or later, and
+Docker with Compose to run the stack.
+
+~~~shell
+bin/rails generate rails_semantic_logger:observability
+~~~
+
+It writes:
+
+| File | What it is |
+|------|------------|
+| `compose.observability.yml` | The stack: ClickHouse, the OpenTelemetry Collector, and Grafana |
+| `observability/otel-collector.yaml` | Receives OTLP on port 4318 and writes the logs and metrics to ClickHouse, keeping them for 72 hours |
+| `observability/grafana/` | Grafana's ClickHouse data source, and the Rails, Database, Jobs, and Logs dashboards |
+| `lib/tasks/semantic_logger.rake` | `bin/rails semantic_logger:traffic`, which sends sample requests, log entries, and metrics |
+
+It then runs `rails_semantic_logger:install`, which writes an explicit appenders block into each
+environment file, unless the application already declares its appenders (see
+[Configuring where logs go](rails.html#configuring-where-logs-go-the-appenders-block)), and adds two
+OTLP appenders to the development one. In a new application, `config/environments/development.rb`
+then has:
+
+~~~ruby
+config.rails_semantic_logger.appenders do |appenders|
+  appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: {color: {ap: {multiline: false}}})
+  appenders.add_server(io: $stdout, formatter: :color)
+  appenders.add_console(io: $stderr, formatter: :color)
+
+  # Send the logs and metrics to the local observability stack in compose.observability.yml:
+  # the OpenTelemetry Collector on localhost:4318, ClickHouse, and Grafana on http://localhost:3001.
+  # Added by `bin/rails generate rails_semantic_logger:observability`.
+  appenders.add(appender: :otlp)
+  appenders.add(metric: :otlp, interval: 10)
+end
+
+# The service.name of the logs and metrics sent to the observability stack.
+config.semantic_logger.application = "my_shop"
+~~~
+
+The log file and the screen keep working as before: the OTLP appenders are added beside them. The
+metrics are sent every 10 seconds, the interval that the dashboards are built for.
+
+The generator changes no other environment, and adds only what development is missing:
+
+* When development already sends its logs or its metrics over OTLP, it adds only the other one.
+* When an OTLP appender applies only some of the time, such as one added with `add_server` or inside
+  a condition, it leaves it as it is and says so, since another would send each entry twice.
+* When it finds no appenders block to add them to, it says so, and shows the lines to add.
+
+## Start it and look around
+
+Start the stack, then send some sample data so that the dashboards have something to show:
+
+~~~shell
+docker compose -f compose.observability.yml up -d
+bin/rails semantic_logger:traffic
+open http://localhost:3001
+~~~
+
+`semantic_logger:traffic` sends 50 requests to the application, and 5 more to a page that does not
+exist, a sample metric, and a sample error.
+Send more with `bin/rails semantic_logger:traffic COUNT=200`, or start `bin/rails server` and use the
+application: everything that it logs and records in development now goes to the stack as well.
+
+Grafana needs no login. Its dashboards are in the Semantic Logger folder, and the time range at the
+top right applies to every panel: choose the last 15 minutes while you try it out.
+
+ClickHouse answers SQL at `http://localhost:8123/play`, with the user `dev` and the password `dev`.
+The tables it holds, and queries to start from, are described in
+[Observability](observability.html#query-clickhouse). Its queries are for Semantic Logger's own demo:
+here, use the user `dev` and the password `dev`, and your application's name as the `ServiceName`.
+
+### The dashboards
+
+Each dashboard answers one question. Its service menu, at the top, chooses the application, by its
+`config.semantic_logger.application`.
+
+| Dashboard | It answers | Panels |
+|-----------|------------|--------|
+| **Rails**, the home page | How are the requests doing, and which actions need attention? | Request rate by status, request latency (p50, p95, p99), the share of server errors, the slowest routes and controller actions, render time by kind, and cache hits against misses |
+| **Database** | Is the database, or how the application uses it, slowing it down? | Queries, time in queries, and p95 by query (such as `Order Load`), failed queries, queries by total time, the actions that send the most queries (a sign of N+1 queries), strict loading violations, and the connection pools: connections used against the limit, and threads waiting for one |
+| **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards |
+| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by text, request, action, job, exception, and process |
+
+Each dashboard also has a process menu, which shows every process, or one of them, so that one Puma
+worker with a full connection pool, or one process whose requests are slow, is not hidden by the
+others. A
+link to the logs keeps the process.
+
+Hover over the title of a panel to read what it shows and where its numbers come from. Rates are
+per second, and every duration is in seconds.
+
+### From a number to its log entries
+
+Click a row or a line on the Rails, Database, or Jobs dashboards, such as an action, a query, a
+failed job, or an exception, to open the Logs dashboard with its filters set: the log entries behind
+that number, in the same time range and process.
+
+* **An action**, such as `OrdersController#show`, finds every entry of its requests, not only the
+  one that Rails logs when the request completes, by their `request_id` named tag. Add the tag, as
+  below, or the filter finds only the entries that name the action.
+* **A query** finds the entries whose message is its name, such as `Order Load`. Rails logs each
+  query at `:debug`, so it finds them in development, and elsewhere only the
+  [slow queries](rails.html#slow-queries).
+* **A job** finds the entries about the job, and those logged while it ran.
+* **An exception** finds the entries logged with it, and those of an exception that it caused, such
+  as a failed query behind an error in a view.
+
+## Get more from the dashboards
+
+Some panels stay empty until the application sends what they show.
+
+**The request of each log entry.** Rails sets no named tags in development. Add the request id, so
+that the Logs dashboard can show every entry of a request, in `config/application.rb`:
+
+~~~ruby
+config.log_tags = {request_id: :request_id}
+~~~
+
+See [Named tags](rails.html#named-tags) for more.
+
+**Strict loading violations.** The panel shows the associations that were loaded lazily, where N+1
+queries start, once strict loading reports rather than raises. See
+[Strict loading violations](rails.html#strict-loading-violations).
+
+**Request queue time.** How long each request waited for a free Puma thread needs a proxy in front of
+the application to send the time it received the request. In development there is usually none. See
+[Request queue time](rails-metrics.html#request-queue-time).
+
+**Releases.** Every dashboard marks each release with a purple line, so that you can see whether a
+change began with one, once the application sends its version. Set `service.version` for both OTLP
+appenders when the application starts, such as from your deploy:
+
+~~~shell
+OTEL_RESOURCE_ATTRIBUTES="service.version=$(git rev-parse --short HEAD)" bin/rails server
+~~~
+
+Or pass it to each appender with `resource_attributes: {"service.version" => "1.4.2"}`. A process that
+starts with another version than the one that started before it is a release, so a rollback is
+marked too, and a restart of the same version is not. Changes less than 10 minutes apart, as when
+the old and new processes of a rolling deploy start in turn, are marked once, and again if they end on
+another version, such as a rollback soon after a release. The oldest version in the data that is kept
+is never marked, as nothing shows what ran before it.
+
+**Jobs.** The Jobs dashboard shows Active Job. Sidekiq's own metrics are recorded too (see
+[Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
+
+## Try the demo
+
+To see every panel filled without an application of your own, run the demo in a checkout of
+[rails_semantic_logger](https://github.com/reidmorrison/rails_semantic_logger). It builds a Rails
+application with the generator, adds endpoints that are fast, slow, failing, and full of N+1 queries,
+and keeps sending traffic to them:
+
+~~~shell
+git clone https://github.com/reidmorrison/rails_semantic_logger.git
+cd rails_semantic_logger
+docker compose -f demo/compose.yml up --build -d
+open http://localhost:3001
+~~~
+
+Its [README](https://github.com/reidmorrison/rails_semantic_logger/tree/main/demo) lists the tasks
+that send a burst of requests, a burst of errors, or use up the database connections.
+
+## Stop or remove it
+
+~~~shell
+docker compose -f compose.observability.yml stop        # stop it, keeping the data
+docker compose -f compose.observability.yml down -v     # remove it, and delete its data
+~~~
+
+While the stack is stopped, the OTLP appenders cannot connect, and say so on the screen. That is
+expected: start the stack again, or comment out the two `appenders.add` lines that the generator
+added to `config/environments/development.rb`.
+
+To remove it for good, delete those lines and the files in [Add the stack](#add-the-stack).
+
+### When something does not work
+
+* **A port is in use.** The stack uses ports 3001 (Grafana), 4318 (the Collector), and 8123
+  (ClickHouse). Stop what else uses them, or change the port on this host in its `ports:` entry in
+  `compose.observability.yml`, such as `127.0.0.1:3002:3000` for Grafana on 3002. When you change 4318, point the application at the new one with
+  `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4319`.
+* **ClickHouse stops with `memory limit exceeded`.** It needs about 1 GB of memory: give Docker more,
+  such as with `colima start --memory 4`.
+* **The dashboards are empty.** Check that the time range covers when the data was sent, and that the
+  service menu names the application. Metrics arrive up to 10 seconds after they are recorded.
+
+## Production
+
+The generated stack keeps its data for 72 hours, has fixed passwords, and has no disk queue: it is
+not meant to run in production. In production, the application should write only to its own host,
+such as to a Collector beside it, which owns the network, the retries, and a buffer on disk. See
+[In production](clickhouse.html#in-production) for how to send the same logs and metrics to a
+ClickHouse that you run, and [Appenders](appenders.html) and [Metrics](metrics.html) for every other
+destination.
+
+The dashboards in `observability/grafana/dashboards/` read the tables that the Collector's
+ClickHouse exporter creates, so they work against any ClickHouse that it writes to: import them into
+your own Grafana and point the data source at it.

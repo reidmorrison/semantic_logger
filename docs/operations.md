@@ -625,90 +625,21 @@ SemanticLogger.add_signal_handler("USR1", "USR2", 100000)
 ## Centralized logging
 
 Once you run more than one process or server, reading log files one at a time stops scaling. A
-**centralized logging** system collects the events from every process into one place where you can
-search, filter, and build dashboards across all of them at once. This is where Semantic Logger's
-structured output pays off: the payload, tags, duration, and metrics on each entry arrive as real
-fields, not text that has to be re-parsed.
+**centralized logging** system collects the entries of every process in one place, where you can
+search, filter, and build dashboards across all of them at once. Semantic Logger's structured output
+pays off here: the payload, tags, duration, and metrics of each entry arrive as fields, not text that
+has to be parsed again.
 
-This walks through one popular stack end to end as a concrete example:
-
-* **Semantic Logger** forwards structured events from your application.
-* **Elasticsearch** stores and indexes them.
-* **Kibana** provides search and dashboards on top of Elasticsearch.
-
-The same shape applies to other aggregators (Graylog, Splunk, Loki, Logstash, Syslog). See
-[Other destinations](#other-destinations) and [Appenders](appenders.html).
-
-### Step 1: Run Elasticsearch and Kibana
-
-Install and start both. Any installation method works; these notes use
-[homebrew](https://brew.sh) on macOS, follow the product links for other platforms.
-
-~~~
-brew install elasticsearch
-brew install kibana
-~~~
-
-Start each one (follow the on-screen instructions to auto-start them), and confirm Elasticsearch is
-reachable, by default at `http://localhost:9200`, and Kibana at `http://localhost:5601`.
-
-### Step 2: Forward your application's logs
-
-Add the Elasticsearch appender so Semantic Logger ships every entry to Elasticsearch. In a Rails app
-using [rails_semantic_logger](rails.html), put this in an initializer; otherwise add it where you
-configure Semantic Logger at startup:
-
-~~~ruby
-SemanticLogger.add_appender(
-  appender: :elasticsearch,
-  url:      "http://localhost:9200"
-)
-~~~
-
-By default entries are written to a daily index named `semantic_logger-YYYY.MM.DD`, so the index
-pattern to search in Kibana is `semantic_logger-*`. See [Elasticsearch](appenders.html#elasticsearch)
-for options such as a custom index name or data streams.
-
-Restart the application and exercise it so it generates a few log entries. If nothing appears later,
-check the application's own log (for example `log/development.log`) for connection errors.
-
-### Step 3: View the logs in Kibana
-
-1. Open Kibana at [http://localhost:5601](http://localhost:5601).
-2. Create an **index pattern** (called a "data view" in newer Kibana versions) that matches
-   `semantic_logger-*`.
-3. When asked for the time field, choose `timestamp`.
-4. Open **Discover**. Your application's log entries appear. If the list is empty, widen the time
-   range in the top right.
-5. Add a few columns so each entry is readable at a glance, for example `host`, `level`, `name`, and
-   `message`.
-
-The exact menu names vary between Kibana versions, but the three things you need are always the same:
-an index pattern of `semantic_logger-*`, a time field of `timestamp`, and the Discover view.
-
-### Step 4: Search
-
-In Discover, query against the structured fields directly. A few examples:
-
-~~~
-# Only error level entries
-level: error
-
-# Only entries from one host
-host: mymachine
-
-# Find a value in the logging tags
-tags: 17262353
-~~~
-
-Because the payload, tags, and metrics are real fields, you can filter and build dashboards on them
-without writing log-parsing expressions.
+Today this is usually called observability: the logs and the metrics, and often traces, collected
+together. [Observability](observability.html) starts a complete stack on your machine with one
+command: the OpenTelemetry Collector, ClickHouse to store the logs and metrics, and Grafana with
+dashboards. Running it in production is described in [In production](clickhouse.html#in-production).
 
 ### Other destinations
 
-Elasticsearch and Kibana are just one option. Semantic Logger also forwards to other centralized
-logging systems and aggregators, including:
+Semantic Logger also sends to other centralized logging systems and aggregators, including:
 
+* Elasticsearch and OpenSearch
 * Logstash
 * Graylog
 * Splunk

@@ -630,7 +630,7 @@ be created, such as one whose name a file already has, raises as a file that can
 In a Rails application, upgrade `rails_semantic_logger` to v6 together with Semantic Logger. The two
 gems keep their major versions in step: `rails_semantic_logger` v6 requires Semantic Logger v6, and
 `rails_semantic_logger` 5.4 requires Semantic Logger v5, so Bundler does not install it with v6. See
-[Upgrading to v6](rails.html#upgrading-to-v6) in the Rails guide for its own changes.
+[Upgrading to v6](rails-upgrading.html#upgrading-to-v6) in Upgrading Rails for its own changes.
 
 `rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
 Bundler can choose one of them, rather than 5.4, when the `Gemfile` lists `semantic_logger` with no
@@ -1024,7 +1024,7 @@ If you use [rails_semantic_logger](rails.html), its v5.3 release requires Semant
 turns on three of its new features by default: exception backtraces are cleaned with
 `Rails.backtrace_cleaner`, the keys in `config.filter_parameters` are redacted from every log entry,
 and in development each entry records its call site. Each changes the log output and can be turned
-off. See [Upgrading to v5.3](rails.html#upgrading-to-v53) for details.
+off. See [Upgrading to v5.3](rails-upgrading.html#upgrading-to-v53) for details.
 
 #### Other behaviour changes
 
@@ -1673,7 +1673,7 @@ If you use [rails_semantic_logger](rails.html), the companion gem's v5.1 release
 eager open above: a log file that cannot be opened is now caught during boot and the app falls back
 to standard error at the `:warn` level, rather than booting against a silently broken appender. v5.1
 also drops support for Sidekiq v4, v5, and v6. See
-[Upgrading to v5.1](rails.html#upgrading-to-v51) for details.
+[Upgrading to v5.1](rails-upgrading.html#upgrading-to-v51) for details.
 
 ### Upgrading to Semantic Logger v5.0
 
@@ -1777,7 +1777,7 @@ If you use [rails_semantic_logger](rails.html), the companion gem's v5 release m
 configuration into a single `config.rails_semantic_logger.appenders do |appenders| ... end` block.
 The v4 options (`format`, `add_file_appender`, `ap_options`, `filter`, `console_logger`) still work
 but are deprecated and will be removed in v6. See
-[Migrating from v4 to v5](rails.html#migrating-from-v4-to-v5) for the full before/after mapping.
+[Migrating from v4 to v5](rails-upgrading.html#migrating-from-v4-to-v5) for the full before/after mapping.
 
 ### Upgrading to Semantic Logger v4.18
 

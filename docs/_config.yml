@@ -43,38 +43,44 @@ project:
     framework for Ruby & Rails. Supports Syslog, Graylog, Elasticsearch,
     Splunk, Loggly, New Relic, Bugsnag, MongoDB, HTTP(S).
 
-# The sidebar. Eleven pages, which is why this is a grouped sidebar and not the
-# row of eleven header buttons it replaces: that row could not hold them on a
-# phone, and gave no sense of position on a desktop either.
+# The sidebar, grouped by what the reader is doing. Order within a group is
+# reading order, not alphabetical.
 #
-# Order within a group is reading order, not alphabetical.
+# Rails has a group of its own: a Rails application configures everything
+# through rails_semantic_logger, so its pages are read together and apart from
+# the plain Ruby ones. Their labels name Rails, as Metrics, Observability and
+# Upgrading would otherwise each appear twice.
 nav:
   - group: Start here
     items:
-      - { page: index.html,      label: Overview }
-      - { page: api.html,        label: Guide }
+      - { page: index.html,               label: Overview }
+      - { page: api.html,                 label: Guide }
+      - { page: observability.html,       label: Observability }
 
   - group: Configuration
     items:
-      - { page: config.html,     label: Configuration }
-      - { page: appenders.html,  label: Appenders }
-      - { page: metrics.html,    label: Metrics }
-      - { page: clickhouse.html, label: ClickHouse }
+      - { page: config.html,              label: Configuration }
+      - { page: appenders.html,           label: Appenders }
+      - { page: metrics.html,             label: Metrics }
+      - { page: clickhouse.html,          label: ClickHouse }
 
-  - group: Integration
+  - group: Rails
     items:
-      - { page: rails.html,      label: Rails }
-      - { page: testing.html,    label: Testing }
+      - { page: rails.html,               label: Rails setup }
+      - { page: rails-observability.html, label: Rails observability }
+      - { page: rails-metrics.html,       label: Rails metrics }
+      - { page: rails-upgrading.html,     label: Upgrading Rails }
 
   - group: In production
     items:
-      - { page: operations.html, label: Operations }
-      - { page: security.html,   label: Security }
+      - { page: operations.html,          label: Operations }
+      - { page: security.html,            label: Security }
 
   - group: Reference
     items:
-      - { page: log.html,        label: Log Event }
-      - { page: upgrading.html,  label: Upgrading }
+      - { page: log.html,                 label: Log Event }
+      - { page: testing.html,             label: Testing }
+      - { page: upgrading.html,           label: Upgrading }
 
 exclude:
   - Gemfile
