@@ -162,11 +162,14 @@ module Storefront
   end
 end
 
-# `docker compose down` stops the container with TERM: exit, so that what is queued is sent first.
-trap("TERM") { exit }
+# `docker compose down` stops the container with TERM, and Ctrl-C sends INT: stop between two orders,
+# rather than in the middle of one, where a duration being timed would be recorded with the error.type
+# of the exception that stopped it, then exit, which sends what is queued.
+stopping = false
+%w[TERM INT].each { |signal| trap(signal) { stopping = true } }
 SemanticLogger["Storefront"].info("Started", pid: Process.pid)
 checkout = Storefront::Checkout.new
-loop do
+until stopping
   checkout.call
   sleep(rand(0.1..0.4))
 end

@@ -26,14 +26,15 @@ class DashboardCheck
     # Returns [Array<Link>] the links of the panel's series and of its columns.
     def self.of(panel)
       config    = panel.fetch("fieldConfig", {})
-      overrides = config.fetch("overrides", []).flat_map { |override| override["properties"] }
+      overrides = config.fetch("overrides", []).flat_map { |override| override.fetch("properties", []) }
       links     = overrides.select { |property| property["id"] == "links" }.flat_map { |property| property["value"] }
-      [*config.dig("defaults", "links"), *links].map { |link| new(title: link["title"], url: link["url"]) }
+      [*config.dig("defaults", "links"), *links].compact.map { |link| new(title: link["title"], url: link["url"]) }
     end
 
     def initialize(title:, url:)
       @title        = title
       @path, @query = url.split("?", 2)
+      @query      ||= ""
     end
 
     # Returns [String] the uid of the dashboard that the link opens.
@@ -63,6 +64,10 @@ class DashboardCheck
   end
 
   DASHBOARDS = File.join(__dir__, "grafana", "dashboards")
+
+  # The most rows of a panel that a link is tried with: a link that finds nothing for any of them is
+  # as broken as one that finds nothing for hundreds, and each row costs a query.
+  LINK_ROWS = 20
 
   # The metrics that the panels of the Metric menu are tried with, one of each type that traffic.rb
   # sends: a panel passes when any of them gives it rows, as each panel shows only some types.
@@ -121,20 +126,21 @@ class DashboardCheck
 
   def metric?(panel) = panel["targets"].any? { |target| target["rawSql"].include?("${metric") }
 
-  # Some rows may have no log entries to find, so one row is enough.
+  # Some rows may have no log entries to find, so one row is enough: it stops at the first row that
+  # finds some.
   def link_failure(title, link, variables, rows)
     return dashboard_failure(title, link) unless link.dashboard_uid == "semantic-logger-logs"
 
     entries = log_entries_panel
-    usable  = rows.select { |row| link.for?(row) }
+    usable  = rows.select { |row| link.for?(row) }.first(LINK_ROWS)
     return "#{title}: no row has every value that the link uses" if usable.empty?
 
-    found = usable.count do |row|
+    tried = usable.index do |row|
       row_count(frames_of(entries, @variables.merge(link.variables(variables, row)))).positive?
     end
-    return "#{title}: no log entries" if found.zero?
+    return "#{title}: no log entries for any of #{usable.size} rows" unless tried
 
-    puts("ok   #{title} (found by #{found} of #{usable.size})")
+    puts("ok   #{title} (found by row #{tried + 1} of #{usable.size})")
     nil
   rescue StandardError => e
     "#{title}: #{e.message}"
@@ -153,7 +159,15 @@ class DashboardCheck
     panels(logs).find { |panel| panel["type"] == "logs" } || raise("no log entries panel in Logs")
   end
 
-  def row_count(frames) = frames.sum { |frame| frame.dig("data", "values")&.first&.size.to_i }
+  # Returns [Integer] the rows that hold a value other than their time: Grafana shows no data for a
+  # query that returns only NULLs, such as Entries lost without internal metrics.
+  def row_count(frames)
+    frames.sum do |frame|
+      fields  = frame.dig("schema", "fields") || []
+      columns = (frame.dig("data", "values") || []).reject.with_index { |_, i| fields.dig(i, "type") == "time" }
+      columns.empty? ? 0 : columns.transpose.count { |row| row.any? { |value| !value.nil? } }
+    end
+  end
 
   # Returns [Array<Hash>] the values that a link can use: the labels of each series, or else the
   # columns of each row.
