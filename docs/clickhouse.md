@@ -111,6 +111,52 @@ Every percentile of the demo's dashboards uses this query, and the demo's
 [check_values.rb](https://github.com/reidmorrison/rails_semantic_logger/blob/main/demo/check_values.rb)
 checks it against histograms of known values, with and without zeros.
 
+## Materialized columns
+
+Each log entry's payload, named tags, exception, and call site are attributes, in the `LogAttributes`
+map. To filter on one,
+such as `LogAttributes['request_id'] = '...'`, ClickHouse uses the text indexes that the exporter
+creates on the map's keys and values, and reads only the parts of the table that hold the value. To
+group or sort by one, such as the errors by `exception.type`, it reads the whole map of every entry.
+
+For an attribute that you group by often, add a materialized column: ClickHouse fills it from the
+map as each entry is written, and reads only that column.
+
+~~~sql
+ALTER TABLE otel_logs
+  ADD COLUMN ExceptionType LowCardinality(String) MATERIALIZED LogAttributes['exception.type']
+~~~
+
+Queries must name the column to read it, as ClickHouse does not read it in place of the map:
+
+~~~sql
+SELECT ExceptionType, count() AS errors
+FROM otel_logs
+WHERE ServiceName = 'demo' AND ExceptionType != '' AND Timestamp > now() - INTERVAL 1 DAY
+GROUP BY ExceptionType
+ORDER BY errors DESC
+~~~
+
+On ClickHouse 26.8, over 59,000 entries of the [demo](observability.html), grouping by
+`LogAttributes['exception.type']` read 28 MiB, and grouping by `ExceptionType` read 58 KiB.
+`LowCardinality(String)` suits an attribute with few distinct values, such as a class or an action;
+use `String` for one with many, such as a request id.
+
+* The Collector's exporter writes the column without changes to its configuration, and keeps it when
+  it starts again, as it creates its tables only when they do not exist.
+* Entries written before the column was added have it computed as each query reads them, which is
+  no faster. To store it for them too, run
+  `ALTER TABLE otel_logs MATERIALIZE COLUMN ExceptionType`, which writes the column into each part of
+  the table in the background: on a large table, run it when the load is low, or let the older data
+  expire.
+* `SELECT *` leaves out materialized columns: name them.
+* The dashboards of the demo read the map, so they do not read such a column unless you change their
+  queries.
+* The exporter already materializes a few resource attributes, among them the environment that
+  Semantic Logger sends: read it as `` `__otel_materialized_deployment.environment.name` ``, with the
+  backticks, as its name has dots, rather than adding another column of
+  `ResourceAttributes['deployment.environment.name']`.
+
 ## In production
 
 In production, have Semantic Logger write only to its own host: a local file, or an OpenTelemetry

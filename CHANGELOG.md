@@ -14,6 +14,9 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   `{arguments: {"x-queue-type" => "quorum"}}` for a quorum queue.
 - A [ClickHouse guide](https://logger.reidmorrison.com/clickhouse.html): the OpenTelemetry Collector's
   configuration, what ClickHouse holds, and how to run it in production.
+- The ClickHouse guide's [Materialized columns](https://logger.reidmorrison.com/clickhouse.html#materialized-columns)
+  shows how to group by a log attribute, such as `exception.type`, without reading the whole
+  `LogAttributes` map of each entry.
 - An [Observability guide](https://logger.reidmorrison.com/observability.html), with a demo that starts
   ClickHouse, the OpenTelemetry Collector, and Grafana with a sample application in one command. The
   demo is Rails Semantic Logger's, which shows the Overview, Logs, Metrics, and Semantic Logger
