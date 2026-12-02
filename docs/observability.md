@@ -197,12 +197,13 @@ ORDER BY Timestamp DESC
 LIMIT 20
 ~~~
 
-Every entry logged in a trace, by its trace id:
+Every entry logged in a trace, by its trace id, here that of the demo's latest request. Copy one
+from an entry on the Logs dashboard, in place of the subquery, to follow another trace:
 
 ~~~sql
 SELECT Timestamp, ScopeName, Body
 FROM otel_logs
-WHERE TraceId = '5b8efff798038103d269b633813fc60c'
+WHERE TraceId = (SELECT argMax(TraceId, Timestamp) FROM otel_logs WHERE ServiceName = 'demo' AND TraceId != '')
 ORDER BY Timestamp
 ~~~
 
@@ -255,16 +256,22 @@ configuration in detail.
 
 * **A port is in use.** Stop what else uses it, or change the port on this host in its `ports:`
   entry: the application's in `demo/compose.yml`, and the others in the generator's
-  `compose.observability.yml`.
+  `compose.observability.yml`. When you change the Collector's 4318, point your own application, and
+  `check_values.rb`, at the new one with `OTEL_EXPORTER_OTLP_ENDPOINT`, such as
+  `http://localhost:4319`; when you change ClickHouse's 8123 or Grafana's 3301, give the checks below
+  the new one with `CLICKHOUSE_URL` or `GRAFANA_URL`.
 * **ClickHouse stops with `memory limit exceeded`.** It needs about 1 GB of memory: give Docker more,
   such as with `colima start --memory 4`.
 * **The dashboards are empty.** Check that the time range covers when the data was sent, and that the
   service menu names the application. The rates and percentiles need 10 to 30 seconds after the
   demo starts.
-* **Check the whole demo.** With the demo running, `bundle exec ruby demo/check_values.rb` checks
-  that what is sent arrives, and `ruby demo/check_dashboards.rb
+* **Check the whole demo.** The checks run on your machine, with Ruby: run `bundle install` in the
+  checkout first. With the demo running, `bundle exec ruby demo/check_values.rb` checks that what is
+  sent arrives. `ruby demo/check_dashboards.rb
   lib/generators/rails_semantic_logger/observability/templates/observability/grafana/dashboards demo`
-  checks every panel and link, as its CI does.
+  checks every panel and link, as its CI does. It also checks that each release is marked, so
+  release a second version first, with `docker compose -f demo/compose.yml restart app`, and wait
+  a minute for its first metrics.
 
 ## Stop the demo
 
