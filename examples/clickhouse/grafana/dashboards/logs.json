@@ -305,7 +305,7 @@
       "gridPos": {
         "x": 0,
         "y": 7,
-        "w": 12,
+        "w": 14,
         "h": 8
       },
       "fieldConfig": {
@@ -325,6 +325,61 @@
                     "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&${level:queryparam}&${logger:queryparam}&${trace_id:queryparam}&${search:queryparam}&var-exception=${__data.fields.exception:percentencode}"
                   }
                 ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "exception"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 290
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "errors"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_seen"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "example_message"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
               }
             ]
           }
@@ -355,9 +410,9 @@
         "uid": "clickhouse"
       },
       "gridPos": {
-        "x": 12,
+        "x": 14,
         "y": 7,
-        "w": 12,
+        "w": 10,
         "h": 8
       },
       "fieldConfig": {
