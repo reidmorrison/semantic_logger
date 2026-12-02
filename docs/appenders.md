@@ -905,8 +905,9 @@ Note: `:trace` level messages are mapped to `:debug`.
 ### Elasticsearch
 
 Forward all log entries to Elasticsearch (requires the `elasticsearch` gem). By default entries are
-written to a daily index named `semantic_logger-YYYY.MM.DD`. `index:` sets the name before the date,
-and `date_pattern:` the date, such as `"%Y.%m"` for a monthly index:
+written to a daily index named `semantic_logger-YYYY.MM.DD`, so search them in Kibana with a data view
+of `semantic_logger-*` and the time field `timestamp`. `index:` sets the name before the date, and
+`date_pattern:` the date, such as `"%Y.%m"` for a monthly index:
 
 ~~~ruby
 SemanticLogger.add_appender(

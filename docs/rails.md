@@ -4,7 +4,7 @@ title: Rails
 description: >-
   Using Semantic Logger in Rails through the rails_semantic_logger gem:
   configuring appenders, finding slow and N+1 queries in production,
-  tuning what Rails logs, metrics, common recipes, and upgrading.
+  tuning what Rails logs, background jobs, and common recipes.
 ---
 
 

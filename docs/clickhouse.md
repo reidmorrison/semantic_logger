@@ -89,6 +89,8 @@ one bucket of the durations recorded. Zeros are in no positive bucket, but count
 the query puts that count first, at 0: without it, a percentile leaves out every zero, and is too high
 for a histogram that has them, such as one of `record` with a count that is often 0:
 
+For `orders.charge`, which the application in [Observability](observability.html) records:
+
 ~~~sql
 SELECT quantileExactWeighted(0.95)(
          if(index = 1, 0, pow(2, (PositiveOffset + index - 2 + 0.5) * pow(2, -Scale))), count

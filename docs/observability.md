@@ -79,7 +79,7 @@ of a panel to read what it shows.
 
 The service menu at the top of each dashboard chooses the application, by its
 `SemanticLogger.application`: here `storefront`, and `checkout` once you run `app.rb` below. The
-process menu shows one process at a time, as its host and process id. In Docker, the host is the
+process menu shows every process, or one of them, by its host and process id. In Docker, the host is the
 container id, and the process id is usually 1.
 
 
@@ -99,7 +99,7 @@ latest entries.
 
 ![The Logs dashboard: filters for level, logger, exception, trace id, and text; log volume by level; errors by exception; top loggers; and the latest log entries](images/observability-logs.png)
 
-**Metrics**, with `payments.charge` chosen. The store's six metrics with their type and unit, then the
+**Metrics**, with `payments.charge` chosen. The store's metrics with their type and unit, then the
 charges per second by gateway, with the failures by `error.type`, and the 95th percentile of a charge
 rising from 0.04 to about 0.2 seconds during the incident.
 

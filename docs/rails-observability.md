@@ -29,8 +29,8 @@ Grafana opens on the Rails dashboard. The stack is the one described in
 
 ![Your Rails application sends logs and metrics over OTLP to the OpenTelemetry Collector, which writes them to ClickHouse, where Grafana reads them](images/observability-pipeline.svg)
 
-The stack is for development only: nothing in it asks for a password, so each of its ports listens
-only on your own machine. To send the same logs and metrics to a shared stack, see
+The stack is for development only: Grafana needs no sign-in, and ClickHouse has a fixed password, so
+each of its ports listens only on your own machine. To send the same logs and metrics to a shared stack, see
 [Production](#production).
 
 ## Add the stack
@@ -94,7 +94,8 @@ bin/rails semantic_logger:traffic
 open http://localhost:3001
 ~~~
 
-`semantic_logger:traffic` sends 50 requests to the application, a sample metric, and a sample error.
+`semantic_logger:traffic` sends 50 requests to the application, and 5 more to a page that does not
+exist, a sample metric, and a sample error.
 Send more with `bin/rails semantic_logger:traffic COUNT=200`, or start `bin/rails server` and use the
 application: everything that it logs and records in development now goes to the stack as well.
 
@@ -103,7 +104,8 @@ top right applies to every panel: choose the last 15 minutes while you try it ou
 
 ClickHouse answers SQL at `http://localhost:8123/play`, with the user `dev` and the password `dev`.
 The tables it holds, and queries to start from, are described in
-[Observability](observability.html#query-clickhouse).
+[Observability](observability.html#query-clickhouse). Its queries are for Semantic Logger's own demo:
+here, use the user `dev` and the password `dev`, and your application's name as the `ServiceName`.
 
 ### The dashboards
 
@@ -117,8 +119,9 @@ Each dashboard answers one question. Its service menu, at the top, chooses the a
 | **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards |
 | **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by text, request, action, job, exception, and process |
 
-Each dashboard also has a process menu, which shows one process at a time, so that one Puma worker
-with a full connection pool, or one process whose requests are slow, is not hidden by the others. A
+Each dashboard also has a process menu, which shows every process, or one of them, so that one Puma
+worker with a full connection pool, or one process whose requests are slow, is not hidden by the
+others. A
 link to the logs keeps the process.
 
 Hover over the title of a panel to read what it shows and where its numbers come from. Rates are
@@ -171,8 +174,10 @@ OTEL_RESOURCE_ATTRIBUTES="service.version=$(git rev-parse --short HEAD)" bin/rai
 
 Or pass it to each appender with `resource_attributes: {"service.version" => "1.4.2"}`. A process that
 starts with another version than the one that started before it is a release, so a rollback is
-marked too, and a restart of the same version is not. The oldest version in the data that is kept is
-never marked, as nothing shows what ran before it.
+marked too, and a restart of the same version is not. Changes less than 10 minutes apart, as when
+the old and new processes of a rolling deploy start in turn, are marked once, and again if they end on
+another version, such as a rollback soon after a release. The oldest version in the data that is kept
+is never marked, as nothing shows what ran before it.
 
 **Jobs.** The Jobs dashboard shows Active Job. Sidekiq's own metrics are recorded too (see
 [Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
@@ -220,7 +225,7 @@ To remove it for good, delete those lines and the files in [Add the stack](#add-
 
 ## Production
 
-The generated stack keeps its data for 72 hours, asks for no password, and has no disk queue: it is
+The generated stack keeps its data for 72 hours, has fixed passwords, and has no disk queue: it is
 not meant to run in production. In production, the application should write only to its own host,
 such as to a Collector beside it, which owns the network, the retries, and a buffer on disk. See
 [In production](clickhouse.html#in-production) for how to send the same logs and metrics to a

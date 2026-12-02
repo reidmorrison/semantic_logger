@@ -983,7 +983,7 @@ of a panel to read what it shows.
 
 The service menu at the top of each dashboard chooses the application, by its
 `SemanticLogger.application`: here `storefront`, and `checkout` once you run `app.rb` below. The
-process menu shows one process at a time, as its host and process id. In Docker, the host is the
+process menu shows every process, or one of them, by its host and process id. In Docker, the host is the
 container id, and the process id is usually 1.
 
 
@@ -1001,7 +1001,7 @@ log the most (Storefront::Checkout and Storefront::Payments log the warnings and
 latest entries.
 
 
-**Metrics**, with `payments.charge` chosen. The store's six metrics with their type and unit, then the
+**Metrics**, with `payments.charge` chosen. The store's metrics with their type and unit, then the
 charges per second by gateway, with the failures by `error.type`, and the 95th percentile of a charge
 rising from 0.04 to about 0.2 seconds during the incident.
 
@@ -3460,8 +3460,9 @@ Note: `:trace` level messages are mapped to `:debug`.
 ### Elasticsearch
 
 Forward all log entries to Elasticsearch (requires the `elasticsearch` gem). By default entries are
-written to a daily index named `semantic_logger-YYYY.MM.DD`. `index:` sets the name before the date,
-and `date_pattern:` the date, such as `"%Y.%m"` for a monthly index:
+written to a daily index named `semantic_logger-YYYY.MM.DD`, so search them in Kibana with a data view
+of `semantic_logger-*` and the time field `timestamp`. `index:` sets the name before the date, and
+`date_pattern:` the date, such as `"%Y.%m"` for a monthly index:
 
 ~~~ruby
 SemanticLogger.add_appender(
@@ -5642,6 +5643,8 @@ one bucket of the durations recorded. Zeros are in no positive bucket, but count
 the query puts that count first, at 0: without it, a percentile leaves out every zero, and is too high
 for a histogram that has them, such as one of `record` with a count that is often 0:
 
+For `orders.charge`, which the application in [Observability](observability.html) records:
+
 ~~~sql
 SELECT quantileExactWeighted(0.95)(
          if(index = 1, 0, pow(2, (PositiveOffset + index - 2 + 0.5) * pow(2, -Scale))), count
@@ -6835,8 +6838,8 @@ Grafana opens on the Rails dashboard. The stack is the one described in
 [Observability](observability.html), with four dashboards made for Rails:
 
 
-The stack is for development only: nothing in it asks for a password, so each of its ports listens
-only on your own machine. To send the same logs and metrics to a shared stack, see
+The stack is for development only: Grafana needs no sign-in, and ClickHouse has a fixed password, so
+each of its ports listens only on your own machine. To send the same logs and metrics to a shared stack, see
 [Production](#production).
 
 ## Add the stack
@@ -6900,7 +6903,8 @@ bin/rails semantic_logger:traffic
 open http://localhost:3001
 ~~~
 
-`semantic_logger:traffic` sends 50 requests to the application, a sample metric, and a sample error.
+`semantic_logger:traffic` sends 50 requests to the application, and 5 more to a page that does not
+exist, a sample metric, and a sample error.
 Send more with `bin/rails semantic_logger:traffic COUNT=200`, or start `bin/rails server` and use the
 application: everything that it logs and records in development now goes to the stack as well.
 
@@ -6909,7 +6913,8 @@ top right applies to every panel: choose the last 15 minutes while you try it ou
 
 ClickHouse answers SQL at `http://localhost:8123/play`, with the user `dev` and the password `dev`.
 The tables it holds, and queries to start from, are described in
-[Observability](observability.html#query-clickhouse).
+[Observability](observability.html#query-clickhouse). Its queries are for Semantic Logger's own demo:
+here, use the user `dev` and the password `dev`, and your application's name as the `ServiceName`.
 
 ### The dashboards
 
@@ -6923,8 +6928,9 @@ Each dashboard answers one question. Its service menu, at the top, chooses the a
 | **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards |
 | **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by text, request, action, job, exception, and process |
 
-Each dashboard also has a process menu, which shows one process at a time, so that one Puma worker
-with a full connection pool, or one process whose requests are slow, is not hidden by the others. A
+Each dashboard also has a process menu, which shows every process, or one of them, so that one Puma
+worker with a full connection pool, or one process whose requests are slow, is not hidden by the
+others. A
 link to the logs keeps the process.
 
 Hover over the title of a panel to read what it shows and where its numbers come from. Rates are
@@ -6977,8 +6983,10 @@ OTEL_RESOURCE_ATTRIBUTES="service.version=$(git rev-parse --short HEAD)" bin/rai
 
 Or pass it to each appender with `resource_attributes: {"service.version" => "1.4.2"}`. A process that
 starts with another version than the one that started before it is a release, so a rollback is
-marked too, and a restart of the same version is not. The oldest version in the data that is kept is
-never marked, as nothing shows what ran before it.
+marked too, and a restart of the same version is not. Changes less than 10 minutes apart, as when
+the old and new processes of a rolling deploy start in turn, are marked once, and again if they end on
+another version, such as a rollback soon after a release. The oldest version in the data that is kept
+is never marked, as nothing shows what ran before it.
 
 **Jobs.** The Jobs dashboard shows Active Job. Sidekiq's own metrics are recorded too (see
 [Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
@@ -7026,7 +7034,7 @@ To remove it for good, delete those lines and the files in [Add the stack](#add-
 
 ## Production
 
-The generated stack keeps its data for 72 hours, asks for no password, and has no disk queue: it is
+The generated stack keeps its data for 72 hours, has fixed passwords, and has no disk queue: it is
 not meant to run in production. In production, the application should write only to its own host,
 such as to a Collector beside it, which owns the network, the retries, and a buffer on disk. See
 [In production](clickhouse.html#in-production) for how to send the same logs and metrics to a
