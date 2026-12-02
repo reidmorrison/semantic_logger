@@ -1,5 +1,5 @@
 # Sends a few log entries and metrics to the OpenTelemetry Collector of compose.yml, which writes them
-# to ClickHouse. See docs/clickhouse.md.
+# to ClickHouse. See docs/observability.md.
 #
 #   bundle exec ruby examples/clickhouse/app.rb
 require "bundler/setup"

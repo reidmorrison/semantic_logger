@@ -1,11 +1,15 @@
 # Semantic Logger -> OpenTelemetry Collector -> ClickHouse, with Grafana to look at the data, for
-# development and trying it out. See docs/clickhouse.md.
+# development and trying it out. See docs/observability.md.
 #
 #   docker compose -f examples/clickhouse/compose.yml up -d --wait
 #
-# The application sends OTLP/HTTP to http://localhost:4318, the default of `appender: :otlp` and
-# `metric: :otlp`. ClickHouse answers SQL on http://localhost:8123 and Grafana is on
-# http://localhost:3000 (admin / admin), each on this host only. To use other ports, such as when another
+# The traffic service (traffic.rb, in two containers) keeps sending the log entries and metrics of a
+# pretend store, "storefront", that the dashboards show. Grafana is on http://localhost:3000, without
+# signing in, and opens on the Overview dashboard; the dashboards are in grafana/dashboards.
+#
+# An application on this host sends OTLP/HTTP to http://localhost:4318, the default of
+# `appender: :otlp` and `metric: :otlp`, as app.rb does. ClickHouse answers SQL on
+# http://localhost:8123 (otel / otel). Each port is on this host only. To use other ports, such as when another
 # stack has these, set CLICKHOUSE_PORT, OTLP_PORT, or GRAFANA_PORT, and point the application at the
 # Collector with OTEL_EXPORTER_OTLP_ENDPOINT. The image tags are the ones Rails Semantic Logger's
 # observability generator uses.
@@ -48,14 +52,37 @@ services:
     image: grafana/grafana:13.3.2
     environment:
       GF_PLUGINS_PREINSTALL_SYNC: grafana-clickhouse-datasource@4.24.0
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      # No sign-in: for a demo on this host only.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/overview.json
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     volumes:
       - ./grafana-datasource.yaml:/etc/grafana/provisioning/datasources/clickhouse.yaml:ro
+      - ./grafana-dashboards.yaml:/etc/grafana/provisioning/dashboards/semantic_logger.yaml:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       clickhouse:
         condition: service_healthy
+
+  traffic:
+    build:
+      context: .
+      dockerfile: traffic.Dockerfile
+    command: ["ruby", "/semantic_logger/examples/clickhouse/traffic.rb"]
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    volumes:
+      # This checkout's lib, which traffic.rb loads, and traffic.rb itself.
+      - ../../lib:/semantic_logger/lib:ro
+      - ./traffic.rb:/semantic_logger/examples/clickhouse/traffic.rb:ro
+    # Two processes, so that the dashboards have processes to tell apart.
+    deploy:
+      replicas: 2
+    depends_on:
+      - otel-collector
 
 volumes:
   clickhouse:
