@@ -1,0 +1,515 @@
+{
+  "uid": "semantic-logger-logs",
+  "title": "Logs",
+  "description": "Search the log entries that Semantic Logger sends. The links of the other dashboards set its filters.",
+  "tags": [
+    "semantic_logger"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 41,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "refresh": "10s",
+  "links": [
+    {
+      "title": "Semantic Logger",
+      "type": "dashboards",
+      "tags": [
+        "semantic_logger"
+      ],
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT ServiceName FROM (\n  SELECT ServiceName, max(Timestamp) AS seen FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY GROUP BY ServiceName\n)\nGROUP BY ServiceName\nORDER BY max(seen) DESC",
+        "definition": "SELECT ServiceName FROM (\n  SELECT ServiceName, max(Timestamp) AS seen FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY GROUP BY ServiceName\n)\nGROUP BY ServiceName\nORDER BY max(seen) DESC",
+        "refresh": 2,
+        "sort": 0,
+        "current": {}
+      },
+      {
+        "name": "process",
+        "label": "Process",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT id, any(name) AS name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS name, toDateTime(max(Timestamp)) AS seen\n  FROM otel.otel_logs\n  WHERE ServiceName = ${service:sqlstring} AND Timestamp > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nGROUP BY id\nORDER BY max(seen) DESC",
+        "definition": "SELECT id, any(name) AS name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS name, toDateTime(max(Timestamp)) AS seen\n  FROM otel.otel_logs\n  WHERE ServiceName = ${service:sqlstring} AND Timestamp > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nGROUP BY id\nORDER BY max(seen) DESC",
+        "refresh": 2,
+        "sort": 0,
+        "current": {},
+        "description": "The process, by its service.instance.id, shown as host:pid."
+      },
+      {
+        "name": "level",
+        "label": "Level",
+        "type": "custom",
+        "description": "The lowest level shown.",
+        "query": "all,trace,debug,info,warn,error,fatal",
+        "current": {
+          "text": "all",
+          "value": "all"
+        },
+        "options": [
+          {
+            "text": "all",
+            "value": "all",
+            "selected": true
+          },
+          {
+            "text": "trace",
+            "value": "trace",
+            "selected": false
+          },
+          {
+            "text": "debug",
+            "value": "debug",
+            "selected": false
+          },
+          {
+            "text": "info",
+            "value": "info",
+            "selected": false
+          },
+          {
+            "text": "warn",
+            "value": "warn",
+            "selected": false
+          },
+          {
+            "text": "error",
+            "value": "error",
+            "selected": false
+          },
+          {
+            "text": "fatal",
+            "value": "fatal",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "logger",
+        "label": "Logger",
+        "description": "The name of a logger, such as the class that logged, exactly.",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "value": ""
+        }
+      },
+      {
+        "name": "exception",
+        "label": "Exception",
+        "description": "The class of an exception, such as Timeout::Error. Finds the entries logged with it, or with an exception that it caused.",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "value": ""
+        }
+      },
+      {
+        "name": "trace_id",
+        "label": "Trace id",
+        "description": "Finds every entry logged in the trace, by its 32 hex digits.",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "value": ""
+        }
+      },
+      {
+        "name": "search",
+        "label": "Search",
+        "description": "Text in the message, or in the message of the exception, in any case.",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Log volume by level",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "lineWidth": 1
+          },
+          "min": 0,
+          "displayName": "${__field.labels.level}"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trace"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "gray"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "debug"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "info"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "warn"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "error"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fatal"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(Timestamp) AS time, SeverityText AS level, count() AS entries\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND SeverityNumber >= transform(${level:sqlstring}, ['trace', 'debug', 'info', 'warn', 'error', 'fatal'], [1, 5, 9, 13, 17, 21], 0)\n  AND (${logger:sqlstring} = '' OR ScopeName = ${logger:sqlstring})\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\n  AND (${trace_id:sqlstring} = '' OR TraceId = ${trace_id:sqlstring})\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\nGROUP BY time, level\nORDER BY time"
+        }
+      ],
+      "description": "Log entries in each interval, by level.",
+      "interval": "10s",
+      "id": 1
+    },
+    {
+      "type": "table",
+      "title": "Errors by exception",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 14,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "exception"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show this exception, and those it caused",
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&${level:queryparam}&${logger:queryparam}&${trace_id:queryparam}&${search:queryparam}&var-exception=${__data.fields.exception:percentencode}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "exception"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 290
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "errors"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_seen"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "example_message"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT LogAttributes['exception.type'] AS exception, count() AS errors, max(Timestamp) AS last_seen,\n       any(LogAttributes['exception.message']) AS example_message\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND SeverityNumber >= transform(${level:sqlstring}, ['trace', 'debug', 'info', 'warn', 'error', 'fatal'], [1, 5, 9, 13, 17, 21], 0)\n  AND (${logger:sqlstring} = '' OR ScopeName = ${logger:sqlstring})\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\n  AND (${trace_id:sqlstring} = '' OR TraceId = ${trace_id:sqlstring})\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%')) AND SeverityNumber >= 17 AND LogAttributes['exception.type'] != ''\nGROUP BY exception\nORDER BY errors DESC\nLIMIT 20"
+        }
+      ],
+      "description": "Error and fatal entries that carry an exception, by exception.type: the exception that was logged, not those that caused it.",
+      "id": 2
+    },
+    {
+      "type": "table",
+      "title": "Top loggers",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 7,
+        "w": 10,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "logger"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show this logger's entries",
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&${level:queryparam}&${exception:queryparam}&${trace_id:queryparam}&${search:queryparam}&var-logger=${__data.fields.logger:percentencode}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT ScopeName AS logger, count() AS entries, countIf(SeverityNumber >= 13) AS warnings_and_errors\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND SeverityNumber >= transform(${level:sqlstring}, ['trace', 'debug', 'info', 'warn', 'error', 'fatal'], [1, 5, 9, 13, 17, 21], 0)\n  AND (${logger:sqlstring} = '' OR ScopeName = ${logger:sqlstring})\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\n  AND (${trace_id:sqlstring} = '' OR TraceId = ${trace_id:sqlstring})\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\nGROUP BY logger\nORDER BY entries DESC\nLIMIT 20"
+        }
+      ],
+      "description": "Log entries by logger name, the instrumentation scope of each record.",
+      "id": 3
+    },
+    {
+      "type": "logs",
+      "title": "Log entries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 16
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trace_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show every entry of this trace",
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-trace_id=${__data.fields.trace_id:percentencode}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "logs",
+          "format": 2,
+          "rawSql": "SELECT Timestamp AS timestamp,\n       if(Body != '', Body, concat(LogAttributes['exception.type'], ': ', LogAttributes['exception.message'])) AS body,\n       SeverityText AS level, ScopeName AS logger, TraceId AS trace_id,\n       LogAttributes AS attributes\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND SeverityNumber >= transform(${level:sqlstring}, ['trace', 'debug', 'info', 'warn', 'error', 'fatal'], [1, 5, 9, 13, 17, 21], 0)\n  AND (${logger:sqlstring} = '' OR ScopeName = ${logger:sqlstring})\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\n  AND (${trace_id:sqlstring} = '' OR TraceId = ${trace_id:sqlstring})\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\nORDER BY Timestamp DESC\nLIMIT 500"
+        }
+      ],
+      "description": "The latest 500 entries that match every filter. Open an entry for its attributes.",
+      "id": 4
+    }
+  ]
+}
