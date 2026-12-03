@@ -163,15 +163,37 @@ frames shortened by `Rails.backtrace_cleaner`, as in Rails' own log, such as
 `Rails.backtrace_cleaner`, as `config/initializers/backtrace_silencers.rb` does: a call such as
 `SemanticLogger.backtrace_cleaner.add_silencer { ... }` now raises `NoMethodError`.
 
+### Values are in the payload, not the message
+
+Rails Semantic Logger now keeps the values out of its messages, so that nothing has to parse a message
+to find them, and entries can be grouped and searched by message. A message names only what a reader
+needs, such as a job's class and queue; each value that Rails writes into its message is in the
+payload instead, or in the entry's own fields. Update a log search or alert that matches the old text.
+
+* Active Job: `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms` is now
+  `Performed MyJob from Sidekiq(default)`. The job id is in the payload's `job_id`, and the time the
+  job took is the entry's own duration, which a text log prints before the message, the `:json`
+  formatter writes as `duration_ms`, and OTLP sends as `semantic_logger.duration_ms`, rather than a
+  payload `duration`. An exception is the entry's own, rather than text in the message, as in
+  `Retrying MyJob`, `Stopped retrying MyJob` and `Discarded MyJob`; the attempts are in `executions`,
+  the wait in `wait_seconds`, a step's cursor in `cursor`, and the counts of `perform_all_later` in
+  `job_count`, `enqueued_count` and `failed_enqueue_count`. A job is performed `from` its queue,
+  where it said `to`, and the `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming`
+  and step messages name no queue.
+* Active Job payload fields are named as Rails 8.1's structured events name them: `wait_seconds`
+  (was `wait`), `step` (was `step_name`), `cursor` (was `step_cursor`), and `job_count` (was
+  `total_count`). `aborted`, `resumed`, `interrupted`, and the `description` of an interrupt or a
+  resume record what only the message said. A job that does not log its arguments has no
+  `arguments` field, rather than an empty one.
+* Everything logged while an Active Job job performs, what the job logs itself included, has the named
+  tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
+  id. Update a search that matches those tags.
+
 ### Other log output changes
 
 Each of these makes the text log match Rails' own. Update a log search or alert that matches the old
 text.
 
-* Active Job: a job is performed `from` its queue, as in
-  `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms`, where it said `to`, and the
-  `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming` and step messages no longer
-  name the queue.
 * Active Job's `arguments` and Action Mailer's `args` are JSON on one line, such as `[7]`, rather than
   pretty-printed across several lines. Active Job's `scheduled_at` is to the nanosecond, as Active Job
   serializes it.
