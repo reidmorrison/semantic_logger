@@ -144,7 +144,8 @@ behind that number, in the same time range and process.
 * **A query** finds the entries whose message is its name, such as `Order Load`. Rails logs each
   query at `:debug`, so it finds them in development, and elsewhere only the
   [slow queries](rails.html#slow-queries).
-* **A job** finds the entries about the job, and those logged while it ran.
+* **A job**, the class of an Active Job or Sidekiq job, finds the entries about the job, Sidekiq's
+  own included, and those logged while it ran.
 * **A job id**, typed into the Logs dashboard's `Job id` filter, finds the entries about one job, and
   those logged while it ran: its Active Job `job_id`, or Sidekiq's `jid`, which an Active Job job that
   Sidekiq runs has as its `provider_job_id`.

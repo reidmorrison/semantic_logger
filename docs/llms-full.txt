@@ -5915,8 +5915,8 @@ Configuration goes in `config/application.rb` (for all environments) or in an en
 `config/environments/` (for one environment).
 
 Use those two places, not `config/initializers/*`. Rails builds the logger **before** it loads
-initializers, so the appenders block and the `semantic`, `replace_sidekiq_logger`, and
-`replace_solid_queue_logger` options have no effect from an initializer; Rails Semantic Logger
+initializers, so the appenders block and the `semantic`, `replace_sidekiq_logger`,
+`replace_solid_queue_logger`, and `solid_queue_queue_depth` options have no effect from an initializer; Rails Semantic Logger
 prints a warning when it detects this. The output-tuning options consumed later in boot (`started`,
 `processing`, `rendered`, `quiet_assets`, `action_message_format`, `redact_filter_parameters`) do
 still work from an initializer, but not once the application has finished booting.
@@ -6639,10 +6639,39 @@ config.rails_semantic_logger.replace_solid_queue_logger = false
 Sidekiq v7 and v8 are supported. Earlier Sidekiq versions were supported up to
 Rails Semantic Logger v5.0.
 
+#### Solid Queue queue depth
+
+To watch whether the Solid Queue workers keep up, report how many jobs are ready to run in each
+queue, and how long the oldest of them has waited, as the gauges `solid_queue.queue.depth` and
+`solid_queue.queue.latency`, by `messaging.destination.name`:
+
+~~~ruby
+config.rails_semantic_logger.solid_queue_queue_depth = true
+~~~
+
+They are off by default, as they read the database each time the metrics are collected: one query,
+grouped by queue, that reads every job ready to run: those are usually few, but a large backlog
+makes it slower. Only Solid Queue's
+supervisor reads them, not its workers, and only while a metric appender collects the
+metrics. Every supervisor reads the same queues, so average or take the highest of the readings of
+several processes, never their sum. Each queue that Solid Queue's kept jobs name when the supervisor
+last read them, and each that has had ready jobs since, reports 0 when it has none. The supervisor
+reads those queue names again every 5 minutes, which takes longer the more jobs Solid Queue keeps, so
+that a queue no longer used stops reporting once Solid Queue keeps none of its jobs.
+
 #### Sidekiq job lifecycle messages
 
 For every Sidekiq job, Rails Semantic Logger emits a `Start #perform` and a `Completed #perform`
-entry. On very high job volumes these can add noise and cost in log aggregation tools. To turn them
+entry, whose duration is how long the job ran. A job that raised is logged at `:error`, with the
+exception that the job raised, rather than the `Sidekiq::JobRetry::Handled` that Sidekiq raises in its
+place when it will retry the job. A job that Sidekiq skipped, or stopped as it shut down, did not
+fail: an iterable job that Sidekiq interrupted and re-queued, such as at a deploy, or a job that
+Sidekiq stopped as it shut down, is logged as `Interrupted #perform`, and a job skipped for any other
+reason (`Sidekiq::JobRetry::Skip`, from Sidekiq 7.3) as `Skipped #perform`, both at `:info` without an exception. Each entry, and Sidekiq's
+`Job raised exception` entry, is tagged with the job's `jid`, `class` and `queue`, and a job that
+Active Job runs also with its Active Job `job_id`. Exceptions that
+Sidekiq reports outside a job, such as in its scheduled job poller, are logged at `:error` through
+Sidekiq's logger. On very high job volumes these can add noise and cost in log aggregation tools. To turn them
 off (the job still runs, any exceptions are still logged, and its
 [metrics](#sidekiq-metrics) are still recorded):
 
@@ -6670,7 +6699,7 @@ seconds, named after the OpenTelemetry conventions:
 | Metric | What it measures | Dimensions |
 |--------|------------------|------------|
 | `sidekiq.queue.duration` | How long the job waited in its queue, from when it was enqueued until it started. No OpenTelemetry convention covers it, so it is named after Sidekiq. | `messaging.system.name` (`sidekiq`), `messaging.destination.name` (the queue) |
-| `messaging.process.duration` | How long the job ran. | The same, plus `messaging.operation.name` (`process`), `sidekiq.job.class`, and `error.type`, the exception class, when the job raised. An iterable job that Sidekiq interrupts between iterations and re-queues, such as at a deploy, has no `error.type` |
+| `messaging.process.duration` | How long the job ran. | The same, plus `messaging.operation.name` (`process`), `sidekiq.job.class`, and `error.type`, the exception class, when the job raised. A job that Sidekiq skips (`Sidekiq::JobRetry::Skip`), such as an iterable job that Sidekiq interrupts between iterations and re-queues at a deploy, has no `error.type`, as Sidekiq::Metrics does not count it as failed from Sidekiq 7.3. A job that Sidekiq stops as it shuts down has the `error.type` `Sidekiq::Shutdown`, as Sidekiq counts it as failed |
 
 A job enqueued by a host whose clock is ahead records a queue duration of zero, and a job without an
 `enqueued_at` records none. `config.rails_semantic_logger.metrics = false` turns them off, with the
@@ -7001,9 +7030,9 @@ Each dashboard answers one question. Its service menu, at the top, chooses the a
 |-----------|------------|--------|
 | **Rails**, the home page | How are the requests doing, and which actions need attention? | Request rate by status, request latency (p50, p95, p99), the share of server errors, the slowest routes and controller actions, render time by kind, and cache hits against misses |
 | **Database** | Is the database, or how the application uses it, slowing it down? | Queries, time in queries, and p95 by query (such as `Order Load`), failed queries, queries by total time, the actions that send the most queries (a sign of N+1 queries), strict loading violations, and the connection pools: connections used against the limit, and threads waiting for one |
-| **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards |
+| **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards; with Solid Queue, the jobs ready in each queue, how long the oldest has waited, and Solid Queue's own operations |
 | **Overview** | Is the application healthy, and where should I look? | Log entries, errors, the share of entries that are errors, the processes reporting, and entries lost; entries by level, the top exceptions, and each process |
-| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by level, logger, text, request, action, job, exception, trace, and process |
+| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by level, logger, text, request, action, job, job id, exception, trace, and process |
 | **Metrics** | What is any one metric doing? | Every metric with its type, unit, series, and when it was last seen. Click one to see its rate by dimension, its percentiles, or its latest value, such as one that the application records itself |
 | **Semantic Logger** | Is logging keeping up, and are entries lost? | Entries written per second by appender, entries lost (dropped or failed), how full each queue is, and each process's queues |
 
@@ -7027,7 +7056,11 @@ behind that number, in the same time range and process.
 * **A query** finds the entries whose message is its name, such as `Order Load`. Rails logs each
   query at `:debug`, so it finds them in development, and elsewhere only the
   [slow queries](rails.html#slow-queries).
-* **A job** finds the entries about the job, and those logged while it ran.
+* **A job**, the class of an Active Job or Sidekiq job, finds the entries about the job, Sidekiq's
+  own included, and those logged while it ran.
+* **A job id**, typed into the Logs dashboard's `Job id` filter, finds the entries about one job, and
+  those logged while it ran: its Active Job `job_id`, or Sidekiq's `jid`, which an Active Job job that
+  Sidekiq runs has as its `provider_job_id`.
 * **An exception** finds the entries logged with it, and those of an exception that it caused, such
   as a failed query behind an error in a view.
 * **A trace id**, on an entry of the Logs dashboard, finds every entry of its trace.
@@ -7080,8 +7113,13 @@ the old and new processes of a rolling deploy start in turn, are marked once, an
 another version, such as a rollback soon after a release. The oldest version in the data that is kept
 is never marked, as nothing shows what ran before it.
 
-**Jobs.** The Jobs dashboard shows Active Job. Sidekiq's own metrics are recorded too (see
-[Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
+**Jobs.** The Jobs dashboard shows Active Job, whatever runs the jobs. Its Solid Queue row shows the
+jobs ready to run in each queue and how long the oldest has waited, which Solid Queue's supervisor
+reports once you turn them on (see [Solid Queue queue depth](rails.html#solid-queue-queue-depth)),
+and how long Solid Queue's own operations take, such as claiming jobs. In development, Rails runs
+the jobs in the app unless you set `config.active_job.queue_adapter = :solid_queue` and start Solid
+Queue, so that row stays empty; the demo runs them on Solid Queue. Sidekiq's own metrics are recorded
+too (see [Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
 
 ## Try the demo
 
@@ -7202,6 +7240,9 @@ config.rails_semantic_logger.metrics = false
 | `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
 | `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
+| `solid_queue.failed_claimed_jobs` | counter | Jobs that Solid Queue failed because the process that claimed them died or stopped, which no Active Job metric counts, as they never finished performing | `error.type`, such as `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one |
+| `solid_queue.queue.depth` | gauge | The jobs ready to run in each queue, not those scheduled, blocked or running. Only with `solid_queue_queue_depth = true`; see [Solid Queue queue depth](rails.html#solid-queue-queue-depth) | `messaging.destination.name` (the queue) |
+| `solid_queue.queue.latency` | gauge | How long, in seconds, the oldest job ready in each queue has waited. Only with `solid_queue_queue_depth = true` | `messaging.destination.name` (the queue) |
 
 Sidekiq's own metrics are described in [Sidekiq metrics](rails.html#sidekiq-metrics). A job that Active Job
 runs on Sidekiq is recorded by both, under `messaging.system.name` `active_job` and `sidekiq`: sum
@@ -7469,22 +7510,76 @@ frames shortened by `Rails.backtrace_cleaner`, as in Rails' own log, such as
 `Rails.backtrace_cleaner`, as `config/initializers/backtrace_silencers.rb` does: a call such as
 `SemanticLogger.backtrace_cleaner.add_silencer { ... }` now raises `NoMethodError`.
 
+### Values are in the payload, not the message
+
+Rails Semantic Logger now keeps the values out of its messages, so that nothing has to parse a message
+to find them, and entries can be grouped and searched by message. A message names only what a reader
+needs, such as a job's class and queue; each value that Rails writes into its message is in the
+payload instead, or in the entry's own fields. Update a log search or alert that matches the old text.
+
+* Active Job: `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms` is now
+  `Performed MyJob from Sidekiq(default)`. The job id is in the payload's `job_id`, and the time the
+  job took is the entry's own duration, which a text log prints before the message, the `:json`
+  formatter writes as `duration_ms`, and OTLP sends as `semantic_logger.duration_ms`, rather than a
+  payload `duration`. An exception is the entry's own, rather than text in the message, as in
+  `Retrying MyJob`, `Stopped retrying MyJob` and `Discarded MyJob`; the attempts are in `executions`,
+  the wait in `wait_seconds`, a step's cursor in `cursor`, the time a scheduled job is enqueued for
+  in `scheduled_at` (`Enqueued MyJob to Sidekiq(default)`, with no ` at <time>`), and the counts of
+  `perform_all_later` in `job_count`, `enqueued_count`, `failed_enqueue_count` and `enqueued_classes`
+  (`Enqueued jobs to Sidekiq`, rather than `Enqueued 2 jobs to Sidekiq (2 MyJob)`). A job is performed `from` its queue,
+  where it said `to`, and the `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming`
+  and step messages name no queue.
+* Active Job payload fields are named as Rails 8.1's structured events name them: `wait_seconds`
+  (was `wait`), `step` (was `step_name`), `cursor` (was `step_cursor`), and `job_count` (was
+  `total_count`), and `perform_all_later` adds `enqueued_classes`, the count of each class of the jobs
+  that were enqueued. `aborted`, `resumed`, `interrupted`, and the `description` of an interrupt or a
+  resume record what only the message said. A job that does not log its arguments has no
+  `arguments` field, rather than an empty one.
+* Action Mailer: `Delivered mail <abc@mail> (4.2ms)` is now `Delivered mail`,
+  `Error delivering mail <abc@mail> (4.2ms)` is now `Error delivering mail`, and
+  `Skipped delivery of mail <abc@mail> as ...` is now `Skipped delivery of mail as ...`, with the message
+  id in the payload's `message_id`, and `UserMailer#welcome: processed outbound mail in 4.2ms` is now
+  `UserMailer#welcome: processed outbound mail`. The time either took is the entry's own duration,
+  rather than a payload `duration`.
+* Action Controller: `Read fragment views/pages/home:5f66/home-orders` is now `Read fragment`, with the
+  key in the payload's `key` (a cached page's path in `path`). `Filter chain halted as :authenticate
+  rendered or redirected` is now `Filter chain halted as a callback rendered or redirected`, with the
+  `filter` in the payload; `Unpermitted parameters: name, age` is now `Unpermitted parameters`, with
+  the `unpermitted_keys` in the payload; and `rescue_from handled ActiveRecord::RecordNotFound` is now
+  `rescue_from handled exception`, whose payload names the exception's `exception_class`,
+  `exception_message` and `exception_backtrace` (were `exception` and `backtrace`). `Sent data` logs
+  the file's name as `filename` (was `file_name`). `Path relative URL redirect detected: "foo"` is now
+  `Path relative URL redirect detected`, with the URL in the payload's `url`. On Rails 8.2 the CSRF
+  warnings are `CSRF request blocked` and `Cross-origin JavaScript request blocked`, with Rails'
+  message, such as `Can't verify CSRF token authenticity.`, in the payload's `message`.
+* Sidekiq: the `Completed #perform` entry of a job that Sidekiq will retry has the exception that the
+  job raised, rather than `Sidekiq::JobRetry::Handled`. A job that Sidekiq skipped
+  (`Sidekiq::JobRetry::Skip`) or stopped as it shut down is logged at `:info` rather than as an error:
+  as `Interrupted #perform` for an iterable job that Sidekiq interrupted and re-queued, or a job that
+  Sidekiq stopped as it shut down, and otherwise as `Skipped #perform`. A skipped job's
+  `messaging.process.duration` has no `error.type`. Sidekiq's
+  `Job raised exception` entry has the job's named tags, such as its `jid`, and no longer repeats its
+  message in a `context` payload field.
+* Sidekiq: the `Job raised exception` entry, and every other entry of the error handler, no longer logs
+  the job's arguments, which held an Active Job job's arguments even when it sets
+  `log_arguments = false`: its `job` payload has no `args`, and the raw job that Sidekiq could not
+  parse (`jobstr`) is left out.
+* Everything logged while an Active Job job performs, what the job logs itself included, has the named
+  tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
+  id. Update a search that matches those tags.
+
 ### Other log output changes
 
 Each of these makes the text log match Rails' own. Update a log search or alert that matches the old
 text.
 
-* Active Job: a job is performed `from` its queue, as in
-  `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms`, where it said `to`, and the
-  `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming` and step messages no longer
-  name the queue.
 * Active Job's `arguments` and Action Mailer's `args` are JSON on one line, such as `[7]`, rather than
   pretty-printed across several lines. Active Job's `scheduled_at` is to the nanosecond, as Active Job
   serializes it.
 * Action Mailer: a field that the event does not have, such as the `subject` of the
   `processed outbound mail` entry, is left out rather than logged as `nil`.
-* Action Controller: the fragment cache entries name the expanded key, such as
-  `Read fragment views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
+* Action Controller: the fragment cache entries log the expanded key, such as
+  `views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
   entry of an action that raised no longer has `exception_object` in its payload: the exception is
   logged on its own entry when `ActionDispatch::DebugExceptions` renders it.
 
