@@ -872,8 +872,10 @@ Rails Semantic Logger v5.0.
 For every Sidekiq job, Rails Semantic Logger emits a `Start #perform` and a `Completed #perform`
 entry, whose duration is how long the job ran. A job that raised is logged at `:error`, with the
 exception that the job raised, rather than the `Sidekiq::JobRetry::Handled` that Sidekiq raises in its
-place when it will retry the job. An iterable job that Sidekiq interrupted and re-queued, such as at a
-deploy, did not fail: it is logged as `Interrupted #perform`, at `:info`. Each entry, and Sidekiq's
+place when it will retry the job. A job that Sidekiq skipped, or stopped as it shut down, did not
+fail: an iterable job that Sidekiq interrupted and re-queued, such as at a deploy, or a job that
+Sidekiq stopped as it shut down, is logged as `Interrupted #perform`, and a job skipped for any other
+reason (`Sidekiq::JobRetry::Skip`) as `Skipped #perform`, both at `:info` without an exception. Each entry, and Sidekiq's
 `Job raised exception` entry, is tagged with the job's `jid`, `class` and `queue`. Exceptions that
 Sidekiq reports outside a job, such as in its scheduled job poller, are logged at `:error` through
 Sidekiq's logger. On very high job volumes these can add noise and cost in log aggregation tools. To turn them
@@ -904,7 +906,7 @@ seconds, named after the OpenTelemetry conventions:
 | Metric | What it measures | Dimensions |
 |--------|------------------|------------|
 | `sidekiq.queue.duration` | How long the job waited in its queue, from when it was enqueued until it started. No OpenTelemetry convention covers it, so it is named after Sidekiq. | `messaging.system.name` (`sidekiq`), `messaging.destination.name` (the queue) |
-| `messaging.process.duration` | How long the job ran. | The same, plus `messaging.operation.name` (`process`), `sidekiq.job.class`, and `error.type`, the exception class, when the job raised. An iterable job that Sidekiq interrupts between iterations and re-queues, such as at a deploy, has no `error.type` |
+| `messaging.process.duration` | How long the job ran. | The same, plus `messaging.operation.name` (`process`), `sidekiq.job.class`, and `error.type`, the exception class, when the job raised. A job that Sidekiq skips (`Sidekiq::JobRetry::Skip`), such as an iterable job that Sidekiq interrupts between iterations and re-queues at a deploy, has no `error.type`, as Sidekiq does not count it as failed. A job that Sidekiq stops as it shuts down has the `error.type` `Sidekiq::Shutdown`, as Sidekiq counts it as failed |
 
 A job enqueued by a host whose clock is ahead records a queue duration of zero, and a job without an
 `enqueued_at` records none. `config.rails_semantic_logger.metrics = false` turns them off, with the

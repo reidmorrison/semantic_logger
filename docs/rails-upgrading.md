@@ -206,8 +206,11 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   warnings are `CSRF request blocked` and `Cross-origin JavaScript request blocked`, with Rails'
   message, such as `Can't verify CSRF token authenticity.`, in the payload's `message`.
 * Sidekiq: the `Completed #perform` entry of a job that Sidekiq will retry has the exception that the
-  job raised, rather than `Sidekiq::JobRetry::Handled`, and an iterable job that Sidekiq interrupted
-  and re-queued is logged as `Interrupted #perform` at `:info`, rather than as an error. Sidekiq's
+  job raised, rather than `Sidekiq::JobRetry::Handled`. A job that Sidekiq skipped
+  (`Sidekiq::JobRetry::Skip`) or stopped as it shut down is logged at `:info` rather than as an error:
+  as `Interrupted #perform` for an iterable job that Sidekiq interrupted and re-queued, or a job that
+  Sidekiq stopped as it shut down, and otherwise as `Skipped #perform`. A skipped job's
+  `messaging.process.duration` has no `error.type`. Sidekiq's
   `Job raised exception` entry has the job's named tags, such as its `jid`, and no longer repeats its
   message in a `context` payload field.
 * Sidekiq: the `Job raised exception` entry no longer logs the job's arguments, which held an Active Job
