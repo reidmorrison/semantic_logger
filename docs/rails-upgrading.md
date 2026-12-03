@@ -197,6 +197,11 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   `rescue_from handled exception`, whose payload names the exception's `exception_class`,
   `exception_message` and `exception_backtrace` (were `exception` and `backtrace`). `Sent data` logs
   the file's name as `filename` (was `file_name`).
+* Sidekiq: the `Completed #perform` entry of a job that Sidekiq will retry has the exception that the
+  job raised, rather than `Sidekiq::JobRetry::Handled`, and an iterable job that Sidekiq interrupted
+  and re-queued is logged as `Interrupted #perform` at `:info`, rather than as an error. Sidekiq's
+  `Job raised exception` entry has the job's named tags, such as its `jid`, and no longer repeats its
+  message in a `context` payload field.
 * Everything logged while an Active Job job performs, what the job logs itself included, has the named
   tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
   id. Update a search that matches those tags.

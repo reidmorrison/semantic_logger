@@ -870,7 +870,11 @@ Rails Semantic Logger v5.0.
 #### Sidekiq job lifecycle messages
 
 For every Sidekiq job, Rails Semantic Logger emits a `Start #perform` and a `Completed #perform`
-entry. On very high job volumes these can add noise and cost in log aggregation tools. To turn them
+entry, whose duration is how long the job ran. A job that raised is logged at `:error`, with the
+exception that the job raised, rather than the `Sidekiq::JobRetry::Handled` that Sidekiq raises in its
+place when it will retry the job. An iterable job that Sidekiq interrupted and re-queued, such as at a
+deploy, did not fail: it is logged as `Interrupted #perform`, at `:info`. Each entry, and Sidekiq's
+`Job raised exception` entry, is tagged with the job's `jid`, `class` and `queue`. On very high job volumes these can add noise and cost in log aggregation tools. To turn them
 off (the job still runs, any exceptions are still logged, and its
 [metrics](#sidekiq-metrics) are still recorded):
 
