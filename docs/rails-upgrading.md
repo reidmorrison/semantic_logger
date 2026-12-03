@@ -185,6 +185,10 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   `total_count`). `aborted`, `resumed`, `interrupted`, and the `description` of an interrupt or a
   resume record what only the message said. A job that does not log its arguments has no
   `arguments` field, rather than an empty one.
+* Action Mailer: `Delivered mail <abc@mail> (4.2ms)` is now `Delivered mail`, with the message id in
+  the payload's `message_id`, and `UserMailer#welcome: processed outbound mail in 4.2ms` is now
+  `UserMailer#welcome: processed outbound mail`. The time either took is the entry's own duration,
+  rather than a payload `duration`.
 * Everything logged while an Active Job job performs, what the job logs itself included, has the named
   tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
   id. Update a search that matches those tags.
