@@ -176,17 +176,22 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   formatter writes as `duration_ms`, and OTLP sends as `semantic_logger.duration_ms`, rather than a
   payload `duration`. An exception is the entry's own, rather than text in the message, as in
   `Retrying MyJob`, `Stopped retrying MyJob` and `Discarded MyJob`; the attempts are in `executions`,
-  the wait in `wait_seconds`, a step's cursor in `cursor`, and the counts of `perform_all_later` in
-  `job_count`, `enqueued_count` and `failed_enqueue_count`. A job is performed `from` its queue,
+  the wait in `wait_seconds`, a step's cursor in `cursor`, the time a scheduled job is enqueued for
+  in `scheduled_at` (`Enqueued MyJob to Sidekiq(default)`, with no ` at <time>`), and the counts of
+  `perform_all_later` in `job_count`, `enqueued_count`, `failed_enqueue_count` and `enqueued_classes`
+  (`Enqueued jobs to Sidekiq`, rather than `Enqueued 2 jobs to Sidekiq (2 MyJob)`). A job is performed `from` its queue,
   where it said `to`, and the `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming`
   and step messages name no queue.
 * Active Job payload fields are named as Rails 8.1's structured events name them: `wait_seconds`
   (was `wait`), `step` (was `step_name`), `cursor` (was `step_cursor`), and `job_count` (was
-  `total_count`). `aborted`, `resumed`, `interrupted`, and the `description` of an interrupt or a
+  `total_count`), and `perform_all_later` adds `enqueued_classes`, the count of each class of the jobs
+  that were enqueued. `aborted`, `resumed`, `interrupted`, and the `description` of an interrupt or a
   resume record what only the message said. A job that does not log its arguments has no
   `arguments` field, rather than an empty one.
-* Action Mailer: `Delivered mail <abc@mail> (4.2ms)` is now `Delivered mail`, with the message id in
-  the payload's `message_id`, and `UserMailer#welcome: processed outbound mail in 4.2ms` is now
+* Action Mailer: `Delivered mail <abc@mail> (4.2ms)` is now `Delivered mail`,
+  `Error delivering mail <abc@mail> (4.2ms)` is now `Error delivering mail`, and
+  `Skipped delivery of mail <abc@mail> as ...` is now `Skipped delivery of mail as ...`, with the message
+  id in the payload's `message_id`, and `UserMailer#welcome: processed outbound mail in 4.2ms` is now
   `UserMailer#welcome: processed outbound mail`. The time either took is the entry's own duration,
   rather than a payload `duration`.
 * Action Controller: `Read fragment views/pages/home:5f66/home-orders` is now `Read fragment`, with the
@@ -196,7 +201,10 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   the `unpermitted_keys` in the payload; and `rescue_from handled ActiveRecord::RecordNotFound` is now
   `rescue_from handled exception`, whose payload names the exception's `exception_class`,
   `exception_message` and `exception_backtrace` (were `exception` and `backtrace`). `Sent data` logs
-  the file's name as `filename` (was `file_name`).
+  the file's name as `filename` (was `file_name`). `Path relative URL redirect detected: "foo"` is now
+  `Path relative URL redirect detected`, with the URL in the payload's `url`. On Rails 8.2 the CSRF
+  warnings are `CSRF request blocked` and `Cross-origin JavaScript request blocked`, with Rails'
+  message, such as `Can't verify CSRF token authenticity.`, in the payload's `message`.
 * Sidekiq: the `Completed #perform` entry of a job that Sidekiq will retry has the exception that the
   job raised, rather than `Sidekiq::JobRetry::Handled`, and an iterable job that Sidekiq interrupted
   and re-queued is logged as `Interrupted #perform` at `:info`, rather than as an error. Sidekiq's
