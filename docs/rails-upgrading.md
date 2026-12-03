@@ -228,6 +228,12 @@ Everything logged while an Active Job job performs, what the job logs itself inc
 tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
 id. Update a search that matches those tags.
 
+### Sidetiq is no longer supported
+
+Rails Semantic Logger no longer replaces the logger of Sidetiq, which has not been released since
+2016. An application that still runs it can give it a Semantic Logger logger itself, from an
+initializer: `Sidetiq.logger = SemanticLogger[Sidetiq]`.
+
 ### Other log output changes
 
 Each of these makes the text log match Rails' own. Update a log search or alert that matches the old

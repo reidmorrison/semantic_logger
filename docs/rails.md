@@ -1096,7 +1096,6 @@ they initialize, it also replaces the loggers of these libraries when present:
 - Moped
 - Resque
 - Sidekiq (unless `replace_sidekiq_logger = false`)
-- Sidetiq
 - Solid Queue (unless `replace_solid_queue_logger = false`)
 
 Each of these loggers is the one through which its component or library logs. The

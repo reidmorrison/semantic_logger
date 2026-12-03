@@ -6868,7 +6868,6 @@ they initialize, it also replaces the loggers of these libraries when present:
 - Moped
 - Resque
 - Sidekiq (unless `replace_sidekiq_logger = false`)
-- Sidetiq
 - Solid Queue (unless `replace_solid_queue_logger = false`)
 
 Each of these loggers is the one through which its component or library logs. The
@@ -7578,6 +7577,12 @@ Update a log search or alert that matches these entries or their levels.
 Everything logged while an Active Job job performs, what the job logs itself included, has the named
 tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
 id. Update a search that matches those tags.
+
+### Sidetiq is no longer supported
+
+Rails Semantic Logger no longer replaces the logger of Sidetiq, which has not been released since
+2016. An application that still runs it can give it a Semantic Logger logger itself, from an
+initializer: `Sidetiq.logger = SemanticLogger[Sidetiq]`.
 
 ### Other log output changes
 
