@@ -883,9 +883,9 @@ makes it slower. Only Solid Queue's
 supervisor reads them, not its workers, and only while a metric appender collects the
 metrics. Every supervisor reads the same queues, so average or take the highest of the readings of
 several processes, never their sum. Each queue that Solid Queue's kept jobs name when the supervisor
-first reads them, and each that has had ready jobs since, reports 0 when it has none, until the
-supervisor restarts. That first reading lists the queue names of every job that Solid Queue keeps,
-which takes longer the more jobs it keeps.
+last read them, and each that has had ready jobs since, reports 0 when it has none. The supervisor
+reads those queue names again every 5 minutes, which takes longer the more jobs Solid Queue keeps, so
+that a queue no longer used stops reporting once Solid Queue keeps none of its jobs.
 
 #### Sidekiq job lifecycle messages
 
