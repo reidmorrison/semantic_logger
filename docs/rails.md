@@ -140,8 +140,8 @@ Configuration goes in `config/application.rb` (for all environments) or in an en
 `config/environments/` (for one environment).
 
 Use those two places, not `config/initializers/*`. Rails builds the logger **before** it loads
-initializers, so the appenders block and the `semantic`, `replace_sidekiq_logger`, and
-`replace_solid_queue_logger` options have no effect from an initializer; Rails Semantic Logger
+initializers, so the appenders block and the `semantic`, `replace_sidekiq_logger`,
+`replace_solid_queue_logger`, and `solid_queue_queue_depth` options have no effect from an initializer; Rails Semantic Logger
 prints a warning when it detects this. The output-tuning options consumed later in boot (`started`,
 `processing`, `rendered`, `quiet_assets`, `action_message_format`, `redact_filter_parameters`) do
 still work from an initializer, but not once the application has finished booting.
@@ -866,6 +866,23 @@ config.rails_semantic_logger.replace_solid_queue_logger = false
 
 Sidekiq v7 and v8 are supported. Earlier Sidekiq versions were supported up to
 Rails Semantic Logger v5.0.
+
+#### Solid Queue queue depth
+
+To watch whether the Solid Queue workers keep up, report how many jobs are ready to run in each
+queue, and how long the oldest of them has waited, as the gauges `solid_queue.queue.depth` and
+`solid_queue.queue.latency`, by `messaging.destination.name`:
+
+~~~ruby
+config.rails_semantic_logger.solid_queue_queue_depth = true
+~~~
+
+They are off by default, as they read the database each time the metrics are collected: one query,
+grouped by queue, over the jobs that are ready to run, which are usually few. Only Solid Queue's
+supervisor reads them, not its workers, and only while a metric appender collects the
+metrics. Every supervisor reads the same queues, so average or take the highest of the readings of
+several processes, never their sum. A queue reports 0 once it has no ready jobs, from when it first
+had some in that supervisor.
 
 #### Sidekiq job lifecycle messages
 

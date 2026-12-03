@@ -70,6 +70,8 @@ config.rails_semantic_logger.metrics = false
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
 | `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
 | `solid_queue.failed_claimed_jobs` | counter | Jobs that Solid Queue failed because the process that claimed them died or stopped, which no Active Job metric counts, as they never finished performing | `error.type`, such as `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one |
+| `solid_queue.queue.depth` | gauge | The jobs ready to run in each queue, not those scheduled, blocked or running. Only with `solid_queue_queue_depth = true`; see [Solid Queue queue depth](rails.html#solid-queue-queue-depth) | `messaging.destination.name` (the queue) |
+| `solid_queue.queue.latency` | gauge | How long, in seconds, the oldest job ready in each queue has waited. Only with `solid_queue_queue_depth = true` | `messaging.destination.name` (the queue) |
 
 Sidekiq's own metrics are described in [Sidekiq metrics](rails.html#sidekiq-metrics). A job that Active Job
 runs on Sidekiq is recorded by both, under `messaging.system.name` `active_job` and `sidekiq`: sum
