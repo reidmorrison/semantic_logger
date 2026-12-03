@@ -120,7 +120,7 @@ Each dashboard answers one question. Its service menu, at the top, chooses the a
 | **Database** | Is the database, or how the application uses it, slowing it down? | Queries, time in queries, and p95 by query (such as `Order Load`), failed queries, queries by total time, the actions that send the most queries (a sign of N+1 queries), strict loading violations, and the connection pools: connections used against the limit, and threads waiting for one |
 | **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards |
 | **Overview** | Is the application healthy, and where should I look? | Log entries, errors, the share of entries that are errors, the processes reporting, and entries lost; entries by level, the top exceptions, and each process |
-| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by level, logger, text, request, action, job, exception, trace, and process |
+| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by level, logger, text, request, action, job, job id, exception, trace, and process |
 | **Metrics** | What is any one metric doing? | Every metric with its type, unit, series, and when it was last seen. Click one to see its rate by dimension, its percentiles, or its latest value, such as one that the application records itself |
 | **Semantic Logger** | Is logging keeping up, and are entries lost? | Entries written per second by appender, entries lost (dropped or failed), how full each queue is, and each process's queues |
 
@@ -145,6 +145,9 @@ behind that number, in the same time range and process.
   query at `:debug`, so it finds them in development, and elsewhere only the
   [slow queries](rails.html#slow-queries).
 * **A job** finds the entries about the job, and those logged while it ran.
+* **A job id**, typed into the Logs dashboard's `Job id` filter, finds the entries about one job, and
+  those logged while it ran: its Active Job `job_id`, or Sidekiq's `jid`, which an Active Job job that
+  Sidekiq runs has as its `provider_job_id`.
 * **An exception** finds the entries logged with it, and those of an exception that it caused, such
   as a failed query behind an error in a view.
 * **A trace id**, on an entry of the Logs dashboard, finds every entry of its trace.
