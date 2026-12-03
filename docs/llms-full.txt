@@ -6370,51 +6370,66 @@ with `logger.add_tags`, as Rails gives them.
 | `Started` | `:info` | `method`, `path` (filtered), `ip`, `websocket` (whether the request asks for a WebSocket) |
 | `Successfully upgraded to WebSocket` | `:info` | `method`, `http_connection`, `http_upgrade` |
 | `Failed to upgrade to WebSocket` | `:error` | `method`, `http_connection`, `http_upgrade` |
-| `Finished` | `:info` | `method`, `path`, `ip`, `websocket` |
+| `Finished` | `:info` | `method`, `path`, `ip`, `websocket`, and how long the connection was open as its `duration` |
 | `Request origin not allowed` | `:error` | `origin` |
 | `WebSocket error occurred` | `:error` | `error` |
-| `Ignoring message processed after the WebSocket was closed` | `:error` | `command`, `identifier` |
+| `Ignoring message processed after the WebSocket was closed` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`) |
 | `Registered connection` | `:info` | `connection_identifier` |
 | `Removing connection` | `:info` | `connection_identifier` |
-| `Received unrecognized command` | `:error` | `command`, `identifier` |
-| `Could not execute command` | `:error` | `command`, `identifier`, and the exception |
+| `Received unrecognized command` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`) |
+| `Could not execute command` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`), and the exception |
 | `Subscription class not found` | `:error` | `channel_class` |
-| `Unsubscribing from channel` | `:info` | `identifier` |
-| `Unable to process action` | `:error` | `channel_class`, `action`, `data`, `data_length` |
-| `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data`, `data_length` |
-| `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data`, `data_length`, `exception_class` |
-| `ChatChannel transmitted` | `:debug` | `channel_class`, `via`, `data`, `data_length` |
-| `ChatChannel transmitted the subscription confirmation` | `:debug` | `channel_class`, `identifier` |
-| `ChatChannel transmitted the subscription rejection` | `:debug` | `channel_class`, `identifier` |
+| `Unsubscribing from channel` | `:info` | `identifier` (or `identifier_text`, `identifier_length`) |
+| `Unable to process action` | `:error` | `channel_class`, `action`, `data` (or `data_text`, `data_length`) |
+| `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`) |
+| `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `exception_class` |
+| `ChatChannel transmitted` | `:debug` | `channel_class`, `via`, `data` (or `data_text`, `data_length`) |
+| `ChatChannel transmitted the subscription confirmation` | `:debug` | `channel_class`, `identifier` (or `identifier_text`, `identifier_length`) |
+| `ChatChannel transmitted the subscription rejection` | `:debug` | `channel_class`, `identifier` (or `identifier_text`, `identifier_length`) |
 | `ChatChannel is streaming` | `:info` | `channel_class`, `broadcasting` |
 | `ChatChannel stopped streaming` | `:info` | `channel_class`, `broadcasting` |
-| `Broadcast` | `:debug` | `broadcasting`, `message`, `message_length` |
+| `Broadcast` | `:debug` | `broadcasting`, `message` (or `message_text`, `message_length`) |
 | `Error performing work` | `:error` | `receiver`, `method`, and the exception |
 | `Could not process internal message` | `:error` | `connection_identifier`, and the exception |
 
-A connection that finished, an action performed, a message transmitted or broadcast, and a
-subscription confirmed or rejected also have the time they took as their `duration`. An exception is
-the entry's exception, with its backtrace, in one entry, where Rails logs its message and its
-backtrace as two lines of text. An action that raised is logged as `Failed to perform`, with the
-class of its exception: the exception itself is logged once, in the `Could not execute command` entry
-that follows it, or on Rails 8.2 in Rails' own text line about the message (unless the channel's
-`rescue_from` handles it, after which the action is logged as performed).
+An action performed, a message transmitted or broadcast, and a subscription confirmed or rejected
+also have the time they took as their `duration`. An exception is the entry's exception, with its
+backtrace, in one entry, where Rails logs its message and its backtrace as two lines of text. An
+action that raised is logged as `Failed to perform`, with the class of its exception: the exception
+itself is in the `Could not execute command` entry that follows it, or on Rails 8.2 in Rails' own text
+line about the message (or is handled by the channel's `rescue_from`, after which the action is
+logged as performed).
 
-`identifier` is the subscription's identifier, the channel and its parameters, as a Hash. `data` (the
-arguments of an action, without its name, or a message that a channel transmits) and `message` (a
-message broadcast) are logged at `:debug`, where Rails logs them as text cut short at 300 characters:
+`data` (the arguments of an action, without its name, or a message that a channel transmits) and
+`message` (a message broadcast) are logged at `:debug`, where Rails logs them as text cut short at 300
+characters. Each field always holds values of one type, whatever the data, so that a store that
+maps its fields as it first sees them (such as Elasticsearch) accepts every entry: only a Hash is
+logged under `data` or `message`, only a String under `data_text` or `message_text`, and only an
+Integer under `data_length` or `message_length`, the whole length, in characters, of the text that
+`data_text` or `message_text` was cut from. The data is first filtered by `config.filter_parameters`,
+as Rails filters the arguments of an action, each Hash in it however deep in Arrays, then:
 
-- a Hash or an Array is first filtered by `config.filter_parameters`, as Rails filters the arguments
-  of an action. While it is small, holding only Strings, Symbols, numbers, `true`, `false` and
-  `nil`, with an `inspect` of at most 300 characters, it is logged as it is. Otherwise, such as a long
-  list, or a message holding an Active Record model, it is logged as the first 300 characters of its
-  `inspect`, after filtering, as Rails logs it, with the whole length of its `inspect` as
-  `data_length` or `message_length`;
-- a String alone, such as the HTML of a Turbo Stream, cannot be filtered, so only its first 300
-  characters are logged, with its whole length, in characters, as `data_length` or `message_length`.
+- a small Hash, holding only Hashes, Arrays, Strings, Symbols, numbers, `true`, `false` and `nil`,
+  with an `inspect` of at most 300 characters, is logged as it is, under `data` or `message`;
+- any other data, an Array (however small), a number, a Symbol, `true` or `false` alone, or a Hash
+  that is large or holds another object (such as an Active Record model), is logged as text: the
+  first 300 characters of its `inspect`, after filtering, as Rails logs it, under `data_text` or
+  `message_text`, with the whole length of its `inspect` under `data_length` or `message_length`;
+- a String alone, such as the HTML of a Turbo Stream, is text already, and cannot be filtered, so
+  only its first 300 characters are logged, under `data_text` or `message_text`, with its length.
+
+`identifier` is the subscription's identifier, the channel and its parameters, decoded from its JSON
+as a Hash, filtered, and bounded in the same way: only a small Hash is logged under `identifier`;
+a large one as `identifier_text`, the first 300 characters of its `inspect`, with
+`identifier_length`. An identifier that is not the JSON of a Hash cannot be filtered, so it is
+logged only as `identifier_text` `[FILTERED]`, without a length, which would tell how long a secret
+is.
 
 A command or a message that a client sent is never logged in an error entry, as it may hold a
-secret: only its `command` and the subscription that it names.
+secret: only its command and the subscription that it names. The command is logged under `command`
+only while it is a String of at most 300 characters; otherwise, such as a long String or a Hash, its
+first 300 characters (of its filtered `inspect`, when it is not a String) are logged as
+`command_text`, with the whole length as `command_length`.
 
 The entries at `:debug` are logged from the events that Action Cable instruments, so below `:debug`,
 as in production, the events are not built at all, unless a metric appender records them (see
@@ -6422,10 +6437,11 @@ as in production, the events are not built at all, unless a metric appender reco
 worker thread or in the event loop that confirms a subscription once its streams are subscribed. A
 `Broadcast` is made by the server, outside any connection, so it has no connection's tags.
 
-Rails 8.2 moved the WebSocket to `ActionCable::Server::Socket`, and changed how it handles commands
-and streams. Its `Started`, upgrade, `Finished` and WebSocket error entries, and those logged from
-the instrumented events, are structured, but it still logs as text a message that it could not
-handle, a refused origin, a registered connection, and what its subscriptions and streams log.
+On Rails 8.2, which moved the WebSocket to `ActionCable::Server::Socket` and changed how it handles
+commands and streams, the `Started`, `Finished`, upgrade, WebSocket error, `Removing connection`,
+channel and broadcast entries are structured, while a message that the socket could not handle, a
+refused origin, `Registered connection`, and what the subscriptions and streams log are still Rails'
+text.
 
 To log less from Action Cable, raise the level of its logger, such as with
 `ActionCable.server.config.logger.level = :warn` (see
@@ -7535,7 +7551,7 @@ config.rails_semantic_logger.metrics = false
 | `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
 | `rails.action_cable.perform_action.duration` | histogram | Each action that a channel performed for a client | `code.function.name` (`ChatChannel#speak`), `error.type` |
 | `rails.action_cable.broadcasts` | counter | Messages broadcast, by `ActionCable.server.broadcast` or a channel's `broadcast_to`. Not by broadcasting, whose names, often made from a record's id, are not a fixed set | `error.type` |
-| `rails.active_storage.operation.duration` | histogram | Each operation of an Active Storage service, such as an upload or a download. Not previews, analysis or variant transformations | `rails.active_storage.operation.name` (`upload`, `download`, `streaming_download`, `download_chunk`, `delete`, `delete_prefixed`, `exist`, `url`, `update_metadata`, `mirror`), `rails.active_storage.service` (the kind of service, such as `Disk`, `S3`, `GCS`, `Mirror`, or `AzureStorage` on Rails 7.2; a custom service adds its own), `error.type` |
+| `rails.active_storage.operation.duration` | histogram | Each operation of an Active Storage service, such as an upload or a download. Not previews, analysis or variant transformations. A `streaming_download`'s duration and `error.type` include the block that the caller gives each chunk to | `rails.active_storage.operation.name` (`upload`, `download`, `streaming_download`, `download_chunk`, `delete`, `delete_prefixed`, `exist`, `url`, `update_metadata`, `mirror`), `rails.active_storage.service` (the kind of service, such as `Disk`, `S3`, `GCS`, `Mirror`, or `AzureStorage` on Rails 7.2; a custom service adds its own), `error.type` |
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
 | `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
 | `solid_queue.failed_claimed_jobs` | counter | Jobs that Solid Queue failed because the process that claimed them died or stopped, which no Active Job metric counts, as they never finished performing | `error.type`, such as `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one |
