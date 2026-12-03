@@ -7762,9 +7762,11 @@ transactions hold locks that other requests wait for.
 
 ## Action Cable server
 
-Each process with Action Cable loaded reports its own server each time the metrics are collected:
+Each process that has built its Action Cable server reports it each time the metrics are collected:
 `rails.action_cable.connection.count`, its open WebSocket connections, which is 0 in a process that
-serves none, such as a job worker. While the server has connections, it also reports its worker
+serves none, such as a job worker whose routes mounted the server. A process that never builds one
+reports nothing. Under Puma in cluster mode with `preload_app!`, each worker reports its own copy of
+the server that the master built before forking it. While the server has connections, it also reports its worker
 pool, the threads that run the channels' actions and send the messages that the channels stream:
 `rails.action_cable.worker_pool.pending_tasks`, the work waiting for one of its threads, and its
 threads, by state, with their limit. Work that keeps waiting means the pool is too small for the
