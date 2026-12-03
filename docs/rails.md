@@ -140,11 +140,12 @@ Configuration goes in `config/application.rb` (for all environments) or in an en
 `config/environments/` (for one environment).
 
 Use those two places, not `config/initializers/*`. Rails builds the logger **before** it loads
-initializers, so the appenders block and the `semantic`, `replace_sidekiq_logger`,
-`replace_solid_queue_logger`, `replace_delayed_job_logger`, `solid_queue_queue_depth`, and `sidekiq_queue_depth` options have no effect from an
-initializer; Rails Semantic Logger prints a warning when it detects this. The output-tuning options
-consumed later in boot (`started`, `processing`, `rendered`, `quiet_assets`,
-`action_message_format`, `redact_filter_parameters`) do still work from an initializer, but not once
+initializers, so the appenders block and the `semantic`, `metrics`, `replace_sidekiq_logger`,
+`replace_solid_queue_logger`, `replace_delayed_job_logger`, `solid_queue_queue_depth`, and
+`sidekiq_queue_depth` options have no effect from an initializer; Rails Semantic Logger prints a
+warning when it detects this. The output-tuning options consumed later in boot (`started`,
+`processing`, `rendered`, `quiet_assets`, `action_message_format`, `redact_filter_parameters`,
+`slow_query_duration`, `slow_query_log_level`) do still work from an initializer, but not once
 the application has finished booting.
 
 ---
@@ -648,23 +649,23 @@ as Rails filters the arguments of an action, each Hash in it however deep in Arr
 - a small Hash, holding only Hashes, Arrays, Strings, Symbols, numbers, `true`, `false` and `nil`,
   with an `inspect` of at most 300 characters, is logged as it is, under `data` or `message`;
 - any other data, an Array (however small), a number, a Symbol, `true` or `false` alone, or a Hash
-  that is large or holds another object (such as an Active Record model), is logged as text: the
-  first 300 characters of its `inspect`, after filtering, as Rails logs it, under `data_text` or
+  that is large or holds another object (such as an Active Record model), is logged as text: its
+  `inspect`, after filtering, cut at 300 characters with `...`, as Rails logs it, under `data_text` or
   `message_text`, with the whole length of its `inspect` under `data_length` or `message_length`;
 - a String alone, such as the HTML of a Turbo Stream, is text already, and cannot be filtered, so
-  only its first 300 characters are logged, under `data_text` or `message_text`, with its length.
+  it is logged cut at 300 characters with `...`, under `data_text` or `message_text`, with its length.
 
 `identifier` is the subscription's identifier, the channel and its parameters, decoded from its JSON
 as a Hash, filtered, and bounded in the same way: only a small Hash is logged under `identifier`;
-a large one as `identifier_text`, the first 300 characters of its `inspect`, with
+a large one as `identifier_text`, its `inspect` cut at 300 characters with `...`, with
 `identifier_length`. An identifier that is not the JSON of a Hash cannot be filtered, so it is
 logged only as `identifier_text` `[FILTERED]`, without a length, which would tell how long a secret
 is.
 
 A command or a message that a client sent is never logged in an error entry, as it may hold a
 secret: only its command and the subscription that it names. The command is logged under `command`
-only while it is a String of at most 300 characters; otherwise, such as a long String or a Hash, its
-first 300 characters (of its filtered `inspect`, when it is not a String) are logged as
+only while it is a String of at most 300 characters; otherwise, such as a long String or a Hash, it
+(or its filtered `inspect`, when it is not a String) is logged cut at 300 characters with `...` as
 `command_text`, with the whole length as `command_length`.
 
 The entries at `:debug` are logged from the events that Action Cable instruments, so below `:debug`,
@@ -1081,7 +1082,8 @@ config.rails_semantic_logger.solid_queue_queue_depth = true
 They are off by default, as they read the database each time the metrics are collected, with one
 query, grouped by queue, over every job ready to run. Those are usually few, but a large backlog
 makes it slower. Only Solid Queue's supervisor reads them, not its workers, and only while a metric
-appender collects the metrics. Every supervisor reads the same queues, so average or take the
+appender collects the metrics, `metrics` is on, and Rails Semantic Logger replaces Solid Queue's
+logger (`replace_solid_queue_logger`). Every supervisor reads the same queues, so average or take the
 highest of the readings of several processes, never their sum.
 
 A queue with no ready jobs reports 0 while Solid Queue still keeps any of its jobs, such as finished

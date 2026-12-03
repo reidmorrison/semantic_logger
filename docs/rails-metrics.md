@@ -83,8 +83,8 @@ config.rails_semantic_logger.metrics = false
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
 | `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
 | `solid_queue.failed_claimed_jobs` | counter | Jobs that Solid Queue failed because the process that claimed them died or stopped, which no Active Job metric counts, as they never finished performing | `error.type`, such as `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one |
-| `solid_queue.queue.depth` | gauge | The jobs ready to run in each queue, not those scheduled, blocked or running. Only with `solid_queue_queue_depth = true`; see [Solid Queue queue depth](rails.html#solid-queue-queue-depth) | `messaging.destination.name` (the queue) |
-| `solid_queue.queue.latency` | gauge | How long, in seconds, the oldest job ready in each queue has waited. Only with `solid_queue_queue_depth = true` | `messaging.destination.name` (the queue) |
+| `solid_queue.queue.depth` | gauge | The jobs ready to run in each queue, not those scheduled, blocked or running. Only with `solid_queue_queue_depth = true`, while `metrics` and `replace_solid_queue_logger` are on; see [Solid Queue queue depth](rails.html#solid-queue-queue-depth) | `messaging.destination.name` (the queue) |
+| `solid_queue.queue.latency` | gauge | How long, in seconds, the oldest job ready in each queue has waited. Only with `solid_queue_queue_depth = true`, while `metrics` and `replace_solid_queue_logger` are on | `messaging.destination.name` (the queue) |
 | `sidekiq.queue.depth` | gauge | The jobs in each Sidekiq queue, not those scheduled, waiting for a retry, or running. Only with `sidekiq_queue_depth = true`; see [Sidekiq queue depth](rails.html#sidekiq-queue-depth) | `messaging.destination.name` (the queue) |
 | `sidekiq.queue.latency` | gauge | How long, in seconds, the oldest job in each Sidekiq queue has waited. Only with `sidekiq_queue_depth = true` | `messaging.destination.name` (the queue) |
 
