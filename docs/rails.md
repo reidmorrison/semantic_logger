@@ -878,7 +878,8 @@ config.rails_semantic_logger.solid_queue_queue_depth = true
 ~~~
 
 They are off by default, as they read the database each time the metrics are collected: one query,
-grouped by queue, over the jobs that are ready to run, which are usually few. Only Solid Queue's
+grouped by queue, that reads every job ready to run: those are usually few, but a large backlog
+makes it slower. Only Solid Queue's
 supervisor reads them, not its workers, and only while a metric appender collects the
 metrics. Every supervisor reads the same queues, so average or take the highest of the readings of
 several processes, never their sum. A queue reports 0 once it has no ready jobs, from when it first
