@@ -50,6 +50,10 @@ module SemanticLogger
       # reported for each.
       REPORTED_CONFLICTS_LIMIT = 1000
 
+      # The thread variable in which each thread counts, by collector, the flushes as the process exits
+      # that it runs (see #process_exiting=).
+      EXITING = :semantic_logger_metric_exiting
+
       def initialize(aggregator: Aggregator.new, validator: Validator.new, internal_metrics: InternalMetrics.new,
                      observers: Observers.new)
         @aggregator                  = aggregator
@@ -57,7 +61,6 @@ module SemanticLogger
         @internal_metrics            = internal_metrics
         @observers                   = observers
         @collecting                  = false
-        @exiting                     = nil
         @thread                      = nil
         @lock                        = Mutex.new
         @wakeup                      = Thread::Queue.new
@@ -209,15 +212,21 @@ module SemanticLogger
       # such as Metric::Summary, before its flush returns (see Processor#log_aside), such as the flush at
       # exit, which failing to collect the metrics does not stop (see #deliver_at_exit).
       def flushing
-        @exiting.equal?(Thread.current) ? deliver_at_exit : deliver
+        exiting? ? deliver_at_exit : deliver
         yield
       end
 
       # Tells it whether the calling thread is about to flush as the process exits, true before the flush
       # at exit, and false once it has returned. It applies to that thread only, since an exception
-      # raised on any other one can be meant for its code, such as that of a timeout.
+      # raised on any other one can be meant for its code, such as that of a timeout. Each thread counts
+      # its own, in a thread variable that only it writes, so that it takes no lock, as a signal trap
+      # can tell it, and a flush that a trap runs during the flush at exit, on the same thread, does not
+      # end the other one's.
       def process_exiting=(exiting)
-        @exiting = exiting ? Thread.current : nil
+        thread = Thread.current
+        depths = thread.thread_variable_get(EXITING) || thread.thread_variable_set(EXITING, {}.compare_by_identity)
+        depth  = depths.fetch(self, 0) + (exiting ? 1 : -1)
+        depth.positive? ? depths[self] = depth : depths.delete(self)
       end
 
       # Runs the block, which closes every appender, and returns its value, once the metric appenders are
@@ -248,6 +257,9 @@ module SemanticLogger
       end
 
       private
+
+      # Whether the calling thread flushes as the process exits (see #process_exiting=).
+      def exiting? = Thread.current.thread_variable_get(EXITING)&.key?(self) || false
 
       # Delivers the last partial interval as the process exits. Raises only the exception of a signal,
       # such as Interrupt, which stops the flush. Any other, even SystemExit, is reported, and the flush

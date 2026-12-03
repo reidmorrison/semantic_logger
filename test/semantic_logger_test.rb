@@ -635,6 +635,110 @@ class SemanticLoggerTest < Minitest::Test
         assert_equal [[:appenders, true], [:collector, true], :flush, [:collector, false], [:appenders, false]], calls
       end
 
+      describe "overlapping flushes with exiting: true" do
+        include SignalTrapHelper
+        include ForkedChildHelper
+
+        let(:told) { Queue.new }
+
+        # Runs the block while another thread is inside a flush with exiting: true, which ends once the
+        # block has returned, with the appenders' process_exiting= recorded in told.
+        def while_another_runs
+          started = Queue.new
+          finish  = Queue.new
+          SemanticLogger.appenders.stub(:process_exiting=, ->(exiting) { told << exiting }) do
+            other = Thread.new { SemanticLogger::ProcessExiting.during { started << true and finish.pop } }
+            started.pop
+            begin
+              yield(-> { finish << true and other.join })
+            ensure
+              finish << true
+              other.join
+            end
+          end
+        end
+
+        def told_so_far = Array.new(told.size) { told.pop }
+
+        it "tells the appenders once, whichever ends first" do
+          while_another_runs do |end_other|
+            SemanticLogger::ProcessExiting.during do
+              end_other.call
+
+              assert_equal [true], told_so_far, "the first to end should leave them exiting while another runs"
+            end
+
+            assert_equal [false], told_so_far
+          end
+
+          while_another_runs do |end_other|
+            SemanticLogger::ProcessExiting.during { nil }
+
+            assert_equal [true], told_so_far
+            end_other.call
+
+            assert_equal [false], told_so_far
+          end
+        end
+
+        it "leaves the appenders exiting when a signal trap flushes with exiting: true while another runs" do
+          while_another_runs do
+            in_signal_trap { SemanticLogger::ProcessExiting.during { nil } }
+
+            assert_equal [true], told_so_far
+          end
+        end
+
+        it "leaves the appenders exiting when a signal trap flushes with exiting: true while they are told" do
+          trapped = false
+          tell    = lambda do |exiting|
+            told << exiting
+            unless trapped
+              trapped = true
+              in_signal_trap { SemanticLogger::ProcessExiting.during { told << :trap } }
+            end
+          end
+          SemanticLogger.appenders.stub(:process_exiting=, tell) do
+            SemanticLogger::ProcessExiting.during { told << :flush }
+          end
+
+          assert_equal [true, :trap, :flush, false], told_so_far
+        end
+
+        it "counts the flush no longer when telling the appenders raises" do
+          SemanticLogger.appenders.stub(:process_exiting=, ->(_exiting) { raise Interrupt }) do
+            assert_raises(Interrupt) { SemanticLogger::ProcessExiting.during { flunk "should not run" } }
+          end
+
+          assert_equal 0, SemanticLogger::ProcessExiting.send(:running)
+        end
+
+        it "leaves an outer flush exiting in the metrics collector when telling the appenders raises" do
+          collector = SemanticLogger::Metric.collector
+          collector.process_exiting = true
+
+          SemanticLogger.appenders.stub(:process_exiting=, ->(_exiting) { raise Interrupt }) do
+            assert_raises(Interrupt) { SemanticLogger::ProcessExiting.during { flunk "should not run" } }
+          end
+
+          assert collector.send(:exiting?), "the outer flush should still be exiting"
+        ensure
+          collector&.process_exiting = false
+        end
+
+        it "tells the appenders in a child forked while another runs" do
+          while_another_runs do
+            told_so_far
+            in_forked_child do
+              SemanticLogger::ProcessExiting.during { nil }
+
+              assert_equal [true, false], told_so_far
+              ""
+            end
+          end
+        end
+      end
+
       it "tells them again that the process no longer exits when the flush with exiting: true raises" do
         calls     = []
         appenders = SemanticLogger.appenders
