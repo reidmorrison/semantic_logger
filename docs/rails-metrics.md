@@ -55,18 +55,20 @@ config.rails_semantic_logger.metrics = false
 | `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` | histogram | Sending files and data, and fragment caching | `rails.cache.operation.name` (fragment cache) |
 | `rails.action_view.render.duration` | histogram | Each template, partial, layout, and collection rendered | `rails.action_view.render.kind`, `rails.action_view.template` (`articles/show.html.erb`) |
 | `rails.action_controller.process_action.queries` | histogram | The queries an action sent to the database before it returned: all but schema and transaction statements, and those served from the query cache. A high count points to an N+1 query | `code.function.name` |
-| `db.client.operation.duration` | histogram | Each query sent to the database (not cached, schema, or explain queries) | `db.system.name`, `db.namespace`, `db.query.summary` (`Article Load`), `error.type` |
+| `db.client.operation.duration` | histogram | Each query that Active Record sends to the database (not cached, schema, or explain queries), and each command of the MongoDB driver; see [MongoDB commands](#mongodb-commands) | `db.system.name` (`sqlite`, `postgresql`, `mongodb`, ...), `db.namespace`, `db.query.summary` (`Article Load`, or `find`), `error.type`, and for MongoDB `db.operation.name` (`find`) |
 | `db.client.connection.count` | up-down counter | The open connections of each pool. A dead connection, which a thread checked out and never returned before it ended, is `used` until Rails reclaims it | `db.client.connection.pool.name` (`primary`), `db.client.connection.state` (`used` or `idle`) |
 | `db.client.connection.limit` | up-down counter | The most connections each pool allows. None for a pool without a limit (Rails 8.1+) | `db.client.connection.pool.name` |
 | `db.client.connection.pending_requests` | up-down counter | The threads waiting for a connection from each pool | `db.client.connection.pool.name` |
 | `rails.active_record.strict_loading_violations` | counter | Strict loading violations, with `action_on_strict_loading_violation = :log` | `rails.active_record.model` (`Article`), `rails.active_record.association` (`comments`) |
 | `messaging.client.sent.messages` | counter | Attempts to enqueue a job, including those that failed; see [Jobs enqueued](#jobs-enqueued) | `messaging.system.name` (`active_job`), `messaging.destination.name` (the queue), `active_job.job.class`, `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `error.type` |
 | `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `active_job.job.class` |
-| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job` or `sidekiq`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `active_job.job.class` or `sidekiq.job.class`, by the system, `error.type` |
+| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job`, `sidekiq` or `delayed_job`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `active_job.job.class`, `sidekiq.job.class` or `delayed_job.job.class`, by the system, `error.type` |
 | `active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class` |
 | `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, and for the first three `error.type` |
 | `active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, `active_job.step.name`, `active_job.step.interrupted`, `error.type` |
 | `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
+| `rails.action_cable.perform_action.duration` | histogram | Each action that a channel performed for a client | `code.function.name` (`ChatChannel#speak`), `error.type` |
+| `rails.action_cable.broadcasts` | counter | Messages broadcast, by `ActionCable.server.broadcast` or a channel's `broadcast_to`. Not by broadcasting, whose names, often made from a record's id, are not a fixed set | `error.type` |
 | `rails.active_storage.operation.duration` | histogram | Each operation of an Active Storage service, such as an upload or a download. Not previews, analysis or variant transformations | `rails.active_storage.operation.name` (`upload`, `download`, `streaming_download`, `download_chunk`, `delete`, `delete_prefixed`, `exist`, `url`, `update_metadata`, `mirror`), `rails.active_storage.service` (the kind of service, such as `Disk`, `S3`, `GCS`, `Mirror`, or `AzureStorage` on Rails 7.2; a custom service adds its own), `error.type` |
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
 | `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
@@ -74,9 +76,10 @@ config.rails_semantic_logger.metrics = false
 | `solid_queue.queue.depth` | gauge | The jobs ready to run in each queue, not those scheduled, blocked or running. Only with `solid_queue_queue_depth = true`; see [Solid Queue queue depth](rails.html#solid-queue-queue-depth) | `messaging.destination.name` (the queue) |
 | `solid_queue.queue.latency` | gauge | How long, in seconds, the oldest job ready in each queue has waited. Only with `solid_queue_queue_depth = true` | `messaging.destination.name` (the queue) |
 
-Sidekiq's own metrics are described in [Sidekiq metrics](rails.html#sidekiq-metrics). A job that Active Job
-runs on Sidekiq is recorded by both, under `messaging.system.name` `active_job` and `sidekiq`: sum
-one system or the other, never both.
+Sidekiq's own metrics are described in [Sidekiq metrics](rails.html#sidekiq-metrics), and Delayed
+Job's, including `delayed_job.queue.duration`, in [Delayed Job](rails.html#delayed-job). A job that
+Active Job runs on Sidekiq or Delayed Job is recorded by both, under `messaging.system.name`
+`active_job` and `sidekiq` or `delayed_job`: sum one system or the other, never both.
 
 `error.type` is set only when the operation did not complete as usual. It is the exception's class, or
 for a request without one, the status code of a 5xx response. These are its other values:
@@ -141,6 +144,25 @@ Only the shape of the name is checked, so do not put a value that changes in a n
 such as `"Tenant#{id} Load"`. Rails names some of its own queries `SQL`, so they have no summary: before
 Rails 8.1, the one that loads the records of `eager_load`, and on any version, the one that first finds
 their ids, as when there is also a limit on a collection association.
+
+## MongoDB commands
+
+With the MongoDB Ruby driver, each command that it sends is recorded in
+`db.client.operation.duration`, as Active Record's queries are, through the driver's logger, so its
+meter is `Mongo`, or `Mongoid` with Mongoid 8 or 9, which gives the driver `Mongoid.logger`. Its
+dimensions are `db.system.name` (`mongodb`), `db.namespace` (the database), `db.operation.name` and
+`db.query.summary`, both the command's name, such as `find`, `insert` or `aggregate`, and
+`error.type` when the command failed: the name of the server's error code, such as `Unauthorized`,
+else its number, or `_OTHER` when it failed before the server replied, such as on a network error. A
+write that the server accepted with write errors, such as a duplicate key, is not a failed command.
+
+The collection is never a dimension: an application can name its collections from its data, such as
+one for each tenant or month, which would make a new series for each.
+
+The commands of every client created once Rails starts to initialize are recorded, a client given a
+logger of its own included, such as the one of Semantic Logger's MongoDB appender, whose commands are
+not logged as structured entries: its time in the database counts too. A client created before Rails
+initialized records none.
 
 ## Connection pools
 

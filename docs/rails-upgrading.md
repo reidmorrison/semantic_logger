@@ -110,7 +110,7 @@ that reads the old names; see [Metrics](rails-metrics.html) for the new ones:
 | `rails.controller.redirect_to`, `halted_callback`, `rescue_from_callback`, `open_redirect`, `unsafe_redirect`, `csrf_*` | `rails.action_controller.redirects`, `halted_callbacks`, `rescued_exceptions`, `unsafe_redirects`, `csrf_events` |
 | `rails.controller.send_file`, `send_data`, and the fragment cache events | `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` |
 | `rails.view.render.template`, `partial`, `layout`, `collection` | `rails.action_view.render.duration`, by `rails.action_view.render.kind` |
-| none | `rack.request.queue.duration`, `db.client.operation.duration`, `db.client.connection.count`, `limit`, `pending_requests`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, and `rails.active_record.strict_loading_violations` |
+| none | `rack.request.queue.duration`, `db.client.operation.duration` (Active Record's queries and MongoDB's commands), `db.client.connection.count`, `limit`, `pending_requests`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, `rails.active_record.strict_loading_violations`, `rails.action_cable.perform_action.duration`, `rails.action_cable.broadcasts`, and Delayed Job's `delayed_job.queue.duration` and `messaging.process.duration` |
 | `rails.job.enqueue`, `enqueue_at`, `enqueue_all` | `messaging.client.sent.messages` and `messaging.client.operation.duration` |
 | `rails.job.perform`, `perform_start` | `messaging.process.duration` and `active_job.queue.duration` |
 | `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
@@ -216,7 +216,26 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   `Uploaded file`, logged through a logger named `ActiveStorage` rather than `Rails`, with the
   service's kind in the payload's `service`, the `key`, `prefix`, `checksum`, `exist` and `url` in the
   payload, and the time it took as the entry's own duration. The other operations change the same
-  way, such as `Downloaded file`, `Deleted file` and `Checked if file exists`.
+  way, such as `Downloaded file`, `Deleted file` and `Checked if file exists`. An operation that
+  raised, which Rails logged as if it had succeeded, is logged with the exception and a message that
+  says so, such as `Failed to download file`, or `Download of file interrupted` for a streamed
+  download.
+* Action Cable logs structured entries, with their values in the payload, rather than Rails' text:
+  see [Action Cable](rails.html#action-cable). A search or alert on its text, such as
+  `Registered connection (` or `[ActionCable] Broadcasting to`, must look for the new message and
+  its payload instead. An action that raised is logged as `Failed to perform ChatChannel#speak`
+  rather than with the text of the action, and a command or message that a client sent is no longer
+  logged in an error entry.
+* MongoDB: the driver's `MONGODB | ... | STARTED` and `SUCCEEDED` or `FAILED` text lines are now one
+  entry per command, at `:debug`, whose message is the command's name, such as `find`, or
+  `find failed`, with the database, collection, command and server in the payload: see
+  [MongoDB commands](rails.html#mongodb-commands). A client given a logger of its own keeps the text.
+* Delayed Job: `Job ReportJob (id=42) (queue=default) RUNNING`, `COMPLETED after 0.1234` and
+  `FAILED ...` are now `Start #perform`, `Completed #perform` (at `:error`, with the exception, when
+  the job failed) and `Failed permanently`, with the job's
+  class, id and queue in the named tags `job_class`, `job_id` and `queue`, and the worker's messages
+  lose their timestamp and worker name, which is in the payload's `worker`: see
+  [Delayed Job](rails.html#delayed-job).
 
 ### Sidekiq
 

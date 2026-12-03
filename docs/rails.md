@@ -141,7 +141,7 @@ Configuration goes in `config/application.rb` (for all environments) or in an en
 
 Use those two places, not `config/initializers/*`. Rails builds the logger **before** it loads
 initializers, so the appenders block and the `semantic`, `replace_sidekiq_logger`,
-`replace_solid_queue_logger`, and `solid_queue_queue_depth` options have no effect from an
+`replace_solid_queue_logger`, `replace_delayed_job_logger`, and `solid_queue_queue_depth` options have no effect from an
 initializer; Rails Semantic Logger prints a warning when it detects this. The output-tuning options
 consumed later in boot (`started`, `processing`, `rendered`, `quiet_assets`,
 `action_message_format`, `redact_filter_parameters`) do still work from an initializer, but not once
@@ -166,7 +166,7 @@ the arguments say _where_ it writes and _how_ it is formatted.**
 | Method | Created when… | Default destination |
 |--------|---------------|---------------------|
 | `add` | Always, during Rails initialization | (you must specify one) |
-| `add_server` | Only when serving requests: `rails server` (see the note under [Step 3](#step-3-log-to-the-screen-only-while-serving)) and Sidekiq in server mode | `$stdout` |
+| `add_server` | Only when serving requests: `rails server` (see the note under [Step 3](#step-3-log-to-the-screen-only-while-serving)), Sidekiq in server mode, and a Delayed Job worker that prints to stdout | `$stdout` |
 | `add_console` | Only inside a `rails console` session | `$stderr` |
 
 The arguments to all three are exactly the arguments to `SemanticLogger.add_appender` (covered in
@@ -209,8 +209,9 @@ You can declare as many appenders as you like; every log entry is sent to all of
 ### Step 3: log to the screen only while serving
 
 `add_server` declares an appender that is created **only** when the application is actually serving
-requests (under `rails server` or Sidekiq in server mode), and never during rake tasks, runners, or
-generators. It defaults to `$stdout`:
+requests (under `rails server`, Sidekiq in server mode, or a Delayed Job worker that prints to
+stdout, such as `rake jobs:work`), and never during other rake tasks, runners, or generators. It
+defaults to `$stdout`:
 
 ~~~ruby
 config.rails_semantic_logger.appenders do |appenders|
@@ -457,8 +458,9 @@ end
 ### Other app servers: puma, rackup, Passenger, Unicorn
 
 `add_server` appenders are created automatically under `rails server` (following Rails' own
-log-to-stdout rule: development and not daemonized, or the `--log-to-stdout` flag) and under Sidekiq
-in server mode, because those have a definitive startup hook. App servers started **directly** (bare `puma`,
+log-to-stdout rule: development and not daemonized, or the `--log-to-stdout` flag), under Sidekiq
+in server mode, and by a Delayed Job worker that prints to stdout, because those have a definitive
+startup hook. App servers started **directly** (bare `puma`,
 `rackup`, Passenger, Unicorn) have no such first-party hook, and Rails Semantic Logger deliberately
 does **not** guess (a detection that only sometimes works is worse than none).
 
@@ -567,10 +569,144 @@ Each entry also has its `event_name`, and the time the operation took as its `du
 is the kind of service, such as `Disk`, `S3` or `GCS`. The fields are named as Rails 8.1's structured
 events name them. Rails wrote all of these values into the text of its message.
 
+An operation that raised, which Rails logs as if it had succeeded, is logged at the same level, with
+the exception, and a message that says so: `Failed to upload file`, `Failed to download file`,
+`Failed to preview file`, `Failed to delete file`, `Failed to delete files by key prefix`,
+`Failed to check if file exists`, `Failed to generate URL for file`, or `Failed to mirror file`. A
+streamed download that raised is logged as `Download of file interrupted`, as its event also times
+the caller's block, which receives each chunk, so the exception may be the caller's, such as a client
+that disconnected. The exception goes on to the code that called Active Storage, which handles or reports
+it.
+
 To log less from Active Storage, raise the level of its logger (see
 [Loggers that are replaced automatically](#loggers-that-are-replaced-automatically)). The URLs
 logged at `:debug` can be signed: keep Active Storage's logger above `:debug` where the logs are
 shared.
+
+### Action Cable
+
+Rails Semantic Logger logs what Action Cable logs as structured entries, at the levels Rails logs
+them at, through Action Cable's logger, named `ActionCable`. Each connection's entries also have the
+connection's log tags, those of `config.action_cable.log_tags` and those that its `connect` adds
+with `logger.add_tags`, as Rails gives them.
+
+| Message | Level | Payload |
+|---------|-------|---------|
+| `Started` | `:info` | `method`, `path` (filtered), `ip`, `websocket` (whether the request asks for a WebSocket) |
+| `Successfully upgraded to WebSocket` | `:info` | `method`, `http_connection`, `http_upgrade` |
+| `Failed to upgrade to WebSocket` | `:error` | `method`, `http_connection`, `http_upgrade` |
+| `Finished` | `:info` | `method`, `path`, `ip`, `websocket` |
+| `Request origin not allowed` | `:error` | `origin` |
+| `WebSocket error occurred` | `:error` | `error` |
+| `Ignoring message processed after the WebSocket was closed` | `:error` | `command`, `identifier` |
+| `Registered connection` | `:info` | `connection_identifier` |
+| `Removing connection` | `:info` | `connection_identifier` |
+| `Received unrecognized command` | `:error` | `command`, `identifier` |
+| `Could not execute command` | `:error` | `command`, `identifier`, and the exception |
+| `Subscription class not found` | `:error` | `channel_class` |
+| `Unsubscribing from channel` | `:info` | `identifier` |
+| `Unable to process action` | `:error` | `channel_class`, `action`, `data`, `data_length` |
+| `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data`, `data_length` |
+| `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data`, `data_length`, `exception_class` |
+| `ChatChannel transmitted` | `:debug` | `channel_class`, `via`, `data`, `data_length` |
+| `ChatChannel transmitted the subscription confirmation` | `:debug` | `channel_class`, `identifier` |
+| `ChatChannel transmitted the subscription rejection` | `:debug` | `channel_class`, `identifier` |
+| `ChatChannel is streaming` | `:info` | `channel_class`, `broadcasting` |
+| `ChatChannel stopped streaming` | `:info` | `channel_class`, `broadcasting` |
+| `Broadcast` | `:debug` | `broadcasting`, `message`, `message_length` |
+| `Error performing work` | `:error` | `receiver`, `method`, and the exception |
+| `Could not process internal message` | `:error` | `connection_identifier`, and the exception |
+
+A connection that finished, an action performed, a message transmitted or broadcast, and a
+subscription confirmed or rejected also have the time they took as their `duration`. An exception is
+the entry's exception, with its backtrace, in one entry, where Rails logs its message and its
+backtrace as two lines of text. An action that raised is logged as `Failed to perform`, with the
+class of its exception: the exception itself is logged once, in the `Could not execute command` entry
+that follows it, or on Rails 8.2 in Rails' own text line about the message (unless the channel's
+`rescue_from` handles it, after which the action is logged as performed).
+
+`identifier` is the subscription's identifier, the channel and its parameters, as a Hash. `data` (the
+arguments of an action, without its name, or a message that a channel transmits) and `message` (a
+message broadcast) are logged at `:debug`, where Rails logs them as text cut short at 300 characters:
+
+- a Hash or an Array is first filtered by `config.filter_parameters`, as Rails filters the arguments
+  of an action. While it is small, holding only Strings, Symbols, numbers, `true`, `false` and
+  `nil`, with an `inspect` of at most 300 characters, it is logged as it is. Otherwise, such as a long
+  list, or a message holding an Active Record model, it is logged as the first 300 characters of its
+  `inspect`, after filtering, as Rails logs it, with the whole length of its `inspect` as
+  `data_length` or `message_length`;
+- a String alone, such as the HTML of a Turbo Stream, cannot be filtered, so only its first 300
+  characters are logged, with its whole length, in characters, as `data_length` or `message_length`.
+
+A command or a message that a client sent is never logged in an error entry, as it may hold a
+secret: only its `command` and the subscription that it names.
+
+The entries at `:debug` are logged from the events that Action Cable instruments, so below `:debug`,
+as in production, the events are not built at all, unless a metric appender records them (see
+[Metrics](rails-metrics.html)). They have the connection's log tags wherever they are logged, in a
+worker thread or in the event loop that confirms a subscription once its streams are subscribed. A
+`Broadcast` is made by the server, outside any connection, so it has no connection's tags.
+
+Rails 8.2 moved the WebSocket to `ActionCable::Server::Socket`, and changed how it handles commands
+and streams. Its `Started`, upgrade, `Finished` and WebSocket error entries, and those logged from
+the instrumented events, are structured, but it still logs as text a message that it could not
+handle, a refused origin, a registered connection, and what its subscriptions and streams log.
+
+To log less from Action Cable, raise the level of its logger, such as with
+`ActionCable.server.config.logger.level = :warn` (see
+[Loggers that are replaced automatically](#loggers-that-are-replaced-automatically)).
+
+### MongoDB commands
+
+With the MongoDB Ruby driver (`mongo` 2.15 or later, as Mongoid 8 and 9 use), each command is logged
+as one entry at `:debug` through the driver's logger, `Mongo::Logger.logger`, once it completes, in
+place of the driver's `MONGODB | ... | STARTED` and `SUCCEEDED` or `FAILED` text lines:
+
+~~~text
+D [12345:puma 1] (12.5ms) Mongo -- find -- { database: "blog", collection: "articles", command_name: "find", command: { "find" => "articles", "filter" => { "title" => "Hello" }, "limit" => 1 }, server: "db.example.com:27017", request_id: 7, operation_id: 11, connection_generation: 1, connection_id: 3, server_connection_id: 42 }
+~~~
+
+The entries are named `Mongo`, or `Mongoid` with Mongoid 8 or 9, which gives the driver
+`Mongoid.logger` once the application has initialized.
+
+The message is the command's name, or `find failed` when the command failed, with the failure's
+message in the payload as `failure`. `collection` is in the payload only for a command about a
+collection, such as `find`, `insert`, `aggregate` or `getMore`, not for one about the database or a
+user, such as `listCollections` or `dropUser`.
+
+The command keeps its shape, its filter, sort, pipeline, projection and options, without the `$db`,
+`lsid` and `$clusterTime` that the driver adds to every command, but not its data: the documents of
+an `insert`, the updates of an `update` and the deletes of a `delete` are logged as their number, in
+`documents_count`, `updates_count` and `deletes_count`, and a binary value anywhere in it, such as a
+GridFS chunk, as its size, such as `"<binary 262144 bytes>"`:
+
+~~~text
+D [12345:puma 1] (3.1ms) Mongo -- insert -- { database: "blog", collection: "articles", command_name: "insert", command: { "insert" => "articles", "ordered" => true }, documents_count: 3, server: "db.example.com:27017", ... }
+~~~
+
+Where the driver cuts its whole text at 250 characters, the command stays a Hash: while the client
+truncates its logs (`truncate_logs`, on by default), each String in it is cut at 250 characters, and
+each Array at its first 100 items, followed by `"<N more>"`, such as for a filter's `$in` of many
+ids. A Hash keeps all its keys. A client created with `truncate_logs: false` logs them whole.
+
+The application's filter parameters redact the command's keys (see
+[Redacting sensitive data](#redacting-sensitive-data)). An authentication, or another command that the
+driver treats as sensitive, is logged without it.
+
+To log no commands, raise the level of the driver's logger, such as in
+`config/initializers/logging.rb`:
+
+~~~ruby
+Mongo::Logger.logger.level = :info
+~~~
+
+Every client that logs through `Mongo::Logger.logger` is logged in this way, one created before Rails
+initialized included. A client given a logger of its own, with
+`Mongo::Client.new(..., logger: my_logger)`, chose where its commands are logged: it keeps the
+driver's text lines in that logger, and its commands are not logged as these entries. Semantic
+Logger's [MongoDB appender](appenders.html#mongodb) is one, so that the inserts that write the log
+entries are not logged themselves. With a driver older than 2.15, or with
+`config.rails_semantic_logger.semantic = false`, the driver logs its text lines as before.
 
 ### Re-enable Started, Processing, and Rendered messages
 
@@ -885,15 +1021,20 @@ end
 
 ### Background job loggers
 
-By default Rails Semantic Logger replaces the Sidekiq and SolidQueue loggers. To leave them alone:
+By default Rails Semantic Logger replaces the Sidekiq, Solid Queue and Delayed Job loggers. To leave
+them alone:
 
 ~~~ruby
 config.rails_semantic_logger.replace_sidekiq_logger     = false
 config.rails_semantic_logger.replace_solid_queue_logger = false
+config.rails_semantic_logger.replace_delayed_job_logger = false
 ~~~
 
 Sidekiq v7 and v8 are supported. Earlier Sidekiq versions were supported up to
 Rails Semantic Logger v5.0.
+
+Delayed Job's jobs and worker are logged as structured entries, with job metrics: see
+[Delayed Job](#delayed-job).
 
 #### Solid Queue queue depth
 
@@ -1039,6 +1180,61 @@ end
 The last line checks only the `tenant` tag, so the test still passes when other named tags are
 active.
 
+#### Delayed Job
+
+When Delayed Job is loaded, Rails Semantic Logger gives it a logger named `Delayed::Worker`, adds a
+plugin to `Delayed::Worker.plugins`, and replaces the text that the worker logs, such as
+`Job ReportJob (id=42) (queue=default) COMPLETED after 0.1234`, with structured entries:
+
+| Entry | Level | Instead of | Payload |
+|-------|-------|------------|---------|
+| `Start #perform` | the worker's `default_log_level` (`:info`) | `RUNNING` | |
+| `Completed #perform` | the worker's `default_log_level` | `COMPLETED after <seconds>` | |
+| `Completed #perform` | `:error` | `FAILED (<n> prior attempts) with <class>: <message>` | `attempts`, and the exception |
+| `Failed permanently` | `:error` | `FAILED permanently because of <n> consecutive failures`, `FAILED permanently with <class>: <message>` | `attempts` |
+| `Jobs processed` | the worker's `default_log_level` | `<n> jobs processed at <rate> j/s, <m> failed` | `worker`, `processed`, `failed` |
+
+`Completed #perform` has the time the job ran as its `duration`, which includes rescheduling or
+failing the job when it failed, and `Jobs processed` the time the batch took. `attempts` is how many
+times the job has failed, as Delayed Job counts them. A job whose payload cannot be loaded fails at
+once, with a `Delayed::DeserializationError`.
+
+Every entry logged while a job runs, the job's own included, has the named tags `job_class`, `job_id`
+and `queue` (when the job has one), the names that Active Job uses, so the Logs dashboard's job and
+job id filters find them. `job_class` is the job's class, or for a method run with `delay`, its class
+and method, such as `User#send_welcome` or `UserMailer.welcome`. For a job that Active Job runs on
+Delayed Job, `job_class` and `job_id` are those of the Active Job job, which Active Job's own entries
+inside it have too, and the named tag `provider_job_id` is the Delayed Job id, so either id finds
+every entry of the job.
+
+The worker's other messages, such as `Starting job worker`, keep their text, without the timestamp
+and the worker's name that Delayed Job writes into it: the name is in the payload, as `worker`. They
+go to the worker's logger only. A worker that prints to stdout, as `rake jobs:work` does unless
+`QUIET` is set, adds the [server appenders](#step-3-log-to-the-screen-only-while-serving) as it
+starts, in place of printing each message, so its entries go to the screen unless the application
+declares its own appenders. A worker that runs jobs without starting, such as one that calls
+`work_off` from a script, no longer prints its messages to stdout, even when it is not quiet.
+
+Only a job that a worker runs is logged: one that Delayed Job runs at once, while
+`Delayed::Worker.delay_jobs` is false, is not, as Delayed Job does not log it either.
+
+Each job also records two histograms, in seconds, once a [metric appender](metrics.html) is added:
+
+| Metric | What it measures | Dimensions |
+|--------|------------------|------------|
+| `delayed_job.queue.duration` | How long the job waited, from when it was due (its `run_at`: when it was enqueued, or the time it was scheduled or rescheduled for) until a worker started it. No OpenTelemetry convention covers it, so it is named after Delayed Job. | `messaging.system.name` (`delayed_job`), `messaging.destination.name` (the queue, when the job has one) |
+| `messaging.process.duration` | How long the job ran, including rescheduling or failing it when it failed. | The same, plus `messaging.operation.name` (`process`), `delayed_job.job.class`, and `error.type`, the exception class, when the job failed |
+
+A job due later than now, by a clock that is ahead, records a wait of zero.
+`config.rails_semantic_logger.metrics = false` turns them off, with the other
+[Rails metrics](rails-metrics.html).
+
+To leave Delayed Job's logger, its text and its metrics as they were:
+
+~~~ruby
+config.rails_semantic_logger.replace_delayed_job_logger = false
+~~~
+
 ### Custom controller base class
 
 If your application uses a controller base class other than `ActionController::Base` or
@@ -1060,8 +1256,8 @@ CustomControllerBase.include(SemanticLogger::Loggable)
 
 ## Metrics
 
-Rails Semantic Logger records metrics for requests, database queries, jobs, views, mailers, file
-storage, and the cache, whatever is logged, under OpenTelemetry's names where they have one. They are sent once a metric appender is
+Rails Semantic Logger records metrics for requests, database queries and MongoDB commands, jobs,
+views, mailers, file storage, Action Cable, and the cache, whatever is logged, under OpenTelemetry's names where they have one. They are sent once a metric appender is
 added. See [Rails Metrics](rails-metrics.html) for every metric and its dimensions, and
 [Rails Observability](rails-observability.html) to see them on dashboards in development.
 
@@ -1119,7 +1315,7 @@ when present:
 
 - Action Cable
 - Bugsnag
-- Delayed Job
+- Delayed Job (unless `replace_delayed_job_logger = false`; see [Delayed Job](#delayed-job))
 - IOStreams
 - Mongo
 - Mongoid
@@ -1129,8 +1325,9 @@ when present:
 - Solid Queue (unless `replace_solid_queue_logger = false`)
 
 Each of these loggers is the one through which its component or library logs. The
-[metrics](rails-metrics.html) of Active Record, Action Controller, Action View, Action Mailer, Active Job,
-Active Storage, the cache store, Sidekiq, and Solid Queue are recorded through it too. Action
+[metrics](rails-metrics.html) of Active Record, Action Controller, Action View, Action Mailer, Action
+Cable, Active Job, Active Storage, the cache store, Sidekiq, Solid Queue, Delayed Job, and the MongoDB
+driver (`Mongo`, or `Mongoid` with Mongoid 8 or 9) are recorded through it too. Action
 Controller logs each controller's entries through that controller's own logger, named after it, such
 as `ArticlesController`, and only its metrics through `ActionController::Base`'s. A redirect declared
 in the routes, which no controller serves, is logged through `ActionController::Base`'s logger, as
