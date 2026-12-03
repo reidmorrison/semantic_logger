@@ -210,6 +210,8 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   and re-queued is logged as `Interrupted #perform` at `:info`, rather than as an error. Sidekiq's
   `Job raised exception` entry has the job's named tags, such as its `jid`, and no longer repeats its
   message in a `context` payload field.
+* Sidekiq: the `Job raised exception` entry no longer logs the job's arguments, which held an Active Job
+  job's arguments even when it sets `log_arguments = false`: its `job` payload has no `args`.
 * Everything logged while an Active Job job performs, what the job logs itself included, has the named
   tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
   id. Update a search that matches those tags.
