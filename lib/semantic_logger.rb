@@ -29,6 +29,7 @@ require "semantic_logger/logger"
 require "semantic_logger/debug_as_trace_logger"
 require "semantic_logger/semantic_logger"
 require "semantic_logger/metric/collector"
+require "semantic_logger/process_exiting"
 
 # Logging from Ractors other than the main one (experimental), on Ruby 4.0 and later.
 if SemanticLogger::RactorSupport.enabled?
@@ -65,14 +66,8 @@ Warning.singleton_class.prepend(SemanticLogger::CoreExt::Warning) if SemanticLog
 #
 # So is the metrics collector, so that failing to collect the metrics, such as a block of
 # observe_metrics that raises, does not keep the flush from writing the messages (see
-# SemanticLogger::Metric::Collector#process_exiting=).
-at_exit do
-  appenders = SemanticLogger.appenders
-  appenders.process_exiting = true
-  SemanticLogger::Metric.collector.process_exiting = true
-  # Cannot close since test frameworks only run at exit, at which point the logging would already be closed.
-  SemanticLogger.flush
-ensure
-  SemanticLogger::Metric.collector.process_exiting = false
-  appenders&.process_exiting = false
-end
+# SemanticLogger::Metric::Collector#process_exiting=). SemanticLogger.flush(exiting: true) does all of
+# this, for a process that ends without running at_exit.
+#
+# Cannot close since test frameworks only run at exit, at which point the logging would already be closed.
+at_exit { SemanticLogger.flush(exiting: true) }

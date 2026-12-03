@@ -619,6 +619,36 @@ class SemanticLoggerTest < Minitest::Test
 
         mock.verify
       end
+
+      it "tells the appenders and the metrics collector that the process exits, while it flushes with exiting: true" do
+        calls     = []
+        appenders = SemanticLogger.appenders
+        collector = SemanticLogger::Metric.collector
+        appenders.stub(:process_exiting=, ->(exiting) { calls << [:appenders, exiting] }) do
+          collector.stub(:process_exiting=, ->(exiting) { calls << [:collector, exiting] }) do
+            SemanticLogger::Logger.processor.stub(:flush, -> { calls << :flush }) do
+              SemanticLogger.flush(exiting: true)
+            end
+          end
+        end
+
+        assert_equal [[:appenders, true], [:collector, true], :flush, [:collector, false], [:appenders, false]], calls
+      end
+
+      it "tells them again that the process no longer exits when the flush with exiting: true raises" do
+        calls     = []
+        appenders = SemanticLogger.appenders
+        collector = SemanticLogger::Metric.collector
+        appenders.stub(:process_exiting=, ->(exiting) { calls << [:appenders, exiting] }) do
+          collector.stub(:process_exiting=, ->(exiting) { calls << [:collector, exiting] }) do
+            SemanticLogger::Logger.processor.stub(:flush, -> { raise IOError }) do
+              assert_raises(IOError) { SemanticLogger.flush(exiting: true) }
+            end
+          end
+        end
+
+        assert_equal [[:collector, false], [:appenders, false]], calls.last(2)
+      end
     end
 
     # Runs the script in another Ruby, with this Semantic Logger, and returns what it printed, or fails
@@ -712,6 +742,23 @@ class SemanticLoggerTest < Minitest::Test
           assert_includes output, '"message":"pool.reads"'
           assert_match(/The observe_metrics block of Pool .* raised #{Regexp.escape(name)}/, output)
         end
+      end
+
+      it "is what flush(exiting: true) does, in a process that ends with exit!" do
+        output = run_ruby(<<~RUBY)
+          require "semantic_logger"
+          SemanticLogger.add_appender(io: $stdout, formatter: :json)
+          SemanticLogger.add_appender(metric: :summary)
+          SemanticLogger["Pool"].observe_metrics { raise(Class.new(Exception)) }
+          SemanticLogger["Pool"].increment("pool.reads")
+          500.times { |i| SemanticLogger["Exit"].info("entry \#{i}") }
+          SemanticLogger.flush(exiting: true)
+          exit!(0)
+        RUBY
+
+        assert_equal 500, output.scan(/"message":"entry \d+"/).size
+        assert_includes output, '"message":"pool.reads"'
+        assert_match(/The observe_metrics block of Pool .* raised #<Class:/, output)
       end
 
       it "exits within seconds during an outage, discarding the queued entries after one more write fails" do

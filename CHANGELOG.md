@@ -10,6 +10,10 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Added
 
+- `SemanticLogger.flush(exiting: true)` flushes as the flush at exit does, for a process that is about
+  to end without running `at_exit`, such as with `exit!`: during an outage it returns within seconds
+  rather than waiting while each queued entry fails in turn, and a block of `observe_metrics` that
+  raises does not keep it from writing the log entries. The flush at exit calls it.
 - The `:rabbitmq` appender has `queue_options:`, the options that it declares its queue with, such as
   `{arguments: {"x-queue-type" => "quorum"}}` for a quorum queue.
 - A [ClickHouse guide](https://logger.reidmorrison.com/clickhouse.html): the OpenTelemetry Collector's

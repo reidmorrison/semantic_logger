@@ -408,6 +408,13 @@ it ends without running `at_exit`, such as on a segmentation fault or `exit!`. A
 exception, `exit`, and the default handling of `SIGTERM` still run the flush at exit, which writes
 the queued entries to every destination that takes them.
 
+A process that ends with `exit!` on purpose, as some job frameworks end the processes that they
+fork, can flush as the flush at exit does just before it, with `SemanticLogger.flush(exiting: true)`:
+during an outage it returns within seconds, as described above, and a block of `observe_metrics` that
+raises does not keep it from writing the log entries. Call it only in a process that is about to end:
+one that goes on running would discard the entries of an outage that it could still have written.
+Rails Semantic Logger does this for each Solid Queue process as it shuts down.
+
 During an outage of a remote destination, a flush, a close, and the flush at exit discard the
 entries that destination fails, as described above, so that the process exits within seconds rather
 than waiting for the outage to end. That holds for every `SemanticLogger.flush`, including one an
