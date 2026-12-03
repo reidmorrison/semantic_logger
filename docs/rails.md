@@ -893,7 +893,8 @@ place when it will retry the job. A job that Sidekiq skipped, or stopped as it s
 fail: an iterable job that Sidekiq interrupted and re-queued, such as at a deploy, or a job that
 Sidekiq stopped as it shut down, is logged as `Interrupted #perform`, and a job skipped for any other
 reason (`Sidekiq::JobRetry::Skip`, from Sidekiq 7.3) as `Skipped #perform`, both at `:info` without an exception. Each entry, and Sidekiq's
-`Job raised exception` entry, is tagged with the job's `jid`, `class` and `queue`. Exceptions that
+`Job raised exception` entry, is tagged with the job's `jid`, `class` and `queue`, and a job that
+Active Job runs also with its Active Job `job_id`. Exceptions that
 Sidekiq reports outside a job, such as in its scheduled job poller, are logged at `:error` through
 Sidekiq's logger. On very high job volumes these can add noise and cost in log aggregation tools. To turn them
 off (the job still runs, any exceptions are still logged, and its
