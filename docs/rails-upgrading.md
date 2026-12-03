@@ -189,6 +189,14 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   the payload's `message_id`, and `UserMailer#welcome: processed outbound mail in 4.2ms` is now
   `UserMailer#welcome: processed outbound mail`. The time either took is the entry's own duration,
   rather than a payload `duration`.
+* Action Controller: `Read fragment views/pages/home:5f66/home-orders` is now `Read fragment`, with the
+  key in the payload's `key` (a cached page's path in `path`). `Filter chain halted as :authenticate
+  rendered or redirected` is now `Filter chain halted as a callback rendered or redirected`, with the
+  `filter` in the payload; `Unpermitted parameters: name, age` is now `Unpermitted parameters`, with
+  the `unpermitted_keys` in the payload; and `rescue_from handled ActiveRecord::RecordNotFound` is now
+  `rescue_from handled exception`, whose payload names the exception's `exception_class`,
+  `exception_message` and `exception_backtrace` (were `exception` and `backtrace`). `Sent data` logs
+  the file's name as `filename` (was `file_name`).
 * Everything logged while an Active Job job performs, what the job logs itself included, has the named
   tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
   id. Update a search that matches those tags.
@@ -203,8 +211,8 @@ text.
   serializes it.
 * Action Mailer: a field that the event does not have, such as the `subject` of the
   `processed outbound mail` entry, is left out rather than logged as `nil`.
-* Action Controller: the fragment cache entries name the expanded key, such as
-  `Read fragment views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
+* Action Controller: the fragment cache entries log the expanded key, such as
+  `views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
   entry of an action that raised no longer has `exception_object` in its payload: the exception is
   logged on its own entry when `ActionDispatch::DebugExceptions` renders it.
 
