@@ -47,7 +47,7 @@ config.rails_semantic_logger.metrics = false
 | `http.server.request.duration` | histogram | Each request, from the first middleware until its body is closed | `http.request.method`, `url.scheme`, `http.route` (`/articles/:id`), `http.response.status_code`, `error.type` |
 | `rack.request.queue.duration` | histogram | How long each request waited between the proxy and the application; see [Request queue time](#request-queue-time) | |
 | `rails.action_controller.process_action.duration` | histogram | The controller action, without the middleware | `code.function.name` (`ArticlesController#show`), `http.response.status_code`, `error.type` |
-| `rails.action_controller.redirects` | counter | Redirects | `code.function.name`, `http.response.status_code` |
+| `rails.action_controller.redirects` | counter | Redirects by a controller's `redirect_to`; a redirect declared in the routes is a request in `http.server.request.duration`, with its `http.route` and `http.response.status_code` | `code.function.name`, `http.response.status_code` |
 | `rails.action_controller.halted_callbacks` | counter | Filter chains halted by a callback | `rails.action_controller.filter` |
 | `rails.action_controller.rescued_exceptions` | counter | Exceptions handled by `rescue_from` (Rails 8.1+) | `error.type` |
 | `rails.action_controller.unsafe_redirects` | counter | Open and path relative redirects reported with `:notify` (Rails 8.1+) | `rails.action_controller.redirect.kind` |
@@ -67,6 +67,7 @@ config.rails_semantic_logger.metrics = false
 | `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, and for the first three `error.type` |
 | `active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, `active_job.step.name`, `active_job.step.interrupted`, `error.type` |
 | `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
+| `rails.active_storage.operation.duration` | histogram | Each operation of an Active Storage service, such as an upload or a download. Not previews, analysis or variant transformations | `rails.active_storage.operation.name` (`upload`, `download`, `streaming_download`, `download_chunk`, `delete`, `delete_prefixed`, `exist`, `url`, `update_metadata`, `mirror`), `rails.active_storage.service` (`Disk`, `S3`, `GCS`, `Mirror`), `error.type` |
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
 | `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
 | `solid_queue.failed_claimed_jobs` | counter | Jobs that Solid Queue failed because the process that claimed them died or stopped, which no Active Job metric counts, as they never finished performing | `error.type`, such as `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one |

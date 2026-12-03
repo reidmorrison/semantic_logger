@@ -547,6 +547,31 @@ Rails Semantic Logger logs each violation at `:warn`, where Rails logs it at `:d
 happened, so that it is seen in production, and counts it as
 `rails.active_record.strict_loading_violations` (see [Metrics](rails-metrics.html)).
 
+### Active Storage
+
+Rails Semantic Logger logs Active Storage's operations as structured entries, at the levels Rails
+logs them at, through Active Storage's logger, named `ActiveStorage`:
+
+| Message | Level | Payload |
+|---------|-------|---------|
+| `Uploaded file` | `:info` | `service`, `key`, `checksum` |
+| `Downloaded file` | `:info` | `service`, `key` (a streamed download too, whose `event_name` is `service_streaming_download.active_storage`) |
+| `Previewed file` | `:info` | `service`, `key` |
+| `Deleted file` | `:info` | `service`, `key` |
+| `Deleted files by key prefix` | `:info` | `service`, `prefix` |
+| `Checked if file exists` | `:debug` | `service`, `key`, `exist` |
+| `Generated URL for file` | `:debug` | `service`, `key`, `url` |
+| `Mirrored file` | `:debug` | `service`, `key`, `checksum` |
+
+Each entry also has its `event_name`, and the time the operation took as its `duration`. `service`
+is the kind of service, such as `Disk`, `S3` or `GCS`. The fields are named as Rails 8.1's structured
+events name them. Rails wrote all of these values into the text of its message.
+
+To log less from Active Storage, raise the level of its logger (see
+[Loggers that are replaced automatically](#loggers-that-are-replaced-automatically)). The URLs
+logged at `:debug` can be signed: keep Active Storage's logger above `:debug` where the logs are
+shared.
+
 ### Re-enable Started, Processing, and Rendered messages
 
 By default these messages are logged at `:debug` so they do not appear in production. To show them:
@@ -706,6 +731,7 @@ one instead:
 |-------|-----------|
 | SQL query, strict loading violation | The code that ran the query |
 | `Redirected to`, `Sent data`, `Sent file`, unpermitted parameters, fragment caching | The line in the action |
+| `Redirected to` of a redirect declared in the routes, such as `get "/old", to: redirect("/new")` | Where the routes declare it, on Rails 8.1+ with `verbose_redirect_logs` |
 | `Processing`, `Completed`, CSRF warnings | The controller's action |
 | `rescue_from` | Where the exception was raised |
 | `Rendering`, `Rendered` | The code that called `render`, or the template that rendered a partial |
@@ -714,6 +740,7 @@ one instead:
 | An exception that a request raised | Where your code raised it |
 
 Entries with no application code behind them record no call site: `Started`, a halted filter chain,
+a redirect declared in the routes without `verbose_redirect_logs` (or before Rails 8.1),
 a template that Rails renders once the action has returned, and the entries of Sidekiq's and Solid
 Queue's own processes. Code that only wraps what Rails runs, such as an `around_action` or a
 worker's middleware, is not taken for the code behind an entry that Rails logs once it has taken over
@@ -1033,8 +1060,8 @@ CustomControllerBase.include(SemanticLogger::Loggable)
 
 ## Metrics
 
-Rails Semantic Logger records metrics for requests, database queries, jobs, views, mailers, and the
-cache, whatever is logged, under OpenTelemetry's names. They are sent once a metric appender is
+Rails Semantic Logger records metrics for requests, database queries, jobs, views, mailers, file
+storage, and the cache, whatever is logged, under OpenTelemetry's names where they have one. They are sent once a metric appender is
 added. See [Rails Metrics](rails-metrics.html) for every metric and its dimensions, and
 [Rails Observability](rails-observability.html) to see them on dashboards in development.
 
@@ -1083,9 +1110,11 @@ than deleting and recreating the file. Example `logrotate` configuration for Lin
 ### Loggers that are replaced automatically
 
 Rails Semantic Logger gives Rails and its components a Semantic Logger logger each: `Rails.logger`,
-and the loggers of Active Record, Action Controller, Action View, Action Mailer, Active Job, and
-Active Support's cache store, each named after its component, such as `ActiveRecord::Base`. After
-they initialize, it also replaces the loggers of these libraries when present:
+and the loggers of Active Record, Action Controller, Action View, Action Mailer, Active Job,
+Active Storage, and Active Support's cache store, each named after its component, such as
+`ActiveRecord::Base`, or `ActiveStorage` for Active Storage (unless the application sets
+`config.active_storage.logger`). After they initialize, it also replaces the loggers of these
+libraries when present:
 
 - Action Cable
 - Bugsnag
@@ -1099,10 +1128,12 @@ they initialize, it also replaces the loggers of these libraries when present:
 - Solid Queue (unless `replace_solid_queue_logger = false`)
 
 Each of these loggers is the one through which its component or library logs. The
-[metrics](rails-metrics.html) of Active Record, Action Controller, Action View, Action Mailer, Active Job, the
-cache store, Sidekiq, and Solid Queue are recorded through it too. Action Controller logs each
-controller's entries through that controller's own logger, named after it, such as
-`ArticlesController`, and only its metrics through `ActionController::Base`'s.
+[metrics](rails-metrics.html) of Active Record, Action Controller, Action View, Action Mailer, Active Job,
+Active Storage, the cache store, Sidekiq, and Solid Queue are recorded through it too. Action
+Controller logs each controller's entries through that controller's own logger, named after it, such
+as `ArticlesController`, and only its metrics through `ActionController::Base`'s. A redirect declared
+in the routes, which no controller serves, is logged through `ActionController::Base`'s logger, as
+Rails 8.2 logs it, so setting its level silences those entries too.
 
 Do not replace one of these loggers yourself, with a Ruby `Logger`, another logger that is not a
 Semantic Logger one, or `nil`, such as with `config.solid_queue.logger = Logger.new($stdout)`: that
@@ -1116,6 +1147,15 @@ To log less from a component or library, set the level of its logger instead, su
 ActiveSupport.on_load(:active_record) { logger.level = :info }
 
 SolidQueue.logger.level = :warn
+~~~
+
+Active Storage assigns its logger once the application's initializers have run (in a file under
+`config/initializers`, `ActiveStorage.logger` is still `nil`), so set its level from an
+`after_initialize` block, such as in `config/application.rb`:
+
+~~~ruby
+# No uploads, downloads or deletes of Active Storage files, which are logged at :info.
+config.after_initialize { ActiveStorage.logger.level = :warn }
 ~~~
 
 For a controller, set the level of its own logger, in the controller:

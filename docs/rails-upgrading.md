@@ -205,6 +205,18 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   `Path relative URL redirect detected`, with the URL in the payload's `url`. On Rails 8.2 the CSRF
   warnings are `CSRF request blocked` and `Cross-origin JavaScript request blocked`, with Rails'
   message, such as `Can't verify CSRF token authenticity.`, in the payload's `message`.
+* Action Dispatch: a redirect declared in the routes, such as `get "/old", to: redirect("/new")`, was
+  logged by Rails' own subscriber as the text lines `Redirected to http://example.com/new` and
+  `Completed 301 Moved Permanently in 0ms`, through the `Rails` logger. It is now one
+  `Redirected to` entry, as a controller's `redirect_to` is, named `ActionController::Base`, with the
+  `location`, `status` and `status_name` in the payload, and the time it took as the entry's own
+  duration. On Rails 8.1+ with `verbose_redirect_logs`, where the routes declare it is the entry's
+  call site, rather than a `↳` line.
+* Active Storage: `Disk Storage (4.2ms) Uploaded file to key: abc123 (checksum: xyz)` is now
+  `Uploaded file`, logged through a logger named `ActiveStorage` rather than `Rails`, with the
+  service's kind in the payload's `service`, the `key`, `prefix`, `checksum`, `exist` and `url` in the
+  payload, and the time it took as the entry's own duration. The other operations change the same
+  way, such as `Downloaded file`, `Deleted file` and `Checked if file exists`.
 
 ### Sidekiq
 
