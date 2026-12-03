@@ -665,8 +665,9 @@ worker thread or in the event loop that confirms a subscription once its streams
 On Rails 8.2, which moved the WebSocket to `ActionCable::Server::Socket` and changed how it handles
 commands and streams, the `Started`, `Finished`, upgrade, WebSocket error, `Removing connection`,
 channel and broadcast entries are structured, while a message that the socket could not handle, a
-refused origin, `Registered connection`, and what the subscriptions and streams log are still Rails'
-text.
+refused origin, `Registered connection`, what the subscriptions log, and a stream that
+`stop_stream_from` stops are still Rails' text (the streams that a channel stops when it unsubscribes
+are structured).
 
 To log less from Action Cable, raise the level of its logger, such as with
 `ActionCable.server.config.logger.level = :warn` (see
