@@ -1112,9 +1112,10 @@ than deleting and recreating the file. Example `logrotate` configuration for Lin
 Rails Semantic Logger gives Rails and its components a Semantic Logger logger each: `Rails.logger`,
 and the loggers of Active Record, Action Controller, Action View, Action Mailer, Active Job,
 Active Storage, and Active Support's cache store, each named after its component, such as
-`ActiveRecord::Base`, or `ActiveStorage` for Active Storage (unless the application sets
-`config.active_storage.logger`). After they initialize, it also replaces the loggers of these
-libraries when present:
+`ActiveRecord::Base`, or `ActiveStorage` for Active Storage. An application that sets
+`config.active_storage.logger` must give it a Semantic Logger logger, such as
+`SemanticLogger["Storage"]`. After they initialize, it also replaces the loggers of these libraries
+when present:
 
 - Action Cable
 - Bugsnag
