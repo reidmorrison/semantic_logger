@@ -882,8 +882,8 @@ grouped by queue, that reads every job ready to run: those are usually few, but 
 makes it slower. Only Solid Queue's
 supervisor reads them, not its workers, and only while a metric appender collects the
 metrics. Every supervisor reads the same queues, so average or take the highest of the readings of
-several processes, never their sum. A queue reports 0 once it has no ready jobs, from when it first
-had some in that supervisor.
+several processes, never their sum. Each queue that Solid Queue's kept jobs name when the supervisor
+first reads them, and each that has had ready jobs since, reports 0 when it has none.
 
 #### Sidekiq job lifecycle messages
 
