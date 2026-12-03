@@ -141,7 +141,7 @@ Configuration goes in `config/application.rb` (for all environments) or in an en
 
 Use those two places, not `config/initializers/*`. Rails builds the logger **before** it loads
 initializers, so the appenders block and the `semantic`, `replace_sidekiq_logger`,
-`replace_solid_queue_logger`, `replace_delayed_job_logger`, and `solid_queue_queue_depth` options have no effect from an
+`replace_solid_queue_logger`, `replace_delayed_job_logger`, `solid_queue_queue_depth`, and `sidekiq_queue_depth` options have no effect from an
 initializer; Rails Semantic Logger prints a warning when it detects this. The output-tuning options
 consumed later in boot (`started`, `processing`, `rendered`, `quiet_assets`,
 `action_message_format`, `redact_filter_parameters`) do still work from an initializer, but not once
@@ -474,6 +474,17 @@ on_booted { RailsSemanticLogger.add_server_appenders }
 Alternatively, if you simply want a destination created in every context, declare it with `add`
 instead of `add_server`.
 
+Puma's thread pool, its busy threads and the requests waiting for one, is reported as metrics by
+Puma's plugin for Rails Semantic Logger, in `config/puma.rb`, under `rails server` or bare `puma`
+alike:
+
+~~~ruby
+plugin :rails_semantic_logger
+~~~
+
+See [Puma](rails-metrics.html#puma) for what it reports, and which process reports it in cluster
+mode.
+
 ### Sidekiq
 
 Sidekiq in server mode is treated as a serving context, so `add_server` appenders are created
@@ -672,6 +683,10 @@ are structured).
 To log less from Action Cable, raise the level of its logger, such as with
 `ActionCable.server.config.logger.level = :warn` (see
 [Loggers that are replaced automatically](#loggers-that-are-replaced-automatically)).
+
+Action Cable's metrics, the actions that channels perform, the subscriptions they confirm and
+reject, the messages broadcast, and the state of each process's server and worker pool, are
+described in [Rails Metrics](rails-metrics.html#action-cable-server).
 
 ### MongoDB commands
 
@@ -1122,6 +1137,23 @@ A job enqueued by a host whose clock is ahead records a queue duration of zero, 
 `enqueued_at` records none. `config.rails_semantic_logger.metrics = false` turns them off, with the
 other [Rails metrics](rails-metrics.html).
 
+#### Sidekiq queue depth
+
+To report how many jobs wait in each Sidekiq queue, and how long the oldest of them has waited, set
+this in `config/application.rb` or `config/environments/*.rb`, for the gauges `sidekiq.queue.depth`
+and `sidekiq.queue.latency`, by `messaging.destination.name`:
+
+~~~ruby
+config.rails_semantic_logger.sidekiq_queue_depth = true
+~~~
+
+They are off by default, as they read Redis each time the metrics are collected, with two commands
+for each queue, through Sidekiq's API. Every Sidekiq server process reads them, as Sidekiq has no
+supervisor to read them once for all, but no web process does, and only while a metric appender
+collects the metrics and Rails Semantic Logger replaces Sidekiq's logger. Every process reads the
+same queues, so take the highest of the readings of several processes, never their sum. Each queue
+that Sidekiq lists reports, 0 when it is empty.
+
 #### Sidekiq job logging context
 
 Every log entry emitted while a job runs is tagged with the job's `jid`, class, and queue, plus its
@@ -1273,8 +1305,9 @@ CustomControllerBase.include(SemanticLogger::Loggable)
 
 ## Metrics
 
-Rails Semantic Logger records metrics for requests, database queries and MongoDB commands, jobs,
-views, mailers, file storage, Action Cable, and the cache, whatever is logged, under OpenTelemetry's names where they have one. They are sent once a metric appender is
+Rails Semantic Logger records metrics for requests, database queries, transactions and MongoDB
+commands, jobs and queues, views, mailers, file storage, Action Cable, Puma's thread pool (with its
+plugin), and the cache, whatever is logged, under OpenTelemetry's names where they have one. They are sent once a metric appender is
 added. See [Rails Metrics](rails-metrics.html) for every metric and its dimensions, and
 [Rails Observability](rails-observability.html) to see them on dashboards in development.
 

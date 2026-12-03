@@ -2,8 +2,9 @@
 layout: default
 title: Rails Metrics
 description: >-
-  The metrics that Rails Semantic Logger records for requests, queries, connection pools,
-  jobs, views, mailers, and the cache, under OpenTelemetry's names, and how to read them.
+  The metrics that Rails Semantic Logger records for requests, queries, transactions, connection
+  pools, jobs and queues, views, mailers, Action Cable, Puma, and the cache, under OpenTelemetry's
+  names, and how to read them.
 ---
 
 **Contents**
@@ -56,6 +57,7 @@ config.rails_semantic_logger.metrics = false
 | `rails.action_view.render.duration` | histogram | Each template, partial, layout, and collection rendered | `rails.action_view.render.kind`, `rails.action_view.template` (`articles/show.html.erb`) |
 | `rails.action_controller.process_action.queries` | histogram | The queries an action sent to the database before it returned: all but schema and transaction statements, and those served from the query cache. A high count points to an N+1 query | `code.function.name` |
 | `db.client.operation.duration` | histogram | Each query that Active Record sends to the database (not cached, schema, or explain queries), and each command of the MongoDB driver; see [MongoDB commands](#mongodb-commands) | `db.system.name` (`sqlite`, `postgresql`, `mongodb`, ...), `db.namespace`, `db.query.summary` (`Article Load`, or `find`), `error.type`, and for MongoDB `db.operation.name` (`find`) |
+| `rails.active_record.transaction.duration` | histogram | Each transaction that Active Record sent to the database, from its `BEGIN` (or `SAVEPOINT`, when nested with `requires_new: true`) until it ended; see [Transactions](#transactions) | `rails.active_record.transaction.outcome` (`commit`, `rollback`, `restart` or `incomplete`), `db.system.name`, `db.namespace` |
 | `db.client.connection.count` | up-down counter | The open connections of each pool. A dead connection, which a thread checked out and never returned before it ended, is `used` until Rails reclaims it | `db.client.connection.pool.name` (`primary`), `db.client.connection.state` (`used` or `idle`) |
 | `db.client.connection.limit` | up-down counter | The most connections each pool allows. None for a pool without a limit (Rails 8.1+) | `db.client.connection.pool.name` |
 | `db.client.connection.pending_requests` | up-down counter | The threads waiting for a connection from each pool | `db.client.connection.pool.name` |
@@ -69,12 +71,22 @@ config.rails_semantic_logger.metrics = false
 | `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
 | `rails.action_cable.perform_action.duration` | histogram | Each action that a channel performed for a client | `code.function.name` (`ChatChannel#speak`), `error.type` |
 | `rails.action_cable.broadcasts` | counter | Messages broadcast, by `ActionCable.server.broadcast` or a channel's `broadcast_to`. Not by broadcasting, whose names, often made from a record's id, are not a fixed set | `error.type` |
+| `rails.action_cable.subscriptions` | counter | Subscriptions that a channel confirmed or rejected | `rails.action_cable.channel` (`ChatChannel`), `rails.action_cable.subscription.status` (`confirmed` or `rejected`) |
+| `rails.action_cable.connection.count` | up-down counter | The WebSocket connections open to the process's Action Cable server; see [Action Cable server](#action-cable-server) | |
+| `rails.action_cable.worker_pool.pending_tasks` | up-down counter | The work waiting for a thread of the server's worker pool, such as an action a client asked for. Only while the server has connections | |
+| `rails.action_cable.worker_pool.thread.count` | up-down counter | The threads of the worker pool. Only while the server has connections | `rails.action_cable.worker_pool.thread.state` (`busy` or `idle`) |
+| `rails.action_cable.worker_pool.thread.limit` | up-down counter | The most threads the worker pool starts, `config.action_cable.worker_pool_size`. Only while the server has connections | |
+| `puma.thread_pool.thread.count` | up-down counter | The threads that Puma started; only with Puma's plugin, see [Puma](#puma) | `puma.thread_pool.thread.state` (`busy` or `idle`), and in cluster mode `puma.worker.index` |
+| `puma.thread_pool.thread.limit` | up-down counter | Puma's `max_threads` | in cluster mode `puma.worker.index` |
+| `puma.thread_pool.pending_requests` | up-down counter | The requests that Puma has read and that wait for a thread, its `backlog` | in cluster mode `puma.worker.index` |
 | `rails.active_storage.operation.duration` | histogram | Each operation of an Active Storage service, such as an upload or a download. Not previews, analysis or variant transformations. A `streaming_download`'s duration and `error.type` include the block that the caller gives each chunk to | `rails.active_storage.operation.name` (`upload`, `download`, `streaming_download`, `download_chunk`, `delete`, `delete_prefixed`, `exist`, `url`, `update_metadata`, `mirror`), `rails.active_storage.service` (the kind of service, such as `Disk`, `S3`, `GCS`, `Mirror`, or `AzureStorage` on Rails 7.2; a custom service adds its own), `error.type` |
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
 | `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
 | `solid_queue.failed_claimed_jobs` | counter | Jobs that Solid Queue failed because the process that claimed them died or stopped, which no Active Job metric counts, as they never finished performing | `error.type`, such as `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one |
 | `solid_queue.queue.depth` | gauge | The jobs ready to run in each queue, not those scheduled, blocked or running. Only with `solid_queue_queue_depth = true`; see [Solid Queue queue depth](rails.html#solid-queue-queue-depth) | `messaging.destination.name` (the queue) |
 | `solid_queue.queue.latency` | gauge | How long, in seconds, the oldest job ready in each queue has waited. Only with `solid_queue_queue_depth = true` | `messaging.destination.name` (the queue) |
+| `sidekiq.queue.depth` | gauge | The jobs in each Sidekiq queue, not those scheduled, waiting for a retry, or running. Only with `sidekiq_queue_depth = true`; see [Sidekiq queue depth](rails.html#sidekiq-queue-depth) | `messaging.destination.name` (the queue) |
+| `sidekiq.queue.latency` | gauge | How long, in seconds, the oldest job in each Sidekiq queue has waited. Only with `sidekiq_queue_depth = true` | `messaging.destination.name` (the queue) |
 
 Sidekiq's own metrics are described in [Sidekiq metrics](rails.html#sidekiq-metrics), and Delayed
 Job's, including `delayed_job.queue.duration`, in [Delayed Job](rails.html#delayed-job). A job that
@@ -181,6 +193,68 @@ share one that was set:
 - With `:statsd` and `:signalfx`, the processes of a host send the same gauges, so their values cannot
   be told apart. With `:statsd`, the last one to send replaces the others, which can hide a pool whose
   threads are waiting.
+
+## Transactions
+
+`rails.active_record.transaction.duration` times each transaction from when Active Record sent its
+`BEGIN` until its `COMMIT` or `ROLLBACK`: how long it held its locks and its connection. Rails 7.1
+and later instrument them. A transaction that ran no query is never sent to the database, so it is
+not recorded, nor one nested in another without `requires_new: true`, which is part of the outer
+one. A nested one with `requires_new: true` is a savepoint, and is recorded as well as the
+transaction around it.
+
+`rails.active_record.transaction.outcome` is how it ended:
+
+- `commit` and `rollback`, as most do.
+- `restart`: rolled back to its start and begun again, as Rails does for a transaction that has made
+  no write when one nested in it with `requires_new: true` rolls back.
+- `incomplete`: neither committed nor rolled back, such as when its thread was killed, or when Rails
+  retried it after the connection was lost.
+
+A high rate of `rollback` usually means validations or errors inside transactions; long
+transactions hold locks that other requests wait for.
+
+## Action Cable server
+
+Each process with Action Cable loaded reports its own server each time the metrics are collected:
+`rails.action_cable.connection.count`, its open WebSocket connections, which is 0 in a process that
+serves none, such as a job worker. While the server has connections, it also reports its worker
+pool, the threads that run the channels' actions and send the messages that the channels stream:
+`rails.action_cable.worker_pool.pending_tasks`, the work waiting for one of its threads, and its
+threads, by state, with their limit. Work that keeps waiting means the pool is too small for the
+work, or its threads too slow, such as an action that waits on a slow query: raise
+`config.action_cable.worker_pool_size`, with as many database connections, or make the actions
+quicker. A server with no connections has no work for its pool, and it is not read, as asking for
+it would create one.
+
+## Puma
+
+To report Puma's thread pool, enable the plugin that Rails Semantic Logger ships, in
+`config/puma.rb`:
+
+~~~ruby
+plugin :rails_semantic_logger
+~~~
+
+Once Puma has booted, it reports, each time the metrics are collected:
+
+- `puma.thread_pool.thread.count`, the threads that Puma has started, by
+  `puma.thread_pool.thread.state`: `busy` while one handles a request, else `idle`.
+- `puma.thread_pool.thread.limit`, Puma's `max_threads`.
+- `puma.thread_pool.pending_requests`, the requests that Puma has read and that wait for a thread,
+  its `backlog`. Requests that keep waiting mean every thread is busy: add threads or processes.
+  `rack.request.queue.duration` shows how long they waited.
+
+In a single process, that process reports them. In cluster mode, the master reports each worker's
+last reading, which the worker sends it every 5 seconds (Puma's `worker_check_interval`), by
+`puma.worker.index`, and the workers report none, so they are under the master's
+`service.instance.id`. The master has a metric appender only when it loads the application before
+forking its workers (`preload_app!`, Puma's default with more than one worker). With
+`config.rails_semantic_logger.metrics = false` it reports nothing.
+
+Reading Puma's stats sets back to zero the highest backlog that Puma has seen since the last
+reading (`backlog_max`), so another reader of Puma's stats, such as its control app, sees only the
+highest since this one's.
 
 ## Jobs enqueued
 
