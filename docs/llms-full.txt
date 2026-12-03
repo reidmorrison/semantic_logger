@@ -7072,7 +7072,7 @@ Each dashboard answers one question. Its service menu, at the top, chooses the a
 
 | Dashboard | It answers | Panels |
 |-----------|------------|--------|
-| **Rails**, the home page | How are the requests doing, and which actions need attention? | Request rate by status, request latency (p50, p95, p99), the share of server errors, the slowest routes and controller actions, render time by kind, and cache hits against misses |
+| **Rails**, the home page | How are the requests doing, and which actions need attention? Are files stored and read quickly? | Request rate by status, request latency (p50, p95, p99), the share of server errors, the slowest routes and controller actions, render time by kind, and cache hits against misses; with Active Storage, its operations by kind (such as `Disk upload`), their p95, those that failed by error, and each operation's calls, errors, p50, p95 and mean |
 | **Database** | Is the database, or how the application uses it, slowing it down? | Queries, time in queries, and p95 by query (such as `Order Load`), failed queries, queries by total time, the actions that send the most queries (a sign of N+1 queries), strict loading violations, and the connection pools: connections used against the limit, and threads waiting for one |
 | **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards; with Solid Queue, the jobs ready in each queue, how long the oldest has waited, and Solid Queue's own operations |
 | **Overview** | Is the application healthy, and where should I look? | Log entries, errors, the share of entries that are errors, the processes reporting, and entries lost; entries by level, the top exceptions, and each process |
@@ -7107,6 +7107,11 @@ behind that number, in the same time range and process.
   Sidekiq runs has as its `provider_job_id`.
 * **An exception** finds the entries logged with it, and those of an exception that it caused, such
   as a failed query behind an error in a view.
+* **Active Storage**: its operations link to the log entries of the `ActiveStorage` logger, which
+  logs each upload, download, deletion and check, and each error of an operation, such as
+  `ActiveStorage::FileNotFoundError`, to the entries logged with that exception. Active Storage logs
+  no exception of its own: the application logs the one that it rescues, or Rails logs the one that
+  ends the request.
 * **A trace id**, on an entry of the Logs dashboard, finds every entry of its trace.
 
 ## Get more from the dashboards
@@ -7165,12 +7170,19 @@ the jobs in the app unless you set `config.active_job.queue_adapter = :solid_que
 Queue, so that row stays empty; the demo runs them on Solid Queue. Sidekiq's own metrics are recorded
 too (see [Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
 
+**Active Storage.** The Rails dashboard's Active Storage row shows the operations of every storage
+service (upload, download, delete, exist, URL, and so on), by the kind of service (`Disk`, `S3`,
+`GCS`, `Mirror`), from `rails.active_storage.operation.duration` (see
+[Rails Metrics](rails-metrics.html)). It stays empty in an application that does not use Active
+Storage. Previews, analysis and variants are not service operations, so it does not show them; the
+download of a preview's file is.
+
 ## Try the demo
 
 To see every panel filled without an application of your own, run the demo in a checkout of
 [rails_semantic_logger](https://github.com/reidmorrison/rails_semantic_logger). It builds a Rails
-application with the generator, adds endpoints that are fast, slow, failing, and full of N+1 queries,
-and keeps sending traffic to them. It is the demo of [Observability](observability.html):
+application with the generator, adds endpoints that are fast, slow, failing, full of N+1 queries, and
+that store files with Active Storage, and keeps sending traffic to them. It is the demo of [Observability](observability.html):
 
 ~~~shell
 git clone https://github.com/reidmorrison/rails_semantic_logger.git
