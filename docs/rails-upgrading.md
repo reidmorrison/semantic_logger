@@ -178,10 +178,10 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   `Retrying MyJob`, `Stopped retrying MyJob` and `Discarded MyJob`; the attempts are in `executions`,
   the wait in `wait_seconds`, a step's cursor in `cursor`, the time a scheduled job is enqueued for
   in `scheduled_at` (`Enqueued MyJob to Sidekiq(default)`, with no ` at <time>`), and the counts of
-  `perform_all_later` in `job_count`, `enqueued_count`, `failed_enqueue_count` and `enqueued_classes`
-  (`Enqueued jobs to Sidekiq`, rather than `Enqueued 2 jobs to Sidekiq (2 MyJob)`). A job is performed `from` its queue,
-  where it said `to`, and the `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming`
-  and step messages name no queue.
+  `perform_all_later` in `job_count`, `enqueued_count`, `failed_enqueue_count` and
+  `enqueued_classes` (`Enqueued jobs to Sidekiq`, rather than `Enqueued 2 jobs to Sidekiq (2 MyJob)`).
+  A job is performed `from` its queue, where it said `to`, and the `Retrying`, `Stopped retrying`,
+  `Discarded`, `Interrupted`, `Resuming` and step messages name no queue.
 * Active Job payload fields are named as Rails 8.1's structured events name them: `wait_seconds`
   (was `wait`), `step` (was `step_name`), `cursor` (was `step_cursor`), and `job_count` (was
   `total_count`), and `perform_all_later` adds `enqueued_classes`, the count of each class of the jobs
@@ -205,21 +205,28 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   `Path relative URL redirect detected`, with the URL in the payload's `url`. On Rails 8.2 the CSRF
   warnings are `CSRF request blocked` and `Cross-origin JavaScript request blocked`, with Rails'
   message, such as `Can't verify CSRF token authenticity.`, in the payload's `message`.
-* Sidekiq: the `Completed #perform` entry of a job that Sidekiq will retry has the exception that the
-  job raised, rather than `Sidekiq::JobRetry::Handled`. A job that Sidekiq skipped
-  (`Sidekiq::JobRetry::Skip`) or stopped as it shut down is logged at `:info` rather than as an error:
-  as `Interrupted #perform` for an iterable job that Sidekiq interrupted and re-queued, or a job that
-  Sidekiq stopped as it shut down, and otherwise as `Skipped #perform`. A skipped job's
-  `messaging.process.duration` has no `error.type`. Sidekiq's
-  `Job raised exception` entry has the job's named tags, such as its `jid`, and no longer repeats its
-  message in a `context` payload field.
-* Sidekiq: the `Job raised exception` entry, and every other entry of the error handler, no longer logs
-  the job's arguments, which held an Active Job job's arguments even when it sets
+
+### Sidekiq
+
+Update a log search or alert that matches these entries or their levels.
+
+* The `Completed #perform` entry of a job that Sidekiq will retry has the exception that the job
+  raised, rather than `Sidekiq::JobRetry::Handled`.
+* A job that Sidekiq skipped (`Sidekiq::JobRetry::Skip`) or stopped as it shut down is logged at
+  `:info` rather than as an error: as `Interrupted #perform` for an iterable job that Sidekiq
+  interrupted and re-queued, or a job that Sidekiq stopped as it shut down, and otherwise as
+  `Skipped #perform`. A skipped job's `messaging.process.duration` has no `error.type`.
+* Sidekiq's `Job raised exception` entry has the job's named tags, such as its `jid`, and no longer
+  repeats its message in a `context` payload field. It, and every other entry of the error handler,
+  no longer logs the job's arguments, which held an Active Job job's arguments even when it sets
   `log_arguments = false`: its `job` payload has no `args`, and the raw job that Sidekiq could not
   parse (`jobstr`) is left out.
-* Everything logged while an Active Job job performs, what the job logs itself included, has the named
-  tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
-  id. Update a search that matches those tags.
+
+### Job tags
+
+Everything logged while an Active Job job performs, what the job logs itself included, has the named
+tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
+id. Update a search that matches those tags.
 
 ### Other log output changes
 

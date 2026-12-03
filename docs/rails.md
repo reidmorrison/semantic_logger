@@ -141,10 +141,11 @@ Configuration goes in `config/application.rb` (for all environments) or in an en
 
 Use those two places, not `config/initializers/*`. Rails builds the logger **before** it loads
 initializers, so the appenders block and the `semantic`, `replace_sidekiq_logger`,
-`replace_solid_queue_logger`, and `solid_queue_queue_depth` options have no effect from an initializer; Rails Semantic Logger
-prints a warning when it detects this. The output-tuning options consumed later in boot (`started`,
-`processing`, `rendered`, `quiet_assets`, `action_message_format`, `redact_filter_parameters`) do
-still work from an initializer, but not once the application has finished booting.
+`replace_solid_queue_logger`, and `solid_queue_queue_depth` options have no effect from an
+initializer; Rails Semantic Logger prints a warning when it detects this. The output-tuning options
+consumed later in boot (`started`, `processing`, `rendered`, `quiet_assets`,
+`action_message_format`, `redact_filter_parameters`) do still work from an initializer, but not once
+the application has finished booting.
 
 ---
 
@@ -877,31 +878,34 @@ queue, and how long the oldest of them has waited, as the gauges `solid_queue.qu
 config.rails_semantic_logger.solid_queue_queue_depth = true
 ~~~
 
-They are off by default, as they read the database each time the metrics are collected: one query,
-grouped by queue, that reads every job ready to run: those are usually few, but a large backlog
-makes it slower. Only Solid Queue's
-supervisor reads them, not its workers, and only while a metric appender collects the
-metrics. Every supervisor reads the same queues, so average or take the highest of the readings of
-several processes, never their sum. Each queue that Solid Queue's kept jobs name when the supervisor
-last read them, and each that has had ready jobs since, reports 0 when it has none. The supervisor
-reads those queue names again every 5 minutes, which takes longer the more jobs Solid Queue keeps, so
-that a queue no longer used stops reporting once Solid Queue keeps none of its jobs.
+They are off by default, as they read the database each time the metrics are collected, with one
+query, grouped by queue, over every job ready to run. Those are usually few, but a large backlog
+makes it slower. Only Solid Queue's supervisor reads them, not its workers, and only while a metric
+appender collects the metrics. Every supervisor reads the same queues, so average or take the
+highest of the readings of several processes, never their sum.
+
+A queue with no ready jobs reports 0 while Solid Queue still keeps any of its jobs, such as finished
+ones, or while it has had ready jobs recently. The supervisor lists the queues again every 5 minutes,
+which takes longer the more jobs Solid Queue keeps, so a queue no longer used stops reporting once
+Solid Queue keeps none of its jobs.
 
 #### Sidekiq job lifecycle messages
 
 For every Sidekiq job, Rails Semantic Logger emits a `Start #perform` and a `Completed #perform`
 entry, whose duration is how long the job ran. A job that raised is logged at `:error`, with the
-exception that the job raised, rather than the `Sidekiq::JobRetry::Handled` that Sidekiq raises in its
-place when it will retry the job. A job that Sidekiq skipped, or stopped as it shut down, did not
+exception that the job raised, rather than the `Sidekiq::JobRetry::Handled` that Sidekiq raises in
+its place when it will retry the job. A job that Sidekiq skipped, or stopped as it shut down, did not
 fail: an iterable job that Sidekiq interrupted and re-queued, such as at a deploy, or a job that
 Sidekiq stopped as it shut down, is logged as `Interrupted #perform`, and a job skipped for any other
-reason (`Sidekiq::JobRetry::Skip`, from Sidekiq 7.3) as `Skipped #perform`, both at `:info` without an exception. Each entry, and Sidekiq's
-`Job raised exception` entry, is tagged with the job's `jid`, `class` and `queue`, and a job that
-Active Job runs also with its Active Job `job_id`. Exceptions that
-Sidekiq reports outside a job, such as in its scheduled job poller, are logged at `:error` through
-Sidekiq's logger. On very high job volumes these can add noise and cost in log aggregation tools. To turn them
-off (the job still runs, any exceptions are still logged, and its
-[metrics](#sidekiq-metrics) are still recorded):
+reason (`Sidekiq::JobRetry::Skip`, from Sidekiq 7.3) as `Skipped #perform`, both at `:info` without
+an exception. Every entry logged while a job runs, and Sidekiq's `Job raised exception` entry, is
+tagged with the job's `jid`, `class` and `queue`, and a job that Active Job runs also with its Active
+Job `job_id`. Exceptions that Sidekiq reports outside a job, such as in its scheduled job poller, are
+logged at `:error` through Sidekiq's logger.
+
+On very high job volumes, the `Start #perform` and `Completed #perform` entries can add noise and
+cost in log aggregation tools. To turn them off (the job still runs, any exceptions are still
+logged, and its [metrics](#sidekiq-metrics) are still recorded):
 
 ~~~ruby
 # config/initializers/sidekiq.rb
