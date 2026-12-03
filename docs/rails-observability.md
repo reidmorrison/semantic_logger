@@ -118,7 +118,7 @@ Each dashboard answers one question. Its service menu, at the top, chooses the a
 |-----------|------------|--------|
 | **Rails**, the home page | How are the requests doing, and which actions need attention? | Request rate by status, request latency (p50, p95, p99), the share of server errors, the slowest routes and controller actions, render time by kind, and cache hits against misses |
 | **Database** | Is the database, or how the application uses it, slowing it down? | Queries, time in queries, and p95 by query (such as `Order Load`), failed queries, queries by total time, the actions that send the most queries (a sign of N+1 queries), strict loading violations, and the connection pools: connections used against the limit, and threads waiting for one |
-| **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards |
+| **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards; with Solid Queue, the jobs ready in each queue, how long the oldest has waited, and Solid Queue's own operations |
 | **Overview** | Is the application healthy, and where should I look? | Log entries, errors, the share of entries that are errors, the processes reporting, and entries lost; entries by level, the top exceptions, and each process |
 | **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by level, logger, text, request, action, job, job id, exception, trace, and process |
 | **Metrics** | What is any one metric doing? | Every metric with its type, unit, series, and when it was last seen. Click one to see its rate by dimension, its percentiles, or its latest value, such as one that the application records itself |
@@ -200,8 +200,13 @@ the old and new processes of a rolling deploy start in turn, are marked once, an
 another version, such as a rollback soon after a release. The oldest version in the data that is kept
 is never marked, as nothing shows what ran before it.
 
-**Jobs.** The Jobs dashboard shows Active Job. Sidekiq's own metrics are recorded too (see
-[Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
+**Jobs.** The Jobs dashboard shows Active Job, whatever runs the jobs. Its Solid Queue row shows the
+jobs ready to run in each queue and how long the oldest has waited, which Solid Queue's supervisor
+reports once you turn them on (see [Solid Queue queue depth](rails.html#solid-queue-queue-depth)),
+and how long Solid Queue's own operations take, such as claiming jobs. In development, Rails runs
+the jobs in the app unless you set `config.active_job.queue_adapter = :solid_queue` and start Solid
+Queue, so that row stays empty; the demo runs them on Solid Queue. Sidekiq's own metrics are recorded
+too (see [Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
 
 ## Try the demo
 
