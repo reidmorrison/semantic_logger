@@ -69,6 +69,7 @@ config.rails_semantic_logger.metrics = false
 | `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
 | `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
+| `solid_queue.failed_claimed_jobs` | counter | Jobs that Solid Queue failed because the process that claimed them died or stopped, which no Active Job metric counts, as they never finished performing | `error.type`, such as `SolidQueue::Processes::ProcessPrunedError` |
 
 Sidekiq's own metrics are described in [Sidekiq metrics](rails.html#sidekiq-metrics). A job that Active Job
 runs on Sidekiq is recorded by both, under `messaging.system.name` `active_job` and `sidekiq`: sum
