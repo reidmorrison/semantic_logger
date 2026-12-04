@@ -5308,6 +5308,9 @@ Metric appenders without it never see them, and logging pays nothing for them un
 SemanticLogger.add_appender(metric: :otlp, internal_metrics: true)
 ~~~
 
+In Rails, a metric appender declared by name in `config.rails_semantic_logger.appenders` writes them
+by default: see [Send the metrics](rails-metrics.html#send-the-metrics).
+
 They are named as OpenTelemetry names the metrics of its own log processors, with the same types. The
 unit of each is `{log_record}`:
 
@@ -6395,9 +6398,9 @@ with `logger.add_tags`, as Rails gives them.
 | `Removing connection` | `:info` | `connection_identifier` |
 | `Received unrecognized command` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`) |
 | `Could not execute command` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`), and the exception |
-| `Subscription class not found` | `:error` | `channel_class` |
+| `Subscription class not found` | `:error` | `channel_class` (or `channel_class_text`, `channel_class_length`) |
 | `Unsubscribing from channel` | `:info` | `identifier` (or `identifier_text`, `identifier_length`) |
-| `Unable to process action` | `:error` | `channel_class`, `action`, `data` (or `data_text`, `data_length`) |
+| `Unable to process action` | `:error` | `channel_class`, `action` (or `action_text`, `action_length`), `data` (or `data_text`, `data_length`) |
 | `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`) |
 | `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `exception_class` |
 | `ChatChannel transmitted` | `:debug` | `channel_class`, `via`, `data` (or `data_text`, `data_length`) |
@@ -7278,7 +7281,7 @@ config.rails_semantic_logger.appenders do |appenders|
   # the OpenTelemetry Collector on localhost:4318, ClickHouse, and Grafana on http://localhost:3301.
   # Added by `bin/rails generate rails_semantic_logger:observability`.
   appenders.add(appender: :otlp)
-  appenders.add(metric: :otlp, interval: 10, internal_metrics: true)
+  appenders.add(metric: :otlp, interval: 10)
 end
 
 # The service.name of the logs and metrics sent to the observability stack.
@@ -7587,6 +7590,14 @@ config.rails_semantic_logger.appenders do |appenders|
   appenders.add(metric: :otlp)
 end
 ~~~
+
+A metric appender declared there by name, such as `metric: :otlp`, also sends Semantic Logger's
+[own metrics](metrics.html#internal-metrics), the log entries that it processed, dropped and queued,
+which the Semantic Logger dashboard shows: next to the metrics of Rails they are few, and they tell
+whether logging keeps up. To leave them out, add `internal_metrics: false`. A metric appender added
+with `SemanticLogger.add_appender` sends them only with `internal_metrics: true`, as in Semantic
+Logger without Rails, and one given as an instance only when it was created with
+`internal_metrics: true`.
 
 To record none of them, Sidekiq's included, set this in `config/application.rb` or
 `config/environments/*.rb`:
@@ -7952,6 +7963,16 @@ v5 recorded a metric only with an entry logged at `:info` or above, so it record
 by default; v6 records every render, query, and job. Turning off the Sidekiq perform messages with
 `perform_messages = false` or `skip_default_job_logging` no longer turns off its metrics; set
 `config.rails_semantic_logger.metrics = false` for that.
+
+### Metric appenders in the appenders block send Semantic Logger's own metrics
+
+A metric appender declared by name in `config.rails_semantic_logger.appenders`, such as
+`appenders.add(metric: :otlp)`, now also sends Semantic Logger's
+[own metrics](metrics.html#internal-metrics): the log entries that it processed, dropped and queued.
+That includes one that `rails_semantic_logger:install` moved there from
+`config.semantic_logger.add_appender`. To leave them out, add `internal_metrics: false` to it. A
+metric class of your own under `SemanticLogger::Metric` must accept `internal_metrics:`, as every one
+that includes `SemanticLogger::Metric::Snapshots` does.
 
 ### Log output changes
 

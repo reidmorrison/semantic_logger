@@ -35,6 +35,14 @@ config.rails_semantic_logger.appenders do |appenders|
 end
 ~~~
 
+A metric appender declared there by name, such as `metric: :otlp`, also sends Semantic Logger's
+[own metrics](metrics.html#internal-metrics), the log entries that it processed, dropped and queued,
+which the Semantic Logger dashboard shows: next to the metrics of Rails they are few, and they tell
+whether logging keeps up. To leave them out, add `internal_metrics: false`. A metric appender added
+with `SemanticLogger.add_appender` sends them only with `internal_metrics: true`, as in Semantic
+Logger without Rails, and one given as an instance only when it was created with
+`internal_metrics: true`.
+
 To record none of them, Sidekiq's included, set this in `config/application.rb` or
 `config/environments/*.rb`:
 

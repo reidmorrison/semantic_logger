@@ -1015,6 +1015,9 @@ Metric appenders without it never see them, and logging pays nothing for them un
 SemanticLogger.add_appender(metric: :otlp, internal_metrics: true)
 ~~~
 
+In Rails, a metric appender declared by name in `config.rails_semantic_logger.appenders` writes them
+by default: see [Send the metrics](rails-metrics.html#send-the-metrics).
+
 They are named as OpenTelemetry names the metrics of its own log processors, with the same types. The
 unit of each is `{log_record}`:
 

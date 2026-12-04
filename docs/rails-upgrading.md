@@ -124,6 +124,16 @@ by default; v6 records every render, query, and job. Turning off the Sidekiq per
 `perform_messages = false` or `skip_default_job_logging` no longer turns off its metrics; set
 `config.rails_semantic_logger.metrics = false` for that.
 
+### Metric appenders in the appenders block send Semantic Logger's own metrics
+
+A metric appender declared by name in `config.rails_semantic_logger.appenders`, such as
+`appenders.add(metric: :otlp)`, now also sends Semantic Logger's
+[own metrics](metrics.html#internal-metrics): the log entries that it processed, dropped and queued.
+That includes one that `rails_semantic_logger:install` moved there from
+`config.semantic_logger.add_appender`. To leave them out, add `internal_metrics: false` to it. A
+metric class of your own under `SemanticLogger::Metric` must accept `internal_metrics:`, as every one
+that includes `SemanticLogger::Metric::Snapshots` does.
+
 ### Log output changes
 
 * `config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and
