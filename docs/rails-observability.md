@@ -129,6 +129,13 @@ worker with a full connection pool, or one process whose requests are slow, is n
 others. A
 link to the logs keeps the process.
 
+The Logs dashboard shows each entry's logger and duration (in milliseconds, empty for an entry
+without one) as columns before its message. To show other columns, open the field selector at the
+side of the entries and pick any field: the level, the trace, or any attribute of the entry, such as
+`request_id`, `job_class` or `status`. Your choice lasts until the page is reloaded; to keep it, save
+the dashboard, or better a copy of it (**Save as**), since Grafana replaces the dashboard when its
+file changes.
+
 The Database dashboard shows MongoDB's commands with Active Record's queries, by the command's name.
 A link from a failed MongoDB command finds no log entries by its error, as its entry logs the error
 as its `failure`, not as an exception.
