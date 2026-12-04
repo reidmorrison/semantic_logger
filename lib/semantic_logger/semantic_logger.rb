@@ -562,8 +562,19 @@ module SemanticLogger
   #  interval, and the appenders are flushed again for the log entries written then, such as by the
   #  :summary metric appender (see Metric::Collector#flushing). Not in a signal trap, where they cannot
   #  be collected: the next flush or interval delivers them.
-  def self.flush
+  #
+  #  exiting: [true|false]
+  #    Flush as the process exits, as the flush at exit does: an appender whose destination is down
+  #    discards what it holds once one more write fails, rather than have the flush wait while each
+  #    one fails in turn, and a block of observe_metrics that raises does not keep the flush from
+  #    writing the log entries (see "When every log entry must be delivered" in docs/operations.md).
+  #    For a process that is about to end without running at_exit, such as with exit!, as job
+  #    frameworks end the processes they fork. Never in a process that goes on running, which would
+  #    discard the log entries of an outage that it could still write. Ignored in a Ractor other than
+  #    the main one. Default: false
+  def self.flush(exiting: false)
     return Logger.processor.flush if RactorSupport.other_ractor?
+    return ProcessExiting.during { flush } if exiting
 
     Metric.collector.flushing { RactorSupport.enabled? ? RactorReceiver.flush : Logger.processor.flush }
   end

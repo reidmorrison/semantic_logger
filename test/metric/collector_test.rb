@@ -391,6 +391,30 @@ module Metric
             refute flushed
           end
 
+          it "still flushes as the process exits once another thread that did so too has ended" do
+            observe { raise unusual }
+            with_processor do
+              collector.start
+              Thread.new do
+                collector.process_exiting = true
+                collector.process_exiting = false
+              end.join
+
+              assert_equal(:flushed, collector.flushing { :flushed })
+            end
+          end
+
+          it "still flushes as the process exits once a flush that a signal trap ran on this thread has ended" do
+            observe { raise unusual }
+            with_processor do
+              collector.start
+              collector.process_exiting = true
+              collector.process_exiting = false
+
+              assert_equal(:flushed, collector.flushing { :flushed })
+            end
+          end
+
           it "raises any other exception on another thread, and on this one once it has flushed" do
             observe { raise unusual }
             with_processor do
