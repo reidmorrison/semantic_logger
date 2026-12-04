@@ -136,7 +136,8 @@ its values in a structured payload:
 
 In development, where the log level is `:debug`, the same request, followed by a request for a
 product that does not exist. Each entry is a fixed message with its values in a structured payload,
-its duration in a field of its own, and the file, line number, and method of the code behind it:
+a duration in a field of its own where it has one, and, where application code is behind it, that
+code's file, line number, and method:
 
 ![Rails Development](images/rails_development.png)
 
@@ -763,7 +764,7 @@ config.rails_semantic_logger.processing = true # Controller "Processing" line
 config.rails_semantic_logger.rendered   = true # Action View render lines
 ~~~
 
-The same request at `:info`, with all three on:
+The request from [Out of the box](#out-of-the-box), at `:info`, with all three on:
 
 ![Semantic](images/rails_semantic.png)
 
@@ -773,7 +774,7 @@ By default Action Controller and Active Record messages are converted to structu
 
 ~~~
 Rack -- Started -- {method: "GET", path: "/users", ip: "127.0.0.1"}
-UsersController -- Completed #index -- {controller: "UsersController", action: "index", format: "HTML", method: "GET", path: "/users", status: 200, view_runtime: 3.4, db_runtime: 0.15, queries_count: 1, status_message: "OK"}
+UsersController -- Completed #index -- {controller: "UsersController", action: "index", format: "HTML", method: "GET", path: "/users", status: 200, view_runtime: 3.4, db_runtime: 0.15, queries_count: 1, cached_queries_count: 0, allocations: 2942, cpu_time: 4.07, idle_time: 0.07, gc_time: 0.0, status_message: "OK"}
 ~~~
 
 To keep Rails' original text messages (with Semantic Logger formatting) instead:
