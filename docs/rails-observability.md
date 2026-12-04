@@ -68,7 +68,7 @@ config.rails_semantic_logger.appenders do |appenders|
   # the OpenTelemetry Collector on localhost:4318, ClickHouse, and Grafana on http://localhost:3301.
   # Added by `bin/rails generate rails_semantic_logger:observability`.
   appenders.add(appender: :otlp)
-  appenders.add(metric: :otlp, interval: 10, internal_metrics: true)
+  appenders.add(metric: :otlp, interval: 10)
 end
 
 # The service.name of the logs and metrics sent to the observability stack.

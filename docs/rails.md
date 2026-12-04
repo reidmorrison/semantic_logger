@@ -620,9 +620,9 @@ with `logger.add_tags`, as Rails gives them.
 | `Removing connection` | `:info` | `connection_identifier` |
 | `Received unrecognized command` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`) |
 | `Could not execute command` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`), and the exception |
-| `Subscription class not found` | `:error` | `channel_class` |
+| `Subscription class not found` | `:error` | `channel_class` (or `channel_class_text`, `channel_class_length`) |
 | `Unsubscribing from channel` | `:info` | `identifier` (or `identifier_text`, `identifier_length`) |
-| `Unable to process action` | `:error` | `channel_class`, `action`, `data` (or `data_text`, `data_length`) |
+| `Unable to process action` | `:error` | `channel_class`, `action` (or `action_text`, `action_length`), `data` (or `data_text`, `data_length`) |
 | `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`) |
 | `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `exception_class` |
 | `ChatChannel transmitted` | `:debug` | `channel_class`, `via`, `data` (or `data_text`, `data_length`) |
