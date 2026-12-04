@@ -112,8 +112,8 @@ that reads the old names; see [Metrics](rails-metrics.html) for the new ones:
 | `rails.view.render.template`, `partial`, `layout`, `collection` | `rails.action_view.render.duration`, by `rails.action_view.render.kind` |
 | none | `rack.request.queue.duration`, `db.client.operation.duration` (Active Record's queries and MongoDB's commands), `db.client.connection.count`, `limit`, `pending_requests`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, `rails.active_record.strict_loading_violations`, `rails.action_cable.perform_action.duration`, `rails.action_cable.broadcasts`, and Delayed Job's `delayed_job.queue.duration` and `messaging.process.duration` |
 | `rails.job.enqueue`, `enqueue_at`, `enqueue_all` | `messaging.client.sent.messages` and `messaging.client.operation.duration` |
-| `rails.job.perform`, `perform_start` | `messaging.process.duration` and `active_job.queue.duration` |
-| `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
+| `rails.job.perform`, `perform_start` | `messaging.process.duration` and `rails.active_job.queue.duration` |
+| `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `rails.active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
 | `rails.mailer.deliver` | `rails.action_mailer.delivery.duration` |
 | `rails.solid_queue.<event>` | `solid_queue.operation.duration`, by `solid_queue.operation.name` |
 | `sidekiq.queue.latency`, the `metric_amount` of the `Start #perform` entry, in milliseconds | `sidekiq.queue.duration`, a histogram in seconds |

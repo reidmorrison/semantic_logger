@@ -1109,7 +1109,7 @@ ORDER BY Timestamp
 A counter per minute, here the jobs enqueued, by their class:
 
 ~~~sql
-SELECT toStartOfMinute(TimeUnix) AS minute, Attributes['active_job.job.class'] AS job, sum(Value) AS enqueued
+SELECT toStartOfMinute(TimeUnix) AS minute, Attributes['rails.active_job.job.class'] AS job, sum(Value) AS enqueued
 FROM otel_metrics_sum
 WHERE ServiceName = 'demo' AND MetricName = 'messaging.client.sent.messages'
 GROUP BY minute, job
@@ -6247,6 +6247,11 @@ the helper from that server's own boot hook. For example, in `config/puma.rb`:
 on_booted { RailsSemanticLogger.add_server_appenders }
 ~~~
 
+`add_server_appenders` creates them once per process, so calling it again adds nothing while they
+are still there: from a Puma `on_booted` hook that runs again on each phased restart, or in a
+process that is a server in more than one way, such as `rails server` that also starts a Delayed Job
+worker.
+
 Alternatively, if you simply want a destination created in every context, declare it with `add`
 instead of `add_server`.
 
@@ -7564,7 +7569,8 @@ Rails Semantic Logger records metrics for requests, database queries, jobs, view
 cache, whatever is logged. They are named after the
 [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) where one
 exists, so dashboards built for those conventions work unchanged, and under the system that owns
-the event otherwise. Each duration histogram is in seconds, and
+the event otherwise, such as `rails.active_job.retries` or `puma.thread_pool.thread.count`, never
+under a namespace of OpenTelemetry's, such as `messaging`. Each duration histogram is in seconds, and
 `rails.action_controller.process_action.queries` counts queries.
 
 To see them on dashboards in development, run the observability generator: see
@@ -7610,12 +7616,12 @@ config.rails_semantic_logger.metrics = false
 | `db.client.connection.limit` | up-down counter | The most connections each pool allows. None for a pool without a limit (Rails 8.1+) | `db.client.connection.pool.name` |
 | `db.client.connection.pending_requests` | up-down counter | The threads waiting for a connection from each pool | `db.client.connection.pool.name` |
 | `rails.active_record.strict_loading_violations` | counter | Strict loading violations, with `action_on_strict_loading_violation = :log` | `rails.active_record.model` (`Article`), `rails.active_record.association` (`comments`) |
-| `messaging.client.sent.messages` | counter | Attempts to enqueue a job, including those that failed; see [Jobs enqueued](#jobs-enqueued) | `messaging.system.name` (`active_job`), `messaging.destination.name` (the queue), `active_job.job.class`, `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `error.type` |
-| `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `active_job.job.class` |
-| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job`, `sidekiq` or `delayed_job`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `active_job.job.class`, `sidekiq.job.class` or `delayed_job.job.class`, by the system, `error.type` |
-| `active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class` |
-| `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, and for the first three `error.type` |
-| `active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `active_job.job.class`, `active_job.step.name`, `active_job.step.interrupted`, `error.type` |
+| `messaging.client.sent.messages` | counter | Attempts to enqueue a job, including those that failed; see [Jobs enqueued](#jobs-enqueued) | `messaging.system.name` (`active_job`), `messaging.destination.name` (the queue), `rails.active_job.job.class`, `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `error.type` |
+| `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `rails.active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `rails.active_job.job.class` |
+| `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job`, `sidekiq` or `delayed_job`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `rails.active_job.job.class`, `sidekiq.job.class` or `delayed_job.job.class`, by the system, `error.type` |
+| `rails.active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class` |
+| `rails.active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class`, and for the first three `error.type` |
+| `rails.active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class`, `rails.active_job.step.name`, `rails.active_job.step.interrupted`, `error.type` |
 | `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
 | `rails.action_cable.perform_action.duration` | histogram | Each action that a channel performed for a client | `code.function.name` (`ChatChannel#speak`), `error.type` |
 | `rails.action_cable.broadcasts` | counter | Messages broadcast, by `ActionCable.server.broadcast` or a channel's `broadcast_to`. Not by broadcasting, whose names, often made from a record's id, are not a fixed set | `error.type` |
@@ -7935,8 +7941,8 @@ that reads the old names; see [Metrics](rails-metrics.html) for the new ones:
 | `rails.view.render.template`, `partial`, `layout`, `collection` | `rails.action_view.render.duration`, by `rails.action_view.render.kind` |
 | none | `rack.request.queue.duration`, `db.client.operation.duration` (Active Record's queries and MongoDB's commands), `db.client.connection.count`, `limit`, `pending_requests`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, `rails.active_record.strict_loading_violations`, `rails.action_cable.perform_action.duration`, `rails.action_cable.broadcasts`, and Delayed Job's `delayed_job.queue.duration` and `messaging.process.duration` |
 | `rails.job.enqueue`, `enqueue_at`, `enqueue_all` | `messaging.client.sent.messages` and `messaging.client.operation.duration` |
-| `rails.job.perform`, `perform_start` | `messaging.process.duration` and `active_job.queue.duration` |
-| `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
+| `rails.job.perform`, `perform_start` | `messaging.process.duration` and `rails.active_job.queue.duration` |
+| `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `rails.active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
 | `rails.mailer.deliver` | `rails.action_mailer.delivery.duration` |
 | `rails.solid_queue.<event>` | `solid_queue.operation.duration`, by `solid_queue.operation.name` |
 | `sidekiq.queue.latency`, the `metric_amount` of the `Start #perform` entry, in milliseconds | `sidekiq.queue.duration`, a histogram in seconds |

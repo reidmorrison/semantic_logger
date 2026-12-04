@@ -472,6 +472,11 @@ the helper from that server's own boot hook. For example, in `config/puma.rb`:
 on_booted { RailsSemanticLogger.add_server_appenders }
 ~~~
 
+`add_server_appenders` creates them once per process, so calling it again adds nothing while they
+are still there: from a Puma `on_booted` hook that runs again on each phased restart, or in a
+process that is a server in more than one way, such as `rails server` that also starts a Delayed Job
+worker.
+
 Alternatively, if you simply want a destination created in every context, declare it with `add`
 instead of `add_server`.
 
