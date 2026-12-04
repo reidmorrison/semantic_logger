@@ -125,13 +125,21 @@ With no configuration at all, Rails Semantic Logger:
   `orders_controller.rb:12 OrdersController#create`. See
   [Source file name, line number, and method](#source-file-name-line-number-and-method).
 
-Standard Rails log output for a single page request:
+Standard Rails log output for a single page request, at `:info`, the default log level in production:
 
 ![Rails Default](images/rails_default.png)
 
-The same request after adding the `rails_semantic_logger` gem:
+The same request after adding the `rails_semantic_logger` gem is a single `Completed` entry, with
+its values in a structured payload:
 
 ![Rails Single Line](images/rails_single_line.png)
+
+In development, where the log level is `:debug`, the same request, followed by a request for a
+product that does not exist. Each entry is a fixed message with its values in a structured payload,
+a duration in a field of its own where it has one, and, where application code is behind it, that
+code's file, line number, and method:
+
+![Rails Development](images/rails_development.png)
 
 The rest of this page shows how to change **where** logs go and **how** they are formatted (the
 appenders block), and then how to fine-tune **what** Rails logs.
@@ -756,6 +764,8 @@ config.rails_semantic_logger.processing = true # Controller "Processing" line
 config.rails_semantic_logger.rendered   = true # Action View render lines
 ~~~
 
+The request from [Out of the box](#out-of-the-box), at `:info`, with all three on:
+
 ![Semantic](images/rails_semantic.png)
 
 ### Keep Rails' original wording
@@ -763,8 +773,8 @@ config.rails_semantic_logger.rendered   = true # Action View render lines
 By default Action Controller and Active Record messages are converted to structured data:
 
 ~~~
-Rack -- Started -- { :ip => "127.0.0.1", :method => "GET", :path => "/users" }
-UserController -- Completed #index -- { :action => "index", :db_runtime => 54.64, :format => "HTML", :method => "GET", :path => "/users", :status => 200, :status_message => "OK", :view_runtime => 709.88 }
+Rack -- Started -- {method: "GET", path: "/users", ip: "127.0.0.1"}
+UsersController -- Completed #index -- {controller: "UsersController", action: "index", format: "HTML", method: "GET", path: "/users", status: 200, view_runtime: 3.4, db_runtime: 0.15, queries_count: 1, cached_queries_count: 0, allocations: 2942, cpu_time: 4.07, idle_time: 0.07, gc_time: 0.0, status_message: "OK"}
 ~~~
 
 To keep Rails' original text messages (with Semantic Logger formatting) instead:
@@ -776,6 +786,8 @@ config.rails_semantic_logger.processing = true
 config.rails_semantic_logger.rendered   = true
 ~~~
 
+The request from [Out of the box](#out-of-the-box), in development:
+
 ![Semantic Disabled](images/rails_semantic_false.png)
 
 ### Quiet asset logging
@@ -783,7 +795,7 @@ config.rails_semantic_logger.rendered   = true
 Rails logs asset requests at the debug level, which can clutter development logs:
 
 ~~~
-Rack -- Started -- {:ip => "127.0.0.1", :method => "GET", :path => "/assets/application.css"}
+Rack -- Started -- {method: "GET", path: "/assets/application.css", ip: "127.0.0.1"}
 ~~~
 
 To silence them:
@@ -820,6 +832,11 @@ config.log_tags = {
   user:       ->(request) { request.cookie_jar["login"] }
 }
 ~~~
+
+With `request_id: :request_id` and `ip: :remote_ip`, the requests from
+[Out of the box](#out-of-the-box) at `:info`:
+
+![Named Tags](images/rails_named_tags.png)
 
 Notes:
 
@@ -935,8 +952,6 @@ captures the whole backtrace of each entry at that level and above, until v7:
 ~~~ruby
 config.semantic_logger.backtrace_level = :info
 ~~~
-
-![with_source](images/rails_with_backtrace.png)
 
 **Warning:** capturing a backtrace for every log entry allocates many objects. It is off by default.
 This feature is best used in development.
