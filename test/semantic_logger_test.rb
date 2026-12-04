@@ -745,7 +745,10 @@ class SemanticLoggerTest < Minitest::Test
         collector = SemanticLogger::Metric.collector
         appenders.stub(:process_exiting=, ->(exiting) { calls << [:appenders, exiting] }) do
           collector.stub(:process_exiting=, ->(exiting) { calls << [:collector, exiting] }) do
-            SemanticLogger::Logger.processor.stub(:flush, -> { raise IOError }) do
+            # Whichever way the flush goes: through RactorReceiver's receiving thread, once a Ractor
+            # has logged, which reports a failed processor flush rather than raising it, or straight
+            # to the processor.
+            collector.stub(:flushing, ->(&_block) { raise IOError }) do
               assert_raises(IOError) { SemanticLogger.flush(exiting: true) }
             end
           end
