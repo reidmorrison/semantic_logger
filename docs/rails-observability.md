@@ -126,12 +126,12 @@ Each dashboard answers one question. Its service menu, at the top, chooses the a
 
 Each dashboard also has a process menu, which shows every process, or one of them, so that one Puma
 worker with a full connection pool, or one process whose requests are slow, is not hidden by the
-others. A
-link to the logs keeps the process.
+others. A link to the logs keeps the process.
 
-The Logs dashboard shows each entry's logger and duration (in milliseconds, empty for an entry
-without one) as columns before its message. To show other columns, open the field selector at the
-side of the entries and pick any field: the level, the trace, or any attribute of the entry, such as
+The Logs dashboard's Log entries panel shows each entry's logger and duration as columns before its
+message. Unlike the charts, the duration is in milliseconds, and is empty for an entry without one.
+To show other columns, open the field selector beside the entries (experimental in Grafana 13)
+and pick any field: the level, the trace id (`trace_id`), or any attribute of the entry, such as
 `request_id`, `job_class` or `status`. Your choice lasts until the page is reloaded; to keep it, save
 the dashboard, or better a copy of it (**Save as**), since Grafana replaces the dashboard when its
 file changes.
@@ -141,7 +141,7 @@ A link from a failed MongoDB command finds no log entries by its error, as its e
 as its `failure`, not as an exception.
 
 Hover over the title of a panel to read what it shows and where its numbers come from. Rates are
-per second, and every duration is in seconds.
+per second, and every duration on a chart is in seconds.
 
 ### From a number to its log entries
 
