@@ -130,11 +130,12 @@ others. A link to the logs keeps the process.
 
 The Logs dashboard's Log entries panel shows each entry's logger and duration as columns before its
 message. Unlike the charts, the duration is in milliseconds, and is empty for an entry without one.
-To show other columns, open the field selector beside the entries (experimental in Grafana 13)
-and pick any field: the level, the trace id (`trace_id`), or any attribute of the entry, such as
-`request_id`, `job_class` or `status`. Your choice lasts until the page is reloaded; to keep it, save
-the dashboard, or better a copy of it (**Save as**), since Grafana replaces the dashboard when its
-file changes.
+To show other columns, open the field selector beside the entries (experimental in Grafana 13) and
+pick any field: the level, the trace id (`trace_id`), or any attribute of the entry, such as
+`request_id`, `job_class` or `status`. An attribute named like one of the panel's own fields
+(`timestamp`, `body`, `level`, `logger`, `duration` or `trace_id`) is listed as `attribute.<name>`.
+Your choice lasts until the page is reloaded; to keep it, save the dashboard, or better a copy of it
+(**Save as**), since Grafana replaces the dashboard when its file changes.
 
 The Database dashboard shows MongoDB's commands with Active Record's queries, by the command's name.
 A link from a failed MongoDB command finds no log entries by its error, as its entry logs the error
