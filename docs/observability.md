@@ -210,7 +210,7 @@ ORDER BY Timestamp
 A counter per minute, here the jobs enqueued, by their class:
 
 ~~~sql
-SELECT toStartOfMinute(TimeUnix) AS minute, Attributes['active_job.job.class'] AS job, sum(Value) AS enqueued
+SELECT toStartOfMinute(TimeUnix) AS minute, Attributes['rails.active_job.job.class'] AS job, sum(Value) AS enqueued
 FROM otel_metrics_sum
 WHERE ServiceName = 'demo' AND MetricName = 'messaging.client.sent.messages'
 GROUP BY minute, job

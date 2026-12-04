@@ -116,11 +116,11 @@ Each dashboard answers one question. Its service menu, at the top, chooses the a
 
 | Dashboard | It answers | Panels |
 |-----------|------------|--------|
-| **Rails**, the home page | How are the requests doing, and which actions need attention? | Request rate by status, request latency (p50, p95, p99), the share of server errors, the slowest routes and controller actions, render time by kind, and cache hits against misses |
-| **Database** | Is the database, or how the application uses it, slowing it down? | Queries, time in queries, and p95 by query (such as `Order Load`), failed queries, queries by total time, the actions that send the most queries (a sign of N+1 queries), strict loading violations, and the connection pools: connections used against the limit, and threads waiting for one |
-| **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards |
+| **Rails**, the home page | How are the requests doing, and which actions need attention? Does Puma have threads to spare? Is mail delivered, are files stored and read quickly, and are WebSocket clients served? | Request rate by status, request latency (p50, p95, p99), the share of server errors, the slowest routes and controller actions, and how long requests waited before they reached the application (p50, p95); with Puma's plugin, Puma's busy and idle threads against its limit, the share of threads busy in each process or worker, and the requests waiting for a thread; the controller events: exceptions that `rescue_from` handled, callbacks that halted the request, redirects by action, and unsafe redirects; render time by kind, and cache hits against misses; mail deliveries by mailer, their p95, the p95 of building each mailer action, and failed deliveries by error; with Active Storage, its operations by kind (such as `Disk upload`), their p95, those that failed by error, and each operation's calls, errors, p50, p95 and mean; with Action Cable, its WebSocket connections, the subscriptions confirmed and rejected by channel, and its worker pool's pending tasks and threads |
+| **Database** | Is the database, or how the application uses it, slowing it down? | Queries, time in queries, and p95 by query (such as `Order Load`, or a MongoDB command such as `find`), failed queries and MongoDB commands, queries by total time, the actions that send the most queries (a sign of N+1 queries), strict loading violations, transactions by outcome (commit, rollback, restart, incomplete), their p50, p95 and p99, and the share rolled back, and the connection pools: connections used against the limit, and threads waiting for one |
+| **Jobs** | Are the Active Job jobs succeeding and keeping up? | Jobs performed and failed, job duration and time in the queue, jobs enqueued, and retries and discards; with Solid Queue, the jobs ready in each queue, how long the oldest has waited, and Solid Queue's own operations; with continuable jobs, the p95 of each step, and the jobs interrupted and resumed |
 | **Overview** | Is the application healthy, and where should I look? | Log entries, errors, the share of entries that are errors, the processes reporting, and entries lost; entries by level, the top exceptions, and each process |
-| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by level, logger, text, request, action, job, exception, trace, and process |
+| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the log entries themselves, filtered by level, logger, text, request, action, job, job id, exception, trace, and process |
 | **Metrics** | What is any one metric doing? | Every metric with its type, unit, series, and when it was last seen. Click one to see its rate by dimension, its percentiles, or its latest value, such as one that the application records itself |
 | **Semantic Logger** | Is logging keeping up, and are entries lost? | Entries written per second by appender, entries lost (dropped or failed), how full each queue is, and each process's queues |
 
@@ -128,6 +128,10 @@ Each dashboard also has a process menu, which shows every process, or one of the
 worker with a full connection pool, or one process whose requests are slow, is not hidden by the
 others. A
 link to the logs keeps the process.
+
+The Database dashboard shows MongoDB's commands with Active Record's queries, by the command's name.
+A link from a failed MongoDB command finds no log entries by its error, as its entry logs the error
+as its `failure`, not as an exception.
 
 Hover over the title of a panel to read what it shows and where its numbers come from. Rates are
 per second, and every duration is in seconds.
@@ -144,9 +148,33 @@ behind that number, in the same time range and process.
 * **A query** finds the entries whose message is its name, such as `Order Load`. Rails logs each
   query at `:debug`, so it finds them in development, and elsewhere only the
   [slow queries](rails.html#slow-queries).
-* **A job** finds the entries about the job, and those logged while it ran.
-* **An exception** finds the entries logged with it, and those of an exception that it caused, such
-  as a failed query behind an error in a view.
+* **A job**, the class of an Active Job, Sidekiq or Delayed Job job, finds the entries about the
+  job, Sidekiq's and Delayed Job's own included, and those logged while it ran.
+* **A job id**, typed into the Logs dashboard's `Job id` filter, finds the entries about one job, and
+  those logged while it ran: its Active Job `job_id`, Sidekiq's `jid`, or Delayed Job's id, which an
+  Active Job job that Sidekiq or Delayed Job runs has as its `provider_job_id`.
+* **An exception** finds the entries logged with it, those of an exception that it caused, such as a
+  failed query behind an error in a view, and the entry that Rails Semantic Logger logs when a
+  controller's `rescue_from` handles it, which names it in its payload.
+* **Active Storage**: its operations link to the log entries of the `ActiveStorage` logger, which
+  logs each upload, download, deletion and check, and each error of an operation, such as
+  `ActiveStorage::FileNotFoundError`, to the entries logged with that exception: the operation's own,
+  such as `Failed to download file`, and those of the application that rescues it, or of Rails when
+  it ends the request.
+* **Controller events**: a halted callback links to the entries `Filter chain halted as a callback
+  rendered or redirected`, a redirect to every entry of the requests of the action that redirected,
+  and an unsafe redirect to the entries `Open redirect detected` and `Path relative URL redirect
+  detected`, each with the stack of the redirect.
+* **Mail**: deliveries link to the entries `Delivered mail`, and a failed delivery to the entries
+  logged with its exception. Rails Semantic Logger logs mail only while Action Mailer's logger logs
+  `:debug`, as Rails does, so in production they find only the failures that the job logs.
+* **Transactions** link to the entries of their `BEGIN`, `COMMIT` and `ROLLBACK` statements, whose
+  message is `TRANSACTION`. Rails logs them at `:debug`, so they are found in development only.
+* **Action Cable**: the connections link to the log entries of the `ActionCable` logger, and a
+  channel's subscriptions to the entries `ChatChannel transmitted the subscription confirmation` and
+  `... rejection`, which Action Cable logs at `:debug`.
+* **A Puma process**, in the Puma row, finds the entries of that process. In cluster mode the master
+  reports its workers' threads, so the link finds the master's own entries.
 * **A trace id**, on an entry of the Logs dashboard, finds every entry of its trace.
 
 ## Get more from the dashboards
@@ -178,8 +206,10 @@ config.log_tags = {
 queries start, once strict loading reports rather than raises. See
 [Strict loading violations](rails.html#strict-loading-violations).
 
-**Request queue time.** How long each request waited for a free Puma thread needs a proxy in front of
-the application to send the time it received the request. In development there is usually none. See
+**Request queue time.** The Rails dashboard's request queue time, how long each request waited, such
+as for a free Puma thread, needs a proxy in front of the application, such as NGINX, to send the time
+that it received the request in `X-Request-Start` or `X-Queue-Start`. In development there is usually
+none, so the panel stays empty (the demo's traffic sends the header). See
 [Request queue time](rails-metrics.html#request-queue-time).
 
 **Releases.** Every dashboard marks each release with a purple line, so that you can see whether a
@@ -197,15 +227,78 @@ the old and new processes of a rolling deploy start in turn, are marked once, an
 another version, such as a rollback soon after a release. The oldest version in the data that is kept
 is never marked, as nothing shows what ran before it.
 
-**Jobs.** The Jobs dashboard shows Active Job. Sidekiq's own metrics are recorded too (see
-[Sidekiq metrics](rails.html#sidekiq-metrics)), but no dashboard shows them yet.
+**Jobs.** The Jobs dashboard shows Active Job, whatever runs the jobs. Its Solid Queue row shows the
+jobs ready to run in each queue and how long the oldest has waited, which Solid Queue's supervisor
+reports once you turn them on (see [Solid Queue queue depth](rails.html#solid-queue-queue-depth)),
+and how long Solid Queue's own operations take, such as claiming jobs. In development, Rails runs
+the jobs in the app unless you set `config.active_job.queue_adapter = :solid_queue` and start Solid
+Queue, so that row stays empty; the demo runs them on Solid Queue. Sidekiq's and Delayed Job's own
+metrics are recorded too, Sidekiq's queue depth and latency included (see
+[Sidekiq metrics](rails.html#sidekiq-metrics), [Sidekiq queue depth](rails.html#sidekiq-queue-depth)
+and [Delayed Job](rails.html#delayed-job)), but no dashboard shows them yet.
+
+**Active Storage.** The Rails dashboard's Active Storage row shows the operations of every storage
+service (upload, download, delete, exist, URL, and so on), by the kind of service (`Disk`, `S3`,
+`GCS`, `Mirror`), from `rails.active_storage.operation.duration` (see
+[Rails Metrics](rails-metrics.html)). It stays empty in an application that does not use Active
+Storage. Previews, analysis and variants are not service operations, so it does not show them; the
+download of a preview's file is.
+
+**Controller events.** The Rails dashboard's Controller events row counts the exceptions that a
+`rescue_from` handled (Rails 8.1 and later), the requests that a callback halted by rendering or
+redirecting, such as a `before_action` that redirects to sign in, every redirect by the action that
+redirected, and the redirects to another host or to a path relative URL. Rails reports those only
+when they are allowed and reported rather than logged or raised, on Rails 8.1 and later:
+
+~~~ruby
+config.action_controller.action_on_open_redirect = :notify
+config.action_controller.action_on_path_relative_redirect = :notify
+~~~
+
+The CSRF failures that Rails 8.2 reports as events are recorded too, as
+`rails.action_controller.csrf_events`, but no panel shows them yet.
+
+**Mail.** The Rails dashboard's Mail row shows the mail delivered by each mailer, how long each
+delivery and each mailer action took, and the deliveries that failed, wherever the mail is sent, such
+as from a job: so the process menu lists the job workers too. A delivery fails on the dashboard only
+while `config.action_mailer.raise_delivery_errors` is on, which `rails new` turns off in development.
+
+**Continuations.** The Jobs dashboard's Continuations row shows, for jobs that include
+`ActiveJob::Continuable` (Rails 8.1 and later), the p95 of each step by job and step, and the jobs
+interrupted and resumed. Active Job interrupts a job at a checkpoint while the queue adapter stops,
+such as Solid Queue during a deploy, or before a step that is `isolated: true`, and resumes it in a
+new execution.
+
+**Puma.** The Rails dashboard's Puma row shows Puma's threads, busy and idle, against its
+`max_threads`, the share of its threads that each process, or each worker in cluster mode, had busy,
+and the requests that Puma had read and that wait for a thread. It stays empty until Puma's plugin is
+enabled, in `config/puma.rb`:
+
+~~~ruby
+plugin :rails_semantic_logger
+~~~
+
+See [Puma](rails-metrics.html#puma) for which process reports them in cluster mode.
+
+**Transactions.** The Database dashboard's Transactions row shows the transactions that reached the
+database by how they ended, their p50, p95 and p99, and the share that rolled back, from
+`rails.active_record.transaction.duration` (see [Transactions](rails-metrics.html#transactions)).
+
+**Action Cable.** The Rails dashboard's Action Cable row shows the WebSocket connections open to
+every process, the subscriptions that each channel confirmed and rejected, and the worker pool of
+Action Cable: the work waiting for one of its threads, its busy and idle threads, and its limit,
+`config.action_cable.worker_pool_size`. The worker pool is read only while a process has
+connections.
 
 ## Try the demo
 
 To see every panel filled without an application of your own, run the demo in a checkout of
 [rails_semantic_logger](https://github.com/reidmorrison/rails_semantic_logger). It builds a Rails
-application with the generator, adds endpoints that are fast, slow, failing, and full of N+1 queries,
-and keeps sending traffic to them. It is the demo of [Observability](observability.html):
+application with the generator, adds endpoints that are fast, slow, failing, full of N+1 queries,
+that store files with Active Storage, mail receipts from a job, redirect, halt and rescue, roll back
+transactions, and start a continuable job, and a chat over Action Cable whose clients connect,
+subscribe (some are rejected), speak and receive broadcasts. It enables Puma's plugin, and keeps
+sending traffic to the endpoints, as a proxy would, with the time that it received each request. It is the demo of [Observability](observability.html):
 
 ~~~shell
 git clone https://github.com/reidmorrison/rails_semantic_logger.git
@@ -215,7 +308,8 @@ open http://localhost:3301
 ~~~
 
 Its [README](https://github.com/reidmorrison/rails_semantic_logger/tree/main/demo) lists the tasks
-that send a burst of requests, a burst of errors, or use up the database connections.
+that send a burst of requests, a burst of errors, use up the database connections, or connect a
+burst of busy chat clients.
 
 ## Stop or remove it
 

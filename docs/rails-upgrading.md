@@ -110,10 +110,10 @@ that reads the old names; see [Metrics](rails-metrics.html) for the new ones:
 | `rails.controller.redirect_to`, `halted_callback`, `rescue_from_callback`, `open_redirect`, `unsafe_redirect`, `csrf_*` | `rails.action_controller.redirects`, `halted_callbacks`, `rescued_exceptions`, `unsafe_redirects`, `csrf_events` |
 | `rails.controller.send_file`, `send_data`, and the fragment cache events | `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` |
 | `rails.view.render.template`, `partial`, `layout`, `collection` | `rails.action_view.render.duration`, by `rails.action_view.render.kind` |
-| none | `rack.request.queue.duration`, `db.client.operation.duration`, `db.client.connection.count`, `limit`, `pending_requests`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, and `rails.active_record.strict_loading_violations` |
+| none | `rack.request.queue.duration`, `db.client.operation.duration` (Active Record's queries and MongoDB's commands), `db.client.connection.count`, `limit`, `pending_requests`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, `rails.active_record.strict_loading_violations`, `rails.action_cable.perform_action.duration`, `rails.action_cable.broadcasts`, and Delayed Job's `delayed_job.queue.duration` and `messaging.process.duration` |
 | `rails.job.enqueue`, `enqueue_at`, `enqueue_all` | `messaging.client.sent.messages` and `messaging.client.operation.duration` |
-| `rails.job.perform`, `perform_start` | `messaging.process.duration` and `active_job.queue.duration` |
-| `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
+| `rails.job.perform`, `perform_start` | `messaging.process.duration` and `rails.active_job.queue.duration` |
+| `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `rails.active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
 | `rails.mailer.deliver` | `rails.action_mailer.delivery.duration` |
 | `rails.solid_queue.<event>` | `solid_queue.operation.duration`, by `solid_queue.operation.name` |
 | `sidekiq.queue.latency`, the `metric_amount` of the `Start #perform` entry, in milliseconds | `sidekiq.queue.duration`, a histogram in seconds |
@@ -163,22 +163,120 @@ frames shortened by `Rails.backtrace_cleaner`, as in Rails' own log, such as
 `Rails.backtrace_cleaner`, as `config/initializers/backtrace_silencers.rb` does: a call such as
 `SemanticLogger.backtrace_cleaner.add_silencer { ... }` now raises `NoMethodError`.
 
+### Values are in the payload, not the message
+
+Rails Semantic Logger now keeps the values out of its messages, so that nothing has to parse a message
+to find them, and entries can be grouped and searched by message. A message names only what a reader
+needs, such as a job's class and queue; each value that Rails writes into its message is in the
+payload instead, or in the entry's own fields. Update a log search or alert that matches the old text.
+
+* Active Job: `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms` is now
+  `Performed MyJob from Sidekiq(default)`. The job id is in the payload's `job_id`, and the time the
+  job took is the entry's own duration, which a text log prints before the message, the `:json`
+  formatter writes as `duration_ms`, and OTLP sends as `semantic_logger.duration_ms`, rather than a
+  payload `duration`. An exception is the entry's own, rather than text in the message, as in
+  `Retrying MyJob`, `Stopped retrying MyJob` and `Discarded MyJob`; the attempts are in `executions`,
+  the wait in `wait_seconds`, a step's cursor in `cursor`, the time a scheduled job is enqueued for
+  in `scheduled_at` (`Enqueued MyJob to Sidekiq(default)`, with no ` at <time>`), and the counts of
+  `perform_all_later` in `job_count`, `enqueued_count`, `failed_enqueue_count` and
+  `enqueued_classes` (`Enqueued jobs to Sidekiq`, rather than `Enqueued 2 jobs to Sidekiq (2 MyJob)`).
+  A job is performed `from` its queue, where it said `to`, and the `Retrying`, `Stopped retrying`,
+  `Discarded`, `Interrupted`, `Resuming` and step messages name no queue.
+* Active Job payload fields are named as Rails 8.1's structured events name them: `wait_seconds`
+  (was `wait`), `step` (was `step_name`), `cursor` (was `step_cursor`), and `job_count` (was
+  `total_count`), and `perform_all_later` adds `enqueued_classes`, the count of each class of the jobs
+  that were enqueued. `aborted`, `resumed`, `interrupted`, and the `description` of an interrupt or a
+  resume record what only the message said. A job that does not log its arguments has no
+  `arguments` field, rather than an empty one.
+* Action Mailer: `Delivered mail <abc@mail> (4.2ms)` is now `Delivered mail`,
+  `Error delivering mail <abc@mail> (4.2ms)` is now `Error delivering mail`, and
+  `Skipped delivery of mail <abc@mail> as ...` is now `Skipped delivery of mail as ...`, with the message
+  id in the payload's `message_id`, and `UserMailer#welcome: processed outbound mail in 4.2ms` is now
+  `UserMailer#welcome: processed outbound mail`. The time either took is the entry's own duration,
+  rather than a payload `duration`.
+* Action Controller: `Read fragment views/pages/home:5f66/home-orders` is now `Read fragment`, with the
+  key in the payload's `key` (a cached page's path in `path`). `Filter chain halted as :authenticate
+  rendered or redirected` is now `Filter chain halted as a callback rendered or redirected`, with the
+  `filter` in the payload; `Unpermitted parameters: name, age` is now `Unpermitted parameters`, with
+  the `unpermitted_keys` in the payload; and `rescue_from handled ActiveRecord::RecordNotFound` is now
+  `rescue_from handled exception`, whose payload names the exception's `exception_class`,
+  `exception_message` and `exception_backtrace` (were `exception` and `backtrace`). `Sent data` logs
+  the file's name as `filename` (was `file_name`). `Path relative URL redirect detected: "foo"` is now
+  `Path relative URL redirect detected`, with the URL in the payload's `url`. On Rails 8.2 the CSRF
+  warnings are `CSRF request blocked` and `Cross-origin JavaScript request blocked`, with Rails'
+  message, such as `Can't verify CSRF token authenticity.`, in the payload's `message`.
+* Action Dispatch: a redirect declared in the routes, such as `get "/old", to: redirect("/new")`, was
+  logged by Rails' own subscriber as the text lines `Redirected to http://example.com/new` and
+  `Completed 301 Moved Permanently in 0ms`, through the `Rails` logger. It is now one
+  `Redirected to` entry, as a controller's `redirect_to` is, named `ActionController::Base`, with the
+  `location`, `status` and `status_name` in the payload, and the time it took as the entry's own
+  duration. On Rails 8.1+ with `verbose_redirect_logs`, where the routes declare it is the entry's
+  call site, rather than a `↳` line.
+* Active Storage: `Disk Storage (4.2ms) Uploaded file to key: abc123 (checksum: xyz)` is now
+  `Uploaded file`, logged through a logger named `ActiveStorage` rather than `Rails`, with the
+  service's kind in the payload's `service`, the `key`, `prefix`, `checksum`, `exist` and `url` in the
+  payload, and the time it took as the entry's own duration. The other operations change the same
+  way, such as `Downloaded file`, `Deleted file` and `Checked if file exists`. An operation that
+  raised, which Rails logged as if it had succeeded, is logged with the exception and a message that
+  says so, such as `Failed to download file`, or `Download of file interrupted` for a streamed
+  download.
+* Action Cable logs structured entries, with their values in the payload, rather than Rails' text:
+  see [Action Cable](rails.html#action-cable). A search or alert on its text, such as
+  `Registered connection (` or `[ActionCable] Broadcasting to`, must look for the new message and
+  its payload instead. An action that raised is logged as `Failed to perform ChatChannel#speak`
+  rather than with the text of the action, and a command or message that a client sent is no longer
+  logged in an error entry.
+* MongoDB: the driver's `MONGODB | ... | STARTED` and `SUCCEEDED` or `FAILED` text lines are now one
+  entry per command, at `:debug`, whose message is the command's name, such as `find`, or
+  `find failed`, with the database, collection, command and server in the payload: see
+  [MongoDB commands](rails.html#mongodb-commands). A client given a logger of its own keeps the text.
+* Delayed Job: `Job ReportJob (id=42) (queue=default) RUNNING`, `COMPLETED after 0.1234` and
+  `FAILED ...` are now `Start #perform`, `Completed #perform` (at `:error`, with the exception, when
+  the job failed) and `Failed permanently`, with the job's
+  class, id and queue in the named tags `job_class`, `job_id` and `queue`, and the worker's messages
+  lose their timestamp and worker name, which is in the payload's `worker`: see
+  [Delayed Job](rails.html#delayed-job).
+
+### Sidekiq
+
+Update a log search or alert that matches these entries or their levels.
+
+* The `Completed #perform` entry of a job that Sidekiq will retry has the exception that the job
+  raised, rather than `Sidekiq::JobRetry::Handled`.
+* A job that Sidekiq skipped (`Sidekiq::JobRetry::Skip`) or stopped as it shut down is logged at
+  `:info` rather than as an error: as `Interrupted #perform` for an iterable job that Sidekiq
+  interrupted and re-queued, or a job that Sidekiq stopped as it shut down, and otherwise as
+  `Skipped #perform`. A skipped job's `messaging.process.duration` has no `error.type`.
+* Sidekiq's `Job raised exception` entry has the job's named tags, such as its `jid`, and no longer
+  repeats its message in a `context` payload field. It, and every other entry of the error handler,
+  no longer logs the job's arguments, which held an Active Job job's arguments even when it sets
+  `log_arguments = false`: its `job` payload has no `args`, and the raw job that Sidekiq could not
+  parse (`jobstr`) is left out.
+
+### Job tags
+
+Everything logged while an Active Job job performs, what the job logs itself included, has the named
+tags `job_class` and `job_id`, rather than the positional tags `ActiveJob`, the job's class, and its
+id. Update a search that matches those tags.
+
+### Sidetiq is no longer supported
+
+Rails Semantic Logger no longer replaces the logger of Sidetiq, which has not been released since
+2016. An application that still runs it can give it a Semantic Logger logger itself, from an
+initializer: `Sidetiq.logger = SemanticLogger[Sidetiq]`.
+
 ### Other log output changes
 
 Each of these makes the text log match Rails' own. Update a log search or alert that matches the old
 text.
 
-* Active Job: a job is performed `from` its queue, as in
-  `Performed MyJob (Job ID: 1a2b) from Sidekiq(default) in 4.2ms`, where it said `to`, and the
-  `Retrying`, `Stopped retrying`, `Discarded`, `Interrupted`, `Resuming` and step messages no longer
-  name the queue.
 * Active Job's `arguments` and Action Mailer's `args` are JSON on one line, such as `[7]`, rather than
   pretty-printed across several lines. Active Job's `scheduled_at` is to the nanosecond, as Active Job
   serializes it.
 * Action Mailer: a field that the event does not have, such as the `subject` of the
   `processed outbound mail` entry, is left out rather than logged as `nil`.
-* Action Controller: the fragment cache entries name the expanded key, such as
-  `Read fragment views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
+* Action Controller: the fragment cache entries log the expanded key, such as
+  `views/pages/home:5f66/home-orders`, rather than the key's Array. The `Completed`
   entry of an action that raised no longer has `exception_object` in its payload: the exception is
   logged on its own entry when `ActionDispatch::DebugExceptions` renders it.
 
