@@ -47,12 +47,81 @@ module Appender
 
       it "handle remote syslog over UDP" do
         message         = nil
-        syslog_appender = SemanticLogger::Appender::Syslog.new(url: "udp://localhost:88888", level: :debug)
-        UDPSocket.stub_any_instance(:send, ->(msg, _num, _host, _port) { message = msg }) do
+        syslog_appender = SemanticLogger::Appender::Syslog.new(url: "udp://localhost:514", level: :debug)
+        UDPSocket.stub_any_instance(:send, ->(msg, _flags) { message = msg }) do
           syslog_appender.debug "AppenderSyslogTest log message"
         end
 
         assert_match(/<14>(.*?)SemanticLogger::Appender::Syslog -- AppenderSyslogTest log message/, message)
+      end
+
+      it "sends over UDP to an IPv6 address in brackets" do
+        begin
+          server = UDPSocket.new(Socket::AF_INET6)
+          server.bind("::1", 0)
+        rescue SystemCallError => e
+          skip("IPv6 is not available: #{e.message}")
+        end
+        appender = SemanticLogger::Appender::Syslog.new(
+          url:       "udp://[::1]:#{server.addr[1]}",
+          formatter: ->(log, _logger) { log.message }
+        )
+        appender.log(SemanticLogger::Log.new("Test", :info).tap { |log| log.message = "over IPv6" })
+
+        assert server.wait_readable(2), "The server did not receive the message"
+        assert_equal "over IPv6", server.recv(65_536)
+      ensure
+        appender&.close
+        server&.close
+      end
+
+      it "sends over UDP to a socket connected once, rather than looking up the host for each entry" do
+        server = UDPSocket.new
+        server.bind("127.0.0.1", 0)
+        appender = SemanticLogger::Appender::Syslog.new(
+          url:       "udp://localhost:#{server.addr[1]}",
+          formatter: ->(log, _logger) { log.message }
+        )
+        socket = appender.remote_syslog
+        Addrinfo.stub(:getaddrinfo, ->(*) { raise("looked up again") }) do
+          2.times { |i| appender.log(SemanticLogger::Log.new("Test", :info).tap { |log| log.message = "m#{i}" }) }
+        end
+
+        assert_same socket, appender.remote_syslog
+        2.times do |i|
+          assert server.wait_readable(2), "The server did not receive the message"
+          assert_equal "m#{i}", server.recv(65_536)
+        end
+      ensure
+        appender&.close
+        server&.close
+      end
+
+      it "reports, rather than raises, a UDP host name that does not resolve as it is added, then connects at a write" do
+        server = UDPSocket.new
+        server.bind("127.0.0.1", 0)
+        failed          = ->(*) { raise(SocketError, "getaddrinfo: nodename nor servname provided, or not known") }
+        internal_logger = SemanticLogger::Test::CaptureLogEvents.new
+        appender        = SemanticLogger::Processor.stub(:logger, internal_logger) do
+          Addrinfo.stub(:getaddrinfo, failed) do
+            SemanticLogger::Appender::Syslog.new(
+              url:       "udp://127.0.0.1:#{server.addr[1]}",
+              formatter: ->(log, _logger) { log.message }
+            )
+          end
+        end
+        report = internal_logger.events.last
+
+        assert_equal :warn, report.level
+        assert_kind_of SocketError, report.exception
+        assert_nil appender.remote_syslog
+        appender.log(SemanticLogger::Log.new("Test", :info).tap { |log| log.message = "later" })
+
+        assert server.wait_readable(2), "The server did not receive the message"
+        assert_equal "later", server.recv(65_536)
+      ensure
+        appender&.close
+        server&.close
       end
 
       describe "tcp_client:" do
@@ -358,7 +427,7 @@ module Appender
 
       describe "#message_error?" do
         it "is true over UDP for a log message too large to send as a datagram" do
-          appender = SemanticLogger::Appender::Syslog.new(url: "udp://localhost:88888")
+          appender = SemanticLogger::Appender::Syslog.new(url: "udp://localhost:514")
 
           assert appender.message_error?(Errno::EMSGSIZE.new)
           refute appender.message_error?(Errno::ECONNREFUSED.new)
@@ -389,7 +458,7 @@ module Appender
 
       describe "with a remote syslog formatter named by formatter:" do
         let(:options) do
-          {url: "udp://localhost:88888", facility: ::Syslog::LOG_LOCAL0, level_map: {info: ::Syslog::LOG_ALERT}}
+          {url: "udp://localhost:514", facility: ::Syslog::LOG_LOCAL0, level_map: {info: ::Syslog::LOG_ALERT}}
         end
 
         it "passes its facility and level map to :syslog" do
@@ -433,7 +502,7 @@ module Appender
 
         it "rejects an invalid facility even with another formatter" do
           assert_raises(ArgumentError) do
-            SemanticLogger::Appender::Syslog.new(url: "udp://localhost:88888", facility: 1, formatter: :json)
+            SemanticLogger::Appender::Syslog.new(url: "udp://localhost:514", facility: 1, formatter: :json)
           end
         end
       end

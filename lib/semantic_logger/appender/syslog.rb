@@ -1,5 +1,6 @@
 require "uri"
 require "socket"
+require "semantic_logger/appender/udp_endpoint"
 # Send log messages to local syslog, or remote syslog servers over TCP or UDP.
 #
 # Example:
@@ -23,8 +24,9 @@ require "socket"
 # Example:
 #   # Log to a remote Syslog server using the CEE format over TCP:
 #   SemanticLogger.add_appender(
-#     appender: :syslog,
-#     url:      'tcp://myloghost:514'
+#     appender:  :syslog,
+#     url:       'tcp://myloghost:514',
+#     formatter: :syslog_cee
 #   )
 #
 module SemanticLogger
@@ -45,6 +47,7 @@ module SemanticLogger
       #     TCP example with custom port:  'tcp://logger:8514'
       #     UDP example with default port: 'udp://logger'
       #     UDP example with custom port:  'udp://logger:8514'
+      #     An IPv6 address is in brackets:  'udp://[::1]:514'
       #     When using the :syslog protocol, logs will always be sent to the localhost syslog
       #
       #   host: [String]
@@ -157,6 +160,7 @@ module SemanticLogger
         end
 
         @remote_syslog = tcp_connection(tcp_client || {}) if @protocol == :tcp
+        @udp_endpoint  = UdpEndpoint.new("#{@server}:#{@port}") if @protocol == :udp
 
         # The syslog formatters load the syslog_protocol gem that they use to build remote syslog packets.
         if %i[tcp udp].include?(@protocol)
@@ -177,14 +181,14 @@ module SemanticLogger
         super(%i[tcp udp].include?(@protocol) ? with_packet_options(formatter) : formatter)
       end
 
-      # After forking an active process call #reopen to re-open
-      # open the handles to resources
+      # Reopens the handles to its resources, such as after a fork (which SemanticLogger.reopen does automatically) or
+      # a log rotation.
       #
-      # Over TCP, it connects again, and then closes the connection it replaces, such as after a log rotation.
-      # When connecting fails, it reports that to the internal logger and keeps the connection it has, if any; with
-      # none, as when it is added, or after a fork, the next write connects. After a fork, the connection inherited
-      # from the parent is left to it (see TcpConnection). Over UDP, it closes the socket it replaces, which in a
-      # forked child is only the child's copy.
+      # Over TCP or UDP, it connects again, and then closes the connection or socket it replaces. When connecting
+      # fails, such as while the server's host name does not resolve, it reports that to the internal logger and keeps
+      # the connection or socket it has, if any; with none, as when it is added, the next write connects. After a fork,
+      # the TCP connection inherited from the parent is left to it (see TcpConnection), and the UDP socket closed is
+      # only the child's copy.
       def reopen
         case @protocol
         when :syslog
@@ -193,16 +197,14 @@ module SemanticLogger
         when :tcp
           reopen_tcp
         when :udp
-          replaced       = @remote_syslog
-          @remote_syslog = UDPSocket.new
-          close_remote_syslog(replaced, replaced: true)
+          reopen_udp
         else
           raise "Unsupported protocol: #{@protocol}"
         end
       end
 
       # Closes the connection to a remote syslog server, such as when the appender is removed, so that the next
-      # write connects again over TCP, or opens a new socket over UDP. The local syslog is left open, since
+      # write connects again. The local syslog is left open, since
       # ::Syslog is shared by the whole process. An error closing it is reported to the internal logger, rather
       # than raised.
       def close
@@ -218,8 +220,8 @@ module SemanticLogger
         super
       end
 
-      # Write the log using the specified protocol and server. Connects over TCP, or opens a socket over UDP,
-      # first when the appender has none, such as after #close.
+      # Write the log using the specified protocol and server. Connects first when the appender has no connection or
+      # socket to the server, such as after #close, or when it could not connect as it was added.
       def log(log)
         case @protocol
         when :syslog
@@ -229,7 +231,7 @@ module SemanticLogger
         when :tcp
           @remote_syslog.write("#{format_log(log)}\r\n")
         when :udp
-          (@remote_syslog ||= UDPSocket.new).send(format_log(log), 0, @server, @port)
+          (@remote_syslog ||= @udp_endpoint.connect).send(format_log(log), 0)
         else
           raise "Unsupported protocol: #{protocol}"
         end
@@ -305,6 +307,17 @@ module SemanticLogger
         logger.warn("Could not close the connection to the syslog server that a reopen replaced", error) if error
       rescue TcpConnection::ConnectError => e
         logger.warn("Could not connect to the syslog server: the next write connects, if it has no connection", e)
+      end
+
+      # Connects a new UDP socket to the syslog server, and closes the socket that it replaces. Reports, rather than
+      # raises, a failure to connect, keeping the socket it has, if any, or else connecting at the next write.
+      def reopen_udp
+        socket         = @udp_endpoint.connect
+        replaced       = @remote_syslog
+        @remote_syslog = socket
+        close_remote_syslog(replaced, replaced: true)
+      rescue SocketError, SystemCallError => e
+        logger.warn("Could not connect to the syslog server: the next write connects, if it has no socket", e)
       end
 
       # Closes the given UDP socket, if any: the one that a reopen replaced, when replaced: is true. Reports an
