@@ -401,7 +401,7 @@ Semantic Logger fields map to ECS as follows:
 | `host` | `host.hostname` |
 | `application` | `service.name` |
 | `environment` | `service.environment` |
-| `exception` | `error.type` / `error.message` / `error.stack_trace`, followed by each cause; with `log_exception_details`, `error.message` is followed by the exception's details |
+| `exception` | `error.type` / `error.message` / `error.stack_trace` (the stack trace followed by each cause; with `log_exception_details`, the message followed by the exception's details) |
 | `duration` | `event.duration` (nanoseconds) |
 | `tags` | `tags` |
 | `named_tags` | `labels.*` |

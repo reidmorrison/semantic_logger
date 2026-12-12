@@ -526,7 +526,8 @@ entries (1,000 by default), which you can change:
 SemanticLogger.lag_check_interval = 1_000
 ~~~
 
-An appender added with `async: true` takes its own `lag_threshold_s:` and `lag_check_interval:`.
+An appender added with `async: true` takes its own `lag_threshold_s:` and, when it is not batched,
+`lag_check_interval:`.
 
 If a sustained burst is overwhelming logging, reduce the volume by raising the log level, reduce the
 number of appenders, or speed up the slow appender.

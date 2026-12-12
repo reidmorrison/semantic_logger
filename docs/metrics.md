@@ -1279,7 +1279,8 @@ Pass a class to `capture_semantic_logger_metrics(Signup) { ... }`, or `on: Signu
 ### Without the helpers
 
 Stub a `CaptureLogEvents` in for a class's logger, or for the processor, and read its
-`metric_events` (the example uses Minitest's `stub`; with RSpec, use
+`metric_events` (the example uses Minitest's `stub`, which Minitest 6 defines only with the
+`minitest-mock` gem; with RSpec, use
 `allow(Signup).to receive(:logger).and_return(capture)`). Standing in for the processor, it also keeps in `snapshots` each
 `SemanticLogger::Metric::Snapshot` that the collector gives it, as the metric appenders would be
 given them:

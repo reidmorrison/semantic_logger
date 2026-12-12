@@ -78,8 +78,9 @@ gem "semantic_logger", "~> 6.0.0.beta1"
 gem "rails_semantic_logger", "~> 6.0.0.beta1"
 ~~~
 
-Without a version for `rails_semantic_logger`, Bundler can choose 5.3 with this pre-release, without an
-error: it does not exclude Semantic Logger v6, but is not supported with it. See
+Without a version for `rails_semantic_logger`, Bundler can choose `rails_semantic_logger` 5.3 with this
+pre-release, without an error, since 5.3 does not exclude Semantic Logger v6, but the two are not
+supported together. See
 [Rails Semantic Logger](#rails-semantic-logger).
 
 These notes cover its metrics changes, the removal of what v5 deprecated, and its other changes in
@@ -515,9 +516,10 @@ such as a client library's debug output. It cannot itself be the internal logger
 rather than the internal logger itself. To change the level of the internal logger, call
 `SemanticLogger.set_internal_logger` again with the destination and `level:`.
 
-The default internal logger, which writes to `$stderr`, is named `SemanticLogger` rather than
-`SemanticLogger::Processor` or `SemanticLogger::SyncProcessor`, so update anything that looks for
-those names in its output.
+The default internal logger, which writes to `$stderr`, reports under the name `SemanticLogger`
+rather than `SemanticLogger::Processor` or `SemanticLogger::SyncProcessor` when a report is made
+directly through it (`SemanticLogger.internal_logger`); reports from an appender or the list of
+appenders keep their own names. Update anything that looks for those names in its output.
 
 An internal logger set with `file_name:` is reopened by `SemanticLogger.reopen`, such as after a log
 rotation, and in a forked child, and takes the reopen options of `add_appender(file_name: ...)`. One
