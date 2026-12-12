@@ -101,33 +101,39 @@ tasks that send a burst of requests, a burst of errors, or use up the database c
 
 These show ten minutes of the demo's traffic.
 
-**Overview.** About 14 thousand entries and 112 errors in ten minutes, from one process, with none
-lost, and the four exceptions behind the errors: a missing order, a report job that fails, the
-checkout's payment gateway timing out, and a report job retried until it gives up. Click an exception
-or a process to see its log entries.
+**Overview.** About 36 thousand entries and 136 errors in ten minutes, from four processes, Puma and
+Solid Queue's supervisor, dispatcher and worker, with none lost, and the four exceptions behind the
+errors: a report job that finds no rows, a mail server that is busy, a missing order, and the
+checkout's payment gateway timing out. Click an exception or a process to see its log entries.
 
-![The Overview dashboard: 13.9 thousand log entries, 112 errors, an error share of 0.81 percent, one process, no entries lost; entries by level per 10 seconds; the top exceptions; and the process](images/observability-overview.png)
+![The Overview dashboard: 36.3 thousand log entries, 136 errors, an error share of 0.37 percent, four processes, no entries lost; entries by level per 10 seconds; the top exceptions; and the processes](images/observability-overview.png)
 
-**Rails.** Requests per second by status, their latency, the share of server errors, the slowest
-routes and controller actions (the reports, at a p95 of 569 ms), then render time and cache reads.
+**Rails**, its first two rows. Requests per second by status, their latency, the share of server
+errors, the slowest routes and controller actions (the reports, at a p95 of 621 ms), the request
+queue time (how long requests waited between the proxy and the application), then Puma's threads.
+The rows below them show the controller events, render time and cache reads, mail, Active Storage,
+and Action Cable.
 
-![The Rails dashboard: request rate by status, request latency p50, p95 and p99, server errors; the slowest routes and controller actions, with GET /reports/:id first; render latency by kind and cache hits against misses](images/observability-rails.png)
+![The Rails dashboard's Requests and Puma rows: request rate by status, request latency p50, p95 and p99, server errors; the slowest routes and controller actions, with GET /reports/:id first; the request queue time; Puma's threads, their use by process, and the requests waiting for a thread](images/observability-rails.png)
 
 **Logs.** The filters across the top, then the volume by level, errors by exception, the loggers that
-log the most (ActiveRecord::Base logs the warnings of the N+1 queries), and the latest entries.
+log the most (ActiveRecord::Base logs the strict loading warnings of the N+1 queries), and the latest
+entries, with each one's logger and duration as columns: the field selector beside them adds any
+other attribute as a column.
 
-![The Logs dashboard: filters for level, logger, text, request, action, job, exception, and trace id; log volume by level; errors by exception; top loggers; and the latest log entries](images/observability-logs.png)
+![The Logs dashboard: filters for level, logger, text, request, action, job, job id, exception, and trace id; log volume by level; errors by exception; top loggers; and the latest log entries, with their logger and duration columns and the field selector](images/observability-logs.png)
 
 **Metrics**, with `http.server.request.duration` chosen. The metrics with their type and unit, then the
-requests per second by route and status, and the percentiles of a request: most are fast, and the p95
-of about 0.4 seconds is the slow reports.
+requests per second by route and status, and the percentiles of a request: most take a few
+milliseconds, and the p95, about a third of a second, and the p99, about half a second, are the slow
+reports.
 
 ![The Metrics dashboard: every metric with its type, unit, series, and when it was last seen; for http.server.request.duration, the rate by its dimensions and its p50, p95, and p99](images/observability-metrics.png)
 
-**Semantic Logger.** About 23 entries a second through the main queue and the OTLP appender's own
-queue, none lost, and each queue under 1% full.
+**Semantic Logger.** About 60 entries a second through the main queue and the OTLP appender's own
+queue, none lost, each queue under 3% full, and the queues of each process.
 
-![The Semantic Logger dashboard: entries written per second by appender, entries lost per second at zero, queue use under one percent, and the queues of the process](images/observability-semantic-logger.png)
+![The Semantic Logger dashboard: entries written per second by appender, entries lost per second at zero, queue use under three percent, and the queues of each process](images/observability-semantic-logger.png)
 
 ## Send your own application's logs and metrics
 
