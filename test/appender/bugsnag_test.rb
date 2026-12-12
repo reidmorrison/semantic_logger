@@ -130,6 +130,25 @@ module Appender
         assert_match(/bugsnag_test\.rb:\d+/, exception.backtrace.first)
       end
 
+      it "does not send the messages of Bugsnag's own logger to Bugsnag" do
+        appender
+        bugsnag_logger = ::Bugsnag.configuration.logger
+
+        assert_equal "Bugsnag", bugsnag_logger.name
+        exception, hash, _severity = stub_bugsnag do
+          through(appender) { SemanticLogger::Logger.new(bugsnag_logger.name).error("Delivery failed") }
+        end
+
+        assert_nil exception
+        assert_nil hash
+      end
+
+      it "raises ArgumentError for a level that Bugsnag does not support" do
+        error = assert_raises(ArgumentError) { SemanticLogger::Appender::Bugsnag.new(level: :debug) }
+
+        assert_equal "Bugsnag only supports the :info, :warn, :error, or :fatal levels", error.message
+      end
+
       it "makes its backtrace capture shareable, so that it runs in other Ractors too" do
         skip "Ractors are not supported" unless defined?(Ractor.shareable?)
 
