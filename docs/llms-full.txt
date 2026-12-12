@@ -5905,10 +5905,17 @@ With no configuration at all, Rails Semantic Logger:
   `orders_controller.rb:12 OrdersController#create`. See
   [Source file name, line number, and method](#source-file-name-line-number-and-method).
 
-Standard Rails log output for a single page request:
+Standard Rails log output for a single page request, at `:info`, the default log level in production:
 
 
-The same request after adding the `rails_semantic_logger` gem:
+The same request after adding the `rails_semantic_logger` gem is a single `Completed` entry, with
+its values in a structured payload:
+
+
+In development, where the log level is `:debug`, the same request, followed by a request for a
+product that does not exist. Each entry is a fixed message with its values in a structured payload,
+a duration in a field of its own where it has one, and, where application code is behind it, that
+code's file, line number, and method:
 
 
 The rest of this page shows how to change **where** logs go and **how** they are formatted (the
@@ -6315,7 +6322,7 @@ config.rails_semantic_logger.slow_query_duration = 500
 ~~~
 
 ~~~
-2026-11-28 10:14:03.118245 W [8462:puma srv tp 001 order.rb:42 Order.recent] (612.4ms) ActiveRecord::Base -- Order Load -- {sql: "SELECT ...", binds: {status: "open"}, allocations: 1842}
+2026-11-28 10:14:03.118245 W [8462:puma srv tp 001 order.rb:42 Order.recent] (612.4ms) ActiveRecord::Base -- Order Load -- {sql: "SELECT ...", binds: {status: "open"}}
 ~~~
 
 To log them at another level, `:info`, `:error`, or `:fatal`:
@@ -6401,8 +6408,8 @@ with `logger.add_tags`, as Rails gives them.
 | `Subscription class not found` | `:error` | `channel_class` (or `channel_class_text`, `channel_class_length`) |
 | `Unsubscribing from channel` | `:info` | `identifier` (or `identifier_text`, `identifier_length`) |
 | `Unable to process action` | `:error` | `channel_class`, `action` (or `action_text`, `action_length`), `data` (or `data_text`, `data_length`) |
-| `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`) |
-| `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `exception_class` |
+| `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `gc_time` |
+| `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `exception_class`, `gc_time` |
 | `ChatChannel transmitted` | `:debug` | `channel_class`, `via`, `data` (or `data_text`, `data_length`) |
 | `ChatChannel transmitted the subscription confirmation` | `:debug` | `channel_class`, `identifier` (or `identifier_text`, `identifier_length`) |
 | `ChatChannel transmitted the subscription rejection` | `:debug` | `channel_class`, `identifier` (or `identifier_text`, `identifier_length`) |
@@ -6534,14 +6541,16 @@ config.rails_semantic_logger.processing = true # Controller "Processing" line
 config.rails_semantic_logger.rendered   = true # Action View render lines
 ~~~
 
+The request from [Out of the box](#out-of-the-box), at `:info`, with all three on:
+
 
 ### Keep Rails' original wording
 
 By default Action Controller and Active Record messages are converted to structured data:
 
 ~~~
-Rack -- Started -- { :ip => "127.0.0.1", :method => "GET", :path => "/users" }
-UserController -- Completed #index -- { :action => "index", :db_runtime => 54.64, :format => "HTML", :method => "GET", :path => "/users", :status => 200, :status_message => "OK", :view_runtime => 709.88 }
+Rack -- Started -- {method: "GET", path: "/users", ip: "127.0.0.1"}
+UsersController -- Completed #index -- {controller: "UsersController", action: "index", format: "HTML", method: "GET", path: "/users", status: 200, view_runtime: 3.4, db_runtime: 0.15, queries_count: 1, cached_queries_count: 0, cpu_time: 4.07, idle_time: 0.07, gc_time: 0.0, status_message: "OK"}
 ~~~
 
 To keep Rails' original text messages (with Semantic Logger formatting) instead:
@@ -6553,13 +6562,15 @@ config.rails_semantic_logger.processing = true
 config.rails_semantic_logger.rendered   = true
 ~~~
 
+The request from [Out of the box](#out-of-the-box), in development:
+
 
 ### Quiet asset logging
 
 Rails logs asset requests at the debug level, which can clutter development logs:
 
 ~~~
-Rack -- Started -- {:ip => "127.0.0.1", :method => "GET", :path => "/assets/application.css"}
+Rack -- Started -- {method: "GET", path: "/assets/application.css", ip: "127.0.0.1"}
 ~~~
 
 To silence them:
@@ -6596,6 +6607,10 @@ config.log_tags = {
   user:       ->(request) { request.cookie_jar["login"] }
 }
 ~~~
+
+With `request_id: :request_id` and `ip: :remote_ip`, the requests from
+[Out of the box](#out-of-the-box) at `:info`:
+
 
 Notes:
 
@@ -6711,7 +6726,6 @@ captures the whole backtrace of each entry at that level and above, until v7:
 ~~~ruby
 config.semantic_logger.backtrace_level = :info
 ~~~
-
 
 **Warning:** capturing a backtrace for every log entry allocates many objects. It is off by default.
 This feature is best used in development.
@@ -6874,13 +6888,14 @@ Solid Queue keeps none of its jobs.
 #### Sidekiq job lifecycle messages
 
 For every Sidekiq job, Rails Semantic Logger emits a `Start #perform` and a `Completed #perform`
-entry, whose duration is how long the job ran. A job that raised is logged at `:error`, with the
+entry, whose duration is how long the job ran, and whose `gc_time` is the milliseconds that the
+process spent in garbage collection meanwhile. A job that raised is logged at `:error`, with the
 exception that the job raised, rather than the `Sidekiq::JobRetry::Handled` that Sidekiq raises in
 its place when it will retry the job. A job that Sidekiq skipped, or stopped as it shut down, did not
 fail: an iterable job that Sidekiq interrupted and re-queued, such as at a deploy, or a job that
 Sidekiq stopped as it shut down, is logged as `Interrupted #perform`, and a job skipped for any other
 reason (`Sidekiq::JobRetry::Skip`, from Sidekiq 7.3) as `Skipped #perform`, both at `:info` without
-an exception. Every entry logged while a job runs, and Sidekiq's `Job raised exception` entry, is
+an exception, with the same duration and `gc_time`. Every entry logged while a job runs, and Sidekiq's `Job raised exception` entry, is
 tagged with the job's `jid`, `class` and `queue`, and a job that Active Job runs also with its Active
 Job `job_id`. Exceptions that Sidekiq reports outside a job, such as in its scheduled job poller, are
 logged at `:error` through Sidekiq's logger.
@@ -7020,13 +7035,14 @@ plugin to `Delayed::Worker.plugins`, and replaces the text that the worker logs,
 | Entry | Level | Instead of | Payload |
 |-------|-------|------------|---------|
 | `Start #perform` | the worker's `default_log_level` (`:info`) | `RUNNING` | |
-| `Completed #perform` | the worker's `default_log_level` | `COMPLETED after <seconds>` | |
-| `Completed #perform` | `:error` | `FAILED (<n> prior attempts) with <class>: <message>` | `attempts`, and the exception |
+| `Completed #perform` | the worker's `default_log_level` | `COMPLETED after <seconds>` | `gc_time` |
+| `Completed #perform` | `:error` | `FAILED (<n> prior attempts) with <class>: <message>` | `attempts`, `gc_time`, and the exception |
 | `Failed permanently` | `:error` | `FAILED permanently because of <n> consecutive failures`, `FAILED permanently with <class>: <message>` | `attempts` |
 | `Jobs processed` | the worker's `default_log_level` | `<n> jobs processed at <rate> j/s, <m> failed` | `worker`, `processed`, `failed` |
 
 `Completed #perform` has the time the job ran as its `duration`, which includes rescheduling or
-failing the job when it failed, and `Jobs processed` the time the batch took. `attempts` is how many
+failing the job when it failed, and as its `gc_time` the milliseconds that the process spent in
+garbage collection meanwhile, and `Jobs processed` the time the batch took. `attempts` is how many
 times the job has failed, as Delayed Job counts them. A job whose payload cannot be loaded fails at
 once, with a `Delayed::DeserializationError`.
 
@@ -7339,15 +7355,23 @@ Each dashboard answers one question. Its service menu, at the top, chooses the a
 
 Each dashboard also has a process menu, which shows every process, or one of them, so that one Puma
 worker with a full connection pool, or one process whose requests are slow, is not hidden by the
-others. A
-link to the logs keeps the process.
+others. A link to the logs keeps the process.
+
+The Logs dashboard's Log entries panel shows each entry's logger and duration as columns before its
+message. Unlike the charts, the duration is in milliseconds, and is empty for an entry without one.
+To show other columns, open the field selector beside the entries (experimental in Grafana 13) and
+pick any field: the level, the trace id (`trace_id`), or any attribute of the entry, such as
+`request_id`, `job_class` or `status`. An attribute named like one of the panel's own fields
+(`timestamp`, `body`, `level`, `logger`, `duration` or `trace_id`) is listed as `attribute.<name>`.
+Your choice lasts until the page is reloaded; to keep it, save the dashboard, or better a copy of it
+(**Save as**), since Grafana replaces the dashboard when its file changes.
 
 The Database dashboard shows MongoDB's commands with Active Record's queries, by the command's name.
 A link from a failed MongoDB command finds no log entries by its error, as its entry logs the error
 as its `failure`, not as an exception.
 
 Hover over the title of a panel to read what it shows and where its numbers come from. Rates are
-per second, and every duration is in seconds.
+per second, and every duration on a chart is in seconds.
 
 ### From a number to its log entries
 
@@ -7993,6 +8017,15 @@ that includes `SemanticLogger::Metric::Snapshots` does.
 * Development records the call site of every entry whatever `call_site_level` was before the
   application's configuration is read. Set it in `config/application.rb`,
   `config/environments/development.rb`, or an initializer.
+* No entry logs `allocations` any more: Action Controller's `Completed`, Action View's `Rendered`
+  and `Rendered layout`, and each Active Record query no longer have it. The count was the whole
+  process's, so under Puma or a job worker it included what the other threads allocated, which is why
+  Rails took it out of its own log in 7.2 ([rails/rails#51770](https://github.com/rails/rails/pull/51770)).
+  Read `gc_time` instead, the milliseconds spent in garbage collection, which `Completed` and the
+  Action View entries keep (an Active Record query has none). Active Job's `Performed`,
+  `Error performing` and step entries, Action Cable's `Performed` and `Failed to perform`, Action
+  Mailer's `processed outbound mail`, Sidekiq's `Completed #perform`, `Interrupted #perform` and
+  `Skipped #perform`, and Delayed Job's `Completed #perform` now log it too.
 
 ### `add_server` and `add_console` give only a stream or a file the color formatter
 
