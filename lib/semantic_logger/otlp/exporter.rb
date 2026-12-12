@@ -220,7 +220,8 @@ module SemanticLogger
       def export(request, **limit)
         logger.trace { JSON.generate(request) }
         body = protocol.encode(request, otlp_signal.request)
-        # Without a limit, as #post was called before it took one, for a subclass that overrides it.
+        # Passes no deadline: or timeout: keyword when none is given, so that a subclass whose #post does not
+        # take them still works.
         post(body, full_path, **limit.compact)
       end
 

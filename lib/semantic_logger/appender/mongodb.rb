@@ -29,9 +29,9 @@ module SemanticLogger
     #      message:     'Invalid value',
     #      stack_trace: []
     #    }
-    #    # When a backtrace is captured
-    #    file_name:   'my_class.rb'
-    #    line_number: 42
+    #    # When the call site is captured
+    #    file:        'my_class.rb'
+    #    line:        42
     #
     # Example:
     #   require 'semantic_logger'
@@ -87,7 +87,7 @@ module SemanticLogger
       #   formatter: [Object|Proc|Symbol]
       #     An instance of a class that implements #call, or a Proc to be used to format
       #     the output from this appender
-      #     Default: Use the built-in formatter (See: #call)
+      #     Default: SemanticLogger::Formatters::Raw
       #
       #   filter: [Regexp|Proc]
       #     RegExp: Only include log messages where the class name matches the supplied.
@@ -126,8 +126,7 @@ module SemanticLogger
         super(**args, &)
       end
 
-      # After forking an active process call #reopen to re-open
-      # open the handles to resources
+      # Reopens the handles to its resources, such as after a fork (which SemanticLogger.reopen does automatically).
       #
       # Opens the collection on the client again. Connects a new client first when the appender has none:
       # when it is created, and after #close. After a fork, the child keeps the client it inherited, whose
@@ -157,8 +156,7 @@ module SemanticLogger
       # Create the required capped collection.
       #
       # Features of capped collection:
-      # * No indexes by default (not even on _id)
-      # * Documents cannot be deleted,
+      # * Writes are fast, and old documents are removed once the size or max is reached
       # * Document updates cannot make them any larger
       # * Documents are always stored in insertion order
       #   * A find will always return the documents in their insertion order

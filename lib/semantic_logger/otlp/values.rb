@@ -10,7 +10,8 @@ module SemanticLogger
 
       # Most structures, a Hash or an Array, nested in one another in an AnyValue. In the JSON encoding
       # each one is four levels deep (the AnyValue, the kvlistValue, its values, and each KeyValue), so
-      # that a deeper one would pass JSON's limit of 100 levels, with the levels of the request around it.
+      # that with the ten levels of the request around it, 20 stays within JSON's limit of 100 levels,
+      # with room to spare.
       MAX_DEPTH = 20
 
       # Returns [Array<Hash>] a KeyValue for each key and value of the Hash, each value an AnyValue of
