@@ -221,7 +221,9 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   `UserMailer#welcome: processed outbound mail`. The time either took is the entry's own duration,
   rather than a payload `duration`. The mailer's `args` are no longer logged, as Rails never logs
   them, and a failed delivery, `Error delivering mail`, is logged at `:error` whatever the level of
-  Action Mailer's logger, rather than only while it logs `:debug`.
+  Action Mailer's logger, rather than only while it logs `:debug`. Its subject, addresses, date and
+  encoded mail are logged only while the logger logs `:debug`, as Rails logs them, so that below
+  `:debug` it names the mail by its `message_id` alone.
 * Action Controller: `Read fragment views/pages/home:5f66/home-orders` is now `Read fragment`, with the
   key in the payload's `key` (a cached page's path in `path`). `Filter chain halted as :authenticate
   rendered or redirected` is now `Filter chain halted as a callback rendered or redirected`, with the
