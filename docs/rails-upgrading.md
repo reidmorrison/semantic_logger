@@ -36,7 +36,7 @@ the `rails_semantic_logger:install` generator that converts them. Declare the de
 
 Without an appenders block nothing changes: Rails Semantic Logger writes `log/<environment>.log` in
 color (plain text when `config.colorize_logging` is `false`), and to the screen under `rails server`,
-Sidekiq, and `rails console`.
+Sidekiq, a Delayed Job worker that prints to stdout, and `rails console`.
 
 `bin/rails generate rails_semantic_logger:install`, added in Rails Semantic Logger 5.4, converts an
 existing application. Run it on 5.4 before you upgrade, where the options it converts still work, so
@@ -110,7 +110,7 @@ that reads the old names; see [Metrics](rails-metrics.html) for the new ones:
 | `rails.controller.redirect_to`, `halted_callback`, `rescue_from_callback`, `open_redirect`, `unsafe_redirect`, `csrf_*` | `rails.action_controller.redirects`, `halted_callbacks`, `rescued_exceptions`, `unsafe_redirects`, `csrf_events` |
 | `rails.controller.send_file`, `send_data`, and the fragment cache events | `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` |
 | `rails.view.render.template`, `partial`, `layout`, `collection` | `rails.action_view.render.duration`, by `rails.action_view.render.kind` |
-| none | `rack.request.queue.duration`, `db.client.operation.duration` (Active Record's queries and MongoDB's commands), `db.client.connection.count`, `limit`, `pending_requests`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, `rails.active_record.strict_loading_violations`, `rails.action_cable.perform_action.duration`, `rails.action_cable.broadcasts`, and Delayed Job's `delayed_job.queue.duration` and `messaging.process.duration` |
+| none | `rack.request.queue.duration`, `db.client.operation.duration` (Active Record's queries and MongoDB's commands), `db.client.connection.count`, `limit`, `pending_requests`, `rails.cache.operation.duration`, `rails.action_controller.process_action.queries`, `rails.active_record.transaction.duration`, `rails.active_record.strict_loading_violations`, `rails.action_mailer.process.duration`, `rails.active_storage.operation.duration`, `rails.action_cable.perform_action.duration`, `rails.action_cable.broadcasts`, `subscriptions`, `connection.count`, `worker_pool.thread.count`, `worker_pool.thread.limit`, `worker_pool.pending_tasks`, `puma.thread_pool.thread.count`, `thread.limit`, `pending_requests`, `solid_queue.failed_claimed_jobs`, `solid_queue.queue.depth`, `queue.latency`, `sidekiq.queue.depth`, `queue.latency` (a gauge, unlike v5's), and Delayed Job's `delayed_job.queue.duration` and `messaging.process.duration` |
 | `rails.job.enqueue`, `enqueue_at`, `enqueue_all` | `messaging.client.sent.messages` and `messaging.client.operation.duration` |
 | `rails.job.perform`, `perform_start` | `messaging.process.duration` and `rails.active_job.queue.duration` |
 | `rails.job.enqueue_retry`, `retry_stopped`, `discard`, `interrupt`, `resume`, `step` | `rails.active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes`, `step.duration` |
@@ -145,10 +145,10 @@ that includes `SemanticLogger::Metric::Snapshots` does.
   record it at any level, even with `call_site_level = nil`.
 * A strict loading violation is logged at `:warn` instead of `:debug`.
 * A query no longer carries a backtrace of its own while the deprecated `backtrace_level` is set:
-  its call site says where it ran. Without one, as outside development while `verbose_query_logs`
-  is off, or for a query that no application code ran, as in a migration, the entry keeps the
-  backtrace that Semantic Logger captures, which starts in Active Support, and names no file and
-  line. Outside development, set `config.semantic_logger.call_site_level = :debug`, or turn on
+  its call site says where it ran. An entry without a call site, as outside development while
+  `verbose_query_logs` is off, or for a query that no application code ran, as in a migration, gets
+  the backtrace that Semantic Logger captures, which starts in Active Support, while the deprecated
+  level is set, and otherwise names no file and line. Outside development, set `config.semantic_logger.call_site_level = :debug`, or turn on
   `verbose_query_logs`, to record where each query ran.
 * Development records the call site of every entry whatever `call_site_level` was before the
   application's configuration is read. Set it in `config/application.rb`,
@@ -572,9 +572,9 @@ These notes apply to upgrades between older releases and are retained for refere
 Rails Semantic Logger added support for Sidekiq metrics, available when the JSON logging format is
 used:
 
-* `sidekiq.job.perform` &mdash; the duration of each Sidekiq job; `duration` contains the time in
+* `sidekiq.job.perform`: the duration of each Sidekiq job; `duration` contains the time in
   milliseconds that the job took to run.
-* `sidekiq.queue.latency` &mdash; the time between when a Sidekiq job was enqueued and when it was
+* `sidekiq.queue.latency`: the time between when a Sidekiq job was enqueued and when it was
   started; `metric_amount` contains the time in milliseconds that the job was waiting in the queue.
 
 ### v4.15 and v4.16: Sidekiq support
