@@ -525,6 +525,32 @@ class SemanticLoggerTest < Minitest::Test
           assert_equal :trace, logger.level
         end
       end
+
+      describe "=" do
+        before { @default_level = SemanticLogger.default_level }
+        after { SemanticLogger.default_level = @default_level }
+
+        it "stores a String or Ruby Logger level as its Symbol" do
+          SemanticLogger.default_level = "WARN"
+
+          assert_equal :warn, SemanticLogger.default_level
+          assert_equal :warn, logger.level
+
+          SemanticLogger.default_level = ::Logger::ERROR
+
+          assert_equal :error, SemanticLogger.default_level
+        end
+
+        it "raises ArgumentError for nil or an unknown level, leaving the default level unchanged" do
+          SemanticLogger.default_level = :warn
+
+          assert_raises(ArgumentError) { SemanticLogger.default_level = nil }
+          assert_raises(ArgumentError) { SemanticLogger.default_level = :bogus }
+          assert_equal :warn, SemanticLogger.default_level
+          assert_equal :warn, logger.level
+          assert_equal 3, SemanticLogger.default_level_index
+        end
+      end
     end
 
     describe ".silence" do
@@ -1294,6 +1320,12 @@ class SemanticLoggerTest < Minitest::Test
         assert SemanticLogger.backtrace?(:warn)
         assert SemanticLogger.backtrace?("FATAL")
         assert SemanticLogger.backtrace?(::Logger::ERROR)
+      end
+
+      it "stores a String or Ruby Logger level as its Symbol" do
+        assert_deprecated(/backtrace_level= is deprecated/) { SemanticLogger.backtrace_level = "WARN" }
+
+        assert_equal :warn, SemanticLogger.backtrace_level
       end
 
       it "is false at every level while backtraces are not captured" do
@@ -2506,6 +2538,19 @@ class SemanticLoggerTest < Minitest::Test
           semantic_logger_events { traps["USR2"].call }
           # :info rotates one step more detailed to :debug
           assert_equal :debug, SemanticLogger.default_level
+        ensure
+          SemanticLogger.default_level = original
+        end
+      end
+
+      it "rotates from a default level given as a String on the log level signal" do
+        traps    = capture_signal_handlers
+        original = SemanticLogger.default_level
+        begin
+          SemanticLogger.default_level = "warn"
+          semantic_logger_events { traps["USR2"].call }
+
+          assert_equal :info, SemanticLogger.default_level
         ensure
           SemanticLogger.default_level = original
         end
