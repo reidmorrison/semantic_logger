@@ -1,5 +1,65 @@
 module SemanticLogger
   module Test
+    # Replaces a singleton method of an object, such as a class's `logger`, with one that returns the given
+    # value, for the duration of a block, and puts back the method that was there before, even when the
+    # block raises. So the Minitest helpers need no mocking library (`Object#stub` is in the separate
+    # minitest-mock gem since Minitest 6). Not thread-safe, like `Object#stub`.
+    class SingletonMethodStub
+      # Yields the object to the block while its method `method_name` returns `value`, and returns the
+      # block's value.
+      def self.with(object, method_name, value, &)
+        new(object, method_name).with(value, &)
+      end
+
+      def initialize(object, method_name)
+        @singleton   = object.singleton_class
+        @object      = object
+        @method_name = method_name
+      end
+
+      def with(value)
+        original   = own_method
+        visibility = own_visibility if original
+        @singleton.send(:remove_method, @method_name) if original
+        begin
+          @singleton.send(:define_method, @method_name) { |*_args, **_kwargs, &_block| value }
+          yield(@object)
+        ensure
+          restore(original, visibility)
+        end
+      end
+
+      private
+
+      # The method the singleton class defines itself, not one it inherits, which needs no putting back.
+      def own_method
+        return unless @singleton.method_defined?(@method_name, false) ||
+                      @singleton.private_method_defined?(@method_name, false)
+
+        @singleton.instance_method(@method_name)
+      end
+
+      def own_visibility
+        if @singleton.private_method_defined?(@method_name, false)
+          :private
+        elsif @singleton.protected_method_defined?(@method_name, false)
+          :protected
+        else
+          :public
+        end
+      end
+
+      def restore(original, visibility)
+        if @singleton.method_defined?(@method_name, false) || @singleton.private_method_defined?(@method_name, false)
+          @singleton.send(:remove_method, @method_name)
+        end
+        return unless original
+
+        @singleton.send(:define_method, @method_name, original)
+        @singleton.send(visibility, @method_name)
+      end
+    end
+
     module Minitest
       # Returns [Array<SemanticLogger::Log>] the log events from Semantic Logger
       # captured whilst executing the supplied block.
@@ -8,16 +68,18 @@ module SemanticLogger
       #
       # Notes:
       # - All log messages are returned regardless of the global default log level.
+      # - Needs no mocking library: the logger or the processor is replaced for the duration of the block
+      #   (see SingletonMethodStub), and put back when it returns or raises.
       def semantic_logger_events(klass: nil, silence: :trace, &block)
         logger = SemanticLogger::Test::CaptureLogEvents.new
         if klass
-          klass.stub(:logger, logger, &block)
+          SingletonMethodStub.with(klass, :logger, logger, &block)
         elsif silence
           SemanticLogger.silence(silence) do
-            SemanticLogger::Logger.stub(:processor, logger, &block)
+            SingletonMethodStub.with(SemanticLogger::Logger, :processor, logger, &block)
           end
         else
-          SemanticLogger::Logger.stub(:processor, logger, &block)
+          SingletonMethodStub.with(SemanticLogger::Logger, :processor, logger, &block)
         end
         logger.events
       end
@@ -32,13 +94,14 @@ module SemanticLogger
       # Each `observe_metrics` block registered meanwhile is called once, after the supplied block, and the
       # values it reports are captured too (see CaptureLogEvents#read_observers).
       #
-      # Pass `klass:` to capture only the metric calls made through that class's logger. They then have
-      # no scope (see SemanticLogger::Test::MetricEvent), the name of the logger that made each call,
-      # which the metric calls captured without it have.
+      # Pass `klass:` to capture only the metric calls made through that class's logger. Their scope is
+      # then nil, since the capture stands in for the logger and is not told its name. Without `klass:`,
+      # each captured call has the name of the logger that made it as its scope (see
+      # SemanticLogger::Test::MetricEvent).
       def semantic_logger_metrics(klass: nil)
         logger = SemanticLogger::Test::CaptureLogEvents.new
         target = klass ? [klass, :logger] : [SemanticLogger::Logger, :processor]
-        target.first.stub(target.last, logger) do |stubbed|
+        SingletonMethodStub.with(*target, logger) do |stubbed|
           yield(stubbed)
           # Still stubbed, so that what the blocks record or log otherwise is captured too.
           logger.read_observers
@@ -53,8 +116,9 @@ module SemanticLogger
       #   assert_metric(metrics, name: "supplier.add_user", kind: :histogram, unit: "s", value: Float)
       #   assert_metric(metrics, name: "users.signup", scope: "Signup")
       #
-      # `scope:` is the name of the logger that made the call (see SemanticLogger::Test::MetricEvent),
-      # which metric calls captured with `klass:` do not have.
+      # `scope:` is the name of the logger that made the call (see SemanticLogger::Test::MetricEvent). It is
+      # nil for the metric calls captured with `klass:`, since the capture stands in for the logger and is
+      # not told its name.
       #
       # metrics: [Array<SemanticLogger::Test::MetricEvent>|SemanticLogger::Test::MetricEvent]
       #   The metric calls captured, such as by #semantic_logger_metrics, or one of them.

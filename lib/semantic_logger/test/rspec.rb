@@ -294,16 +294,18 @@ module SemanticLogger
       # Each `observe_metrics` block registered meanwhile is called once, after the supplied block, and
       # the values it reports are captured too (see CaptureLogEvents#read_observers).
       #
-      # Pass a class to capture only the metric calls made through that class's logger. They then have
-      # no scope (see SemanticLogger::Test::MetricEvent), the name of the logger that made each call,
-      # which the metric calls captured without it have.
+      # Pass a class to capture only the metric calls made through that class's logger. Their scope is
+      # then nil, since the capture stands in for the logger and is not told its name. Without a class,
+      # each captured call has the name of the logger that made it as its scope (see
+      # SemanticLogger::Test::MetricEvent).
       def capture_semantic_logger_metrics(klass = nil, &block)
         logger = SemanticLogger::Test::CaptureLogEvents.new
 
         if klass
-          allow(klass).to receive(:logger).and_return(logger)
-          block.call
-          logger.read_observers
+          stub_logger(klass, logger) do
+            block.call
+            logger.read_observers
+          end
         else
           stub_processor(logger) do
             block.call
@@ -354,8 +356,7 @@ module SemanticLogger
         logger = SemanticLogger::Test::CaptureLogEvents.new
 
         if klass
-          allow(klass).to receive(:logger).and_return(logger)
-          block.call
+          stub_logger(klass, logger, &block)
         elsif silence
           SemanticLogger.silence(silence) do
             stub_processor(logger, &block)
@@ -393,6 +394,15 @@ module SemanticLogger
       end
 
       private
+
+      # The class's logger is put back when the block returns, so that what the class logs afterwards
+      # in the example is not sent to a capture that is no longer returned.
+      def stub_logger(klass, logger)
+        allow(klass).to receive(:logger).and_return(logger)
+        yield
+      ensure
+        allow(klass).to receive(:logger).and_call_original
+      end
 
       def stub_processor(logger)
         allow(SemanticLogger::Logger).to receive(:processor).and_return(logger)
