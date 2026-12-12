@@ -21,10 +21,10 @@ up for:
 bin/rails generate rails_semantic_logger:observability
 docker compose -f compose.observability.yml up -d
 bin/rails semantic_logger:traffic
-open http://localhost:3301
 ~~~
 
-Grafana opens on the Rails dashboard. The stack is the one described in
+Then open Grafana at [http://localhost:3301](http://localhost:3301), which opens on the Rails
+dashboard. The stack is the one described in
 [Observability](observability.html), with three dashboards made for Rails beside Semantic Logger's
 own four:
 
@@ -36,8 +36,8 @@ each of its ports listens only on your own machine. To send the same logs and me
 
 ## Add the stack
 
-Run the generator in the root of the application. It needs Rails Semantic Logger 6.0 or later, and
-Docker with Compose to run the stack.
+Run the generator in the root of the application. It needs Rails Semantic Logger 6.0.0.beta1 or
+later, and Docker with Compose to run the stack.
 
 ~~~shell
 bin/rails generate rails_semantic_logger:observability
@@ -59,7 +59,9 @@ OTLP appenders to the development one. In a new application, `config/environment
 then has:
 
 ~~~ruby
+# Where the logs go. ... (the comments that the install generator writes)
 config.rails_semantic_logger.appenders do |appenders|
+  # log/<environment>.log, or config.paths["log"] when the application sets it
   appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: {color: {ap: {multiline: false}}})
   appenders.add_server(io: $stdout, formatter: :color)
   appenders.add_console(io: $stderr, formatter: :color)
@@ -79,29 +81,48 @@ The log file and the screen keep working as before: the OTLP appenders are added
 metrics are sent every 10 seconds, the interval that the dashboards are built for, with Semantic
 Logger's [own metrics](metrics.html#internal-metrics), which the Semantic Logger dashboard shows.
 
-The generator changes no other environment, and adds only what development is missing:
+It adds OTLP appenders to no other environment, and adds only what development is missing, as it
+finds it in `config/application.rb` and `config/environments/development.rb`. It does not read
+`config/initializers`: if a file there already adds an OTLP appender, remove that one or the
+generator's, or each entry is sent twice.
 
-* When development already sends its logs or its metrics over OTLP, it adds only the other one.
-* When an OTLP appender applies only some of the time, such as one added with `add_server` or inside
-  a condition, it leaves it as it is, adds nothing in its place, and says that development does not
-  always send to the stack yet, since another would send each entry twice. An OTLP appender inside a
-  condition of `config/application.rb`, such as `if Rails.env.production?`, is taken as another
-  environment's, not development's.
-* When it finds no appenders block to add them to, it says so, and shows the lines to add.
+* When development already sends its logs or its metrics over OTLP, it adds only the other one. An
+  OTLP appender sends them always when it is added with no condition: with `add` in an appenders
+  block, or with `SemanticLogger.add_appender` (or `config.semantic_logger.add_appender`) at the top
+  level of the settings, or in a `config.after_initialize do` or `config.before_initialize do` block
+  there.
+* When an OTLP appender may apply only some of the time, such as one added with `add_server` or
+  inside a condition, it leaves it as it is, adds none of its kind, and warns that development may
+  send its logs or metrics to OTLP only sometimes, since another could send each entry twice. In
+  `config/application.rb`, an appender is taken as another environment's only when its condition,
+  from `Rails.env` alone and without an `else`, plainly excludes development, such as
+  `if Rails.env.production?` or `unless Rails.env.local?`; under any other condition, such as
+  `if ENV["OTLP"]`, it may apply in development too.
+* When `config/application.rb` declares the appenders, so that development has no block of its own,
+  it adds the OTLP appenders in a block of their own in `config/environments/development.rb`, as the
+  declarations of every file add up.
+* Otherwise, when it finds no appenders block that always applies to add them to, such as when
+  development declares its appenders only inside a condition, it says so, and shows the lines to add,
+  in a block that must also list the default appenders, since a block of only these turns off the
+  default log file and screen output.
+
+It names the application, with `config.semantic_logger.application`, only when neither file names it
+already. It also warns when development already sends its metrics to OTLP but not Semantic Logger's
+own, which the Semantic Logger dashboard reads.
 
 ## Start it and look around
 
-Start the stack, then send some sample data so that the dashboards have something to show:
+Start the stack, then send some sample data so that the dashboards have something to show, and open
+Grafana at [http://localhost:3301](http://localhost:3301):
 
 ~~~shell
 docker compose -f compose.observability.yml up -d
 bin/rails semantic_logger:traffic
-open http://localhost:3301
 ~~~
 
 `semantic_logger:traffic` runs 50 requests through the application in its own process (no server is
-needed), and 5 more to a page that does not exist, then logs 50 timings of a sample metric and a
-sample error.
+needed), 5 more to a page that does not exist, and 50 timings of a sample metric between them, then
+logs a sample error.
 Send more with `bin/rails semantic_logger:traffic COUNT=200`, or start `bin/rails server` and use the
 application: everything that it logs and records in development now goes to the stack as well.
 
@@ -189,7 +210,8 @@ behind that number, in the same time range and process.
   `... rejection`, which Action Cable logs at `:debug`.
 * **A Puma process**, in the Puma row, finds the entries of that process. In cluster mode the master
   reports its workers' threads, so the link finds the master's own entries.
-* **A trace id**, on an entry of the Logs dashboard, finds every entry of its trace.
+* **A trace id**, on an entry of the Logs dashboard, finds every entry of its trace in the process
+  chosen: choose All to follow it across processes.
 
 ## Get more from the dashboards
 
@@ -202,7 +224,10 @@ that the Logs dashboard can show every entry of a request, in `config/applicatio
 config.log_tags = {request_id: :request_id}
 ~~~
 
-See [Named tags](rails.html#named-tags) for more.
+A new application's `config/environments/production.rb` sets `config.log_tags = [ :request_id ]`, a
+positional tag, which the dashboards cannot filter by, and which replaces this setting in production.
+If production sends its logs to these dashboards too (see [Production](#production)), change it to
+the same Hash, or delete it. See [Named tags](rails.html#named-tags) for more.
 
 **The trace of each log entry.** With the OpenTelemetry SDK in the application, each entry carries
 the trace of the span that was current when it was logged. Without it, set the `trace_id` named tag,
@@ -261,8 +286,9 @@ download of a preview's file is.
 **Controller events.** The Rails dashboard's Controller events row counts the exceptions that a
 `rescue_from` handled (Rails 8.1 and later), the requests that a callback halted by rendering or
 redirecting, such as a `before_action` that redirects to sign in, every redirect by the action that
-redirected, and the redirects to another host or to a path relative URL. Rails reports those only
-when they are allowed and reported rather than logged or raised, on Rails 8.1 and later:
+redirected, and the redirects to another host or to a path relative URL. Rails reports those
+redirects only on Rails 8.1 and later, and only when they are allowed and reported rather than
+logged or raised:
 
 ~~~ruby
 config.action_controller.action_on_open_redirect = :notify
@@ -318,12 +344,12 @@ sending traffic to the endpoints, as a proxy would, with the time that it receiv
 git clone https://github.com/reidmorrison/rails_semantic_logger.git
 cd rails_semantic_logger
 docker compose -f demo/compose.yml up --build -d
-open http://localhost:3301
 ~~~
 
-Its [README](https://github.com/reidmorrison/rails_semantic_logger/tree/main/demo) lists the tasks
-that send a burst of requests, a burst of errors, use up the database connections, or connect a
-burst of busy chat clients.
+Then open Grafana at [http://localhost:3301](http://localhost:3301). Its
+[README](https://github.com/reidmorrison/rails_semantic_logger/tree/main/demo) lists the tasks that
+send a burst of requests, a burst of errors, use up the database connections, or connect a burst of
+busy chat clients.
 
 ## Stop or remove it
 
@@ -332,11 +358,13 @@ docker compose -f compose.observability.yml stop        # stop it, keeping the d
 docker compose -f compose.observability.yml down -v     # remove it, and delete its data
 ~~~
 
-While the stack is stopped, the OTLP appenders cannot connect, and say so on the screen. That is
-expected: start the stack again, or comment out the two `appenders.add` lines that the generator
-added to `config/environments/development.rb`.
+While the stack is stopped, the OTLP appenders cannot connect, and say so in `log/development.log`,
+where Semantic Logger reports its own problems. That is expected: start the stack again, or comment
+out the `appenders.add` lines that the generator added to `config/environments/development.rb`.
 
-To remove it for good, delete those lines and the files in [Add the stack](#add-the-stack).
+To remove it for good, first delete the stack and its data with `down -v`, as above, then run
+`bin/rails destroy rails_semantic_logger:observability`, which deletes the files in
+[Add the stack](#add-the-stack), and delete those lines, which it leaves.
 
 ### When something does not work
 
@@ -360,4 +388,6 @@ destination.
 
 The dashboards in `observability/grafana/dashboards/` read the tables that the Collector's
 ClickHouse exporter creates, so they work against any ClickHouse that it writes to: import them into
-your own Grafana and point the data source at it.
+your own Grafana, with a ClickHouse data source whose uid is `clickhouse`, which every panel names,
+and a Collector that writes to the `otel` database, which every query reads
+(`observability/grafana/provisioning/datasources/clickhouse.yaml` is an example).
