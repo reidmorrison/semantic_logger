@@ -17,7 +17,7 @@ end
 # * trace is not supported by Graylog, so trace level logging will appear as debug in Graylog.
 #
 # In the Graylog Web UI search screen, it is recommended to include the following fields:
-#  `duration`, `level`, `message`, `metric`, `name`, `tags
+#  `duration`, `level`, `message`, `metric`, `name`, `tags`
 module SemanticLogger
   module Appender
     class Graylog < SemanticLogger::Subscriber
@@ -70,6 +70,10 @@ module SemanticLogger
       #   gelf_options: [Hash]
       #     Custom gelf options. See Graylog documentation.
       #
+      #   level_map: [Hash | SemanticLogger::Appender::Graylog::LevelMap]
+      #     The GELF level for each Semantic Logger level, for those that differ from the defaults.
+      #     Example: {warn: GELF::INFO}
+      #
       #   level: [:trace | :debug | :info | :warn | :error | :fatal]
       #     Override the log level for this appender.
       #     Default: none (:trace), so it writes every entry that a logger emits; each logger
@@ -102,7 +106,7 @@ module SemanticLogger
         @url          = url
         @max_size     = max_size
         @gelf_options = gelf_options
-        @level_map    = level_map.is_a?(LevelMap) ? level_map : LevelMap.new(level_map)
+        @level_map    = level_map.is_a?(LevelMap) ? level_map : LevelMap.new(**level_map)
 
         super(**args, &)
         begin

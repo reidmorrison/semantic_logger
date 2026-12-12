@@ -22,6 +22,15 @@ module Appender
         refute_includes hash.to_json, "hunter2"
       end
 
+      it "takes level_map: as a Hash of the levels that differ from the defaults" do
+        appender = SemanticLogger::Appender::Graylog.new(level_map: {warn: GELF::INFO})
+        hash     = nil
+        appender.notifier.stub(:notify!, ->(h) { hash = h }) { appender.warn("Disk almost full") }
+
+        assert_equal GELF::INFO, hash[:level]
+        assert_equal GELF::ERROR, appender.level_map[:error]
+      end
+
       it "sends a placeholder short_message for a message that is empty once cleansed" do
         hash = nil
         appender.notifier.stub(:notify!, ->(h) { hash = h }) do
