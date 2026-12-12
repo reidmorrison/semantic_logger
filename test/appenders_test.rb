@@ -198,6 +198,64 @@ class AppendersTest < Minitest::Test
       # end
     end
 
+    describe "#writer" do
+      it "writes to the appenders as they are after each change" do
+        first  = InMemoryAppender.new
+        second = InMemoryAppender.new
+        appenders << first
+        appenders.push(second)
+
+        assert_equal [first, second], appenders.writer.members
+        assert_predicate appenders.writer.members, :frozen?
+
+        appenders.reverse!
+
+        assert_equal [second, first], appenders.writer.members
+
+        appenders.delete(second)
+
+        assert_equal [first], appenders.writer.members
+      end
+
+      # On JRuby every method of the list holds its monitor, so a write that went through the list
+      # held it while it waited on an appender, and a worker thread asking #holding_up? waited for it.
+      it "never goes through the list to write or answer" do
+        appender = InMemoryAppender.new
+        appenders << appender
+        appenders.define_singleton_method(:each) { |*| raise "the list was gone through" }
+        appenders.define_singleton_method(:any?) { |*| raise "the list was gone through" }
+        log = SemanticLogger::Log.new("Test", :info)
+        log.message = "hello"
+
+        appenders.writer.log(log)
+        appenders.writer.flush
+        appenders.writer.process_exiting = false
+
+        refute_predicate appenders.writer, :holding_up?
+        refute_predicate appenders.writer, :worker_thread?
+        assert_equal "hello", appender.message.message
+      end
+
+      it "is the writer of the copy, not of the original, for a copy" do
+        appender = InMemoryAppender.new
+        appenders << appender
+        copy = appenders.dup
+        copy.clear
+
+        assert_equal [appender], appenders.writer.members
+        assert_empty copy.writer.members
+        refute_same appenders.writer, copy.writer
+      end
+
+      it "is what the processor's worker thread writes through" do
+        processor = SemanticLogger::Processor.new
+
+        assert_same processor.appenders.writer, processor.appender
+      ensure
+        processor&.close
+      end
+    end
+
     describe "#close" do
       it "returns true once every appender was asked to close, when the internal logger writes no traces" do
         capture_logger.level = :warn

@@ -226,19 +226,22 @@ module SemanticLogger
           assert_same true, processor.close
         end
 
-        it "delegate to the appenders" do
-          mock = Minitest::Mock.new
-          mock.expect(:current_captures, nil)
-          mock.expect(:flush, nil)
-          mock.expect(:close, nil)
-          mock.expect(:reopen, nil)
+        it "delegate to the writer of the appenders" do
+          writer = Minitest::Mock.new
+          writer.expect(:flush, nil)
+          writer.expect(:close, nil)
+          writer.expect(:reopen, nil)
+          appenders = Minitest::Mock.new
+          appenders.expect(:writer, writer)
+          appenders.expect(:current_captures, nil)
 
-          sync = SemanticLogger::SyncProcessor.new(mock)
+          sync = SemanticLogger::SyncProcessor.new(appenders)
           sync.flush
           sync.close
           sync.reopen
 
-          mock.verify
+          writer.verify
+          appenders.verify
         end
       end
 
@@ -608,7 +611,7 @@ module SemanticLogger
           appenders = SemanticLogger::Appenders.new(internal)
           sync      = SemanticLogger::SyncProcessor.new(appenders)
 
-          closed = appenders.stub(:close, -> { raise SystemStackError, "stack level too deep" }) { sync.close }
+          closed = appenders.writer.stub(:close, -> { raise SystemStackError, "stack level too deep" }) { sync.close }
 
           assert_nil closed
           assert_kind_of SystemStackError, internal.events.last.exception

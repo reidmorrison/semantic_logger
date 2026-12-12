@@ -31,7 +31,7 @@ module SemanticLogger
 
       # Reopen the appender, if asked to since it was last reopened. Called by the worker thread,
       # between writes. A reopen that fails is reported rather than raised, whatever the exception,
-      # as Appenders#reopen reports it, so that one that is not a StandardError, such as a LoadError
+      # as Appenders::Writer#reopen reports it, so that one that is not a StandardError, such as a LoadError
       # or NotImplementedError, does not stop the worker thread for good: the appender keeps what it
       # had, and writing to it then fails, or not, as it would have.
       #

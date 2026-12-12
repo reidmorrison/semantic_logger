@@ -32,15 +32,15 @@ module SemanticLogger
     end
 
     # Gives the snapshot of metrics to the metric appenders on the calling thread (see
-    # Appenders#log_metrics), or, in a signal trap, as for #log, just after, on another thread.
+    # Appenders::Writer#log_metrics), or, in a signal trap, as for #log, just after, on another thread.
     def log_metrics(snapshot)
-      logged = exclusively { @appenders.log_metrics(snapshot) }
+      logged = exclusively { @writer.log_metrics(snapshot) }
       return logged unless logged.equal?(TRAPPED)
 
-      defer { @appenders.log_metrics(snapshot) }
+      defer { @writer.log_metrics(snapshot) }
       true
     rescue SystemStackError => e
-      @appenders.logger.error("Failed to write metrics: the stack overflowed", e)
+      @writer.logger.error("Failed to write metrics: the stack overflowed", e)
       false
     end
 
@@ -53,7 +53,7 @@ module SemanticLogger
 
     # Logs an entry whose source captures already ran on the thread that logged it, such as one
     # logged in a Ractor other than the main one (see RactorReceiver), on the calling thread, which
-    # belongs to the application, so a stack overflow while writing (see Appenders#log) is reported
+    # belongs to the application, so a stack overflow while writing (see Appenders::Writer#log) is reported
     # rather than raised from the log call.
     #
     # In a signal trap, the entry is written just after, by another thread, before any entry logged
@@ -65,14 +65,16 @@ module SemanticLogger
       defer { write(log) }
       true
     rescue SystemStackError => e
-      @appenders.logger.error("Failed to log a message: the stack overflowed", e)
+      @writer.logger.error("Failed to log a message: the stack overflowed", e)
       false
     end
 
     # Log the entries, in order, without waiting for another thread to leave this processor, for an
     # appender that logs as it writes, or as it is flushed, such as Metric::Summary. On the thread
     # inside this processor, such as one writing to or flushing that appender, it logs them at once, as
-    # #log does, since the monitor lets it in again. Any other thread, such as the worker thread of that
+    # #log_captured does, since the monitor lets it in again. Neither way runs the source captures on
+    # them, as the asynchronous Processor runs none (see QueueProcessor#log_aside): the calling thread
+    # did not log them. Any other thread, such as the worker thread of that
     # appender added with async: true, does not wait for the monitor, whose holder may be waiting for
     # that thread, to flush it: the entries are left with the pending calls, which are written in order
     # by whoever next enters the monitor, by a flush under way (see #flush), or by the thread holding it
@@ -127,11 +129,11 @@ module SemanticLogger
     # Close the appenders, as for #flush in a signal trap.
     #
     # A stack overflow while closing is reported rather than raised, as by #log, since the calling
-    # thread belongs to the application, even when Appenders#close raises it, for the asynchronous
+    # thread belongs to the application, even when Appenders::Writer#close raises it, for the asynchronous
     # Processor to move to a new thread.
     def close
       synchronize do
-        @appenders.close
+        @writer.close
       rescue SystemStackError => e
         logger.error("Failed to close the appenders: the stack overflowed", e)
         nil
@@ -146,7 +148,7 @@ module SemanticLogger
     # The appenders are reopened on the calling thread (see #reopen), so none is ever waiting to be
     # reopened when it is removed.
     def remove(appender)
-      removed = exclusively { @appenders.flush if @appenders.delete(appender) }
+      removed = exclusively { @writer.flush if @appenders.delete(appender) }
       return outside_trap { remove(appender) } if removed.equal?(TRAPPED)
 
       appender.close
@@ -162,7 +164,7 @@ module SemanticLogger
     # Reopen the appenders on the calling thread, or, in a signal trap, as for #flush, so that an
     # appender that connects or locks a Mutex as it reopens can do so.
     def reopen(*args)
-      synchronize { @appenders.reopen(*args) }
+      synchronize { @writer.reopen(*args) }
     end
 
     # Returns [Integer] the number of entries logged in a signal trap that are still to be written
@@ -201,12 +203,14 @@ module SemanticLogger
     # Returns the internal logger of the appenders, for reporting a problem while logging, such as
     # an exception raised by an on_log subscriber. The same logger as the asynchronous Processor's.
     def logger
-      @appenders.logger
+      @writer.logger
     end
 
     def initialize(appenders = nil)
       @monitor         = Monitor.new
       @appenders       = appenders || Appenders.new(source: self.class)
+      # Writes to the appenders without holding the list, which JRuby synchronizes (see Appenders::Writer).
+      @writer          = @appenders.writer
       @captures        = @appenders.current_captures
       @processed_count = 0
       @aside_count     = 0
@@ -334,7 +338,7 @@ module SemanticLogger
 
     def write(log)
       @processed_count += 1
-      @appenders.log(log)
+      @writer.log(log)
     end
 
     # Flush the appenders, then, while log entries were logged aside as they were flushed, or left
@@ -342,13 +346,13 @@ module SemanticLogger
     # up to QueueProcessor::Aside::FLUSHES times. Called inside the monitor.
     def flush_appenders
       aside   = @aside_count
-      flushed = @appenders.flush
+      flushed = @writer.flush
       QueueProcessor::Aside::FLUSHES.times do
         run_pending
         break if @aside_count == aside
 
         aside   = @aside_count
-        flushed = @appenders.flush
+        flushed = @writer.flush
       end
       flushed
     end

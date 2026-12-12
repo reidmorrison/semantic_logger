@@ -111,7 +111,7 @@ module SemanticLogger
       # between writes, without waiting for it (see QueueProcessor#hand_over), so that a slow
       # destination holds up nobody else. What the appender raises is reported, whatever its class,
       # not raised on the worker thread, since it is no failure to write a log message: it backs off
-      # for none. Except a stack overflow, which is raised, as Appenders#log_metrics raises it, for
+      # for none. Except a stack overflow, which is raised, as Appenders::Writer#log_metrics raises it, for
       # the worker thread to hand over to a new one.
       #
       # When no worker thread runs, each snapshot handed over is given to the appender on a thread of

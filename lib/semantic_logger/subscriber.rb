@@ -127,7 +127,7 @@ module SemanticLogger
     end
 
     # Returns [Numeric|nil] the seconds between the snapshots of metrics that this appender writes, for
-    # a metric appender (see Metric::Snapshots), which is given them (see Appenders#log_metrics).
+    # a metric appender (see Metric::Snapshots), which is given them (see Appenders::Writer#log_metrics).
     # Nil for any other appender, which is never given one.
     def metrics_interval
       nil
@@ -324,7 +324,7 @@ module SemanticLogger
     # otherwise stop an asynchronous appender's thread, since that rescues only a StandardError.
     #
     # A SystemStackError is raised as it is, so that rescuing StandardError does not swallow it:
-    # the thread that overflowed must not keep writing (see Appenders#log).
+    # the thread that overflowed must not keep writing (see Appenders::Writer#log).
     #
     # The block, when given, turns the formatter's output into what the appender sends, such as
     # its JSON. An error doing so is also caused by the content of the message.
