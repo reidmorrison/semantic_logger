@@ -545,7 +545,7 @@ config.rails_semantic_logger.slow_query_duration = 500
 ~~~
 
 ~~~
-2026-11-28 10:14:03.118245 W [8462:puma srv tp 001 order.rb:42 Order.recent] (612.4ms) ActiveRecord::Base -- Order Load -- {sql: "SELECT ...", binds: {status: "open"}, allocations: 1842}
+2026-11-28 10:14:03.118245 W [8462:puma srv tp 001 order.rb:42 Order.recent] (612.4ms) ActiveRecord::Base -- Order Load -- {sql: "SELECT ...", binds: {status: "open"}}
 ~~~
 
 To log them at another level, `:info`, `:error`, or `:fatal`:
@@ -774,7 +774,7 @@ By default Action Controller and Active Record messages are converted to structu
 
 ~~~
 Rack -- Started -- {method: "GET", path: "/users", ip: "127.0.0.1"}
-UsersController -- Completed #index -- {controller: "UsersController", action: "index", format: "HTML", method: "GET", path: "/users", status: 200, view_runtime: 3.4, db_runtime: 0.15, queries_count: 1, cached_queries_count: 0, allocations: 2942, cpu_time: 4.07, idle_time: 0.07, gc_time: 0.0, status_message: "OK"}
+UsersController -- Completed #index -- {controller: "UsersController", action: "index", format: "HTML", method: "GET", path: "/users", status: 200, view_runtime: 3.4, db_runtime: 0.15, queries_count: 1, cached_queries_count: 0, cpu_time: 4.07, idle_time: 0.07, gc_time: 0.0, status_message: "OK"}
 ~~~
 
 To keep Rails' original text messages (with Semantic Logger formatting) instead:

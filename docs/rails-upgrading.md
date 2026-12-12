@@ -153,6 +153,13 @@ that includes `SemanticLogger::Metric::Snapshots` does.
 * Development records the call site of every entry whatever `call_site_level` was before the
   application's configuration is read. Set it in `config/application.rb`,
   `config/environments/development.rb`, or an initializer.
+* No entry logs `allocations` any more: Action Controller's `Completed`, Action View's `Rendered`
+  and each Active Record query no longer have it. The count was the whole process's, so under Puma
+  or a job worker it included what the other threads allocated, which is why Rails took it out of its
+  own log in 7.2 ([rails/rails#51770](https://github.com/rails/rails/pull/51770)). Read `gc_time`
+  instead, the milliseconds spent in garbage collection, which these entries keep, and which Active
+  Job's `Performed`, `Error performing` and step entries, Action Cable's `Performed`, Action Mailer's
+  `processed outbound mail`, and the Sidekiq and Delayed Job `Completed #perform` entries now log too.
 
 ### `add_server` and `add_console` give only a stream or a file the color formatter
 
