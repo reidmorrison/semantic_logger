@@ -544,9 +544,12 @@ Each `:json` entry now starts with `timestamp`, `level`, `level_index`, `message
 by `host`, `application`, `environment`, and the other fields. In v5 it started with `host`,
 `application`, and `environment`, and `message` came after the thread, file, tags, and named tags. So
 a line whose end is cut off, as a container runtime can cut a long line, still holds what happened,
-and a person reads it first. The fields and their values have not changed, and neither has their
-order in what a JSON parser returns. Only a check that matches the text of the line, such as a
-regular expression or a test that compares it with saved output, needs updating. See
+and a person reads it first. The fields and their values have not changed, only their order. Update
+anything that depends on that order, such as a regular expression that matches the line, a test that
+compares it with saved output, or code that goes through the keys of the parsed object in order.
+
+The order comes from `SemanticLogger::Formatters::Raw`, so the Hash of `Log#to_h`, the other formatters
+built on `Raw`, and the documents that the `:mongodb` appender stores have the same new order. See
 [JSON](appenders.html#json).
 
 #### No backtrace is captured for every entry, and `backtrace_level` is deprecated
