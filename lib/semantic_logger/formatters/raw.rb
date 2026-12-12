@@ -122,24 +122,28 @@ module SemanticLogger
       end
 
       # Returns log messages in Hash format
+      #
+      # The time, level, message, and name come first, so that they lead each line written from the
+      # Hash, such as by Json: a reader still finds them when the end of a long line is cut off, as
+      # a container runtime can cut it, and they are the first fields a person reads.
       def call(log, logger)
         self.hash   = {}
         self.log    = log
         self.logger = logger
 
+        time
+        level
+        message
+        name
         host
         application
         environment
-        time
-        level
         pid
         thread_name
         file_name_and_line
         duration
         tags
         named_tags
-        name
-        message
         payload
         exception
         metric

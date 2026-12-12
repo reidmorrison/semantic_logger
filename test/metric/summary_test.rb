@@ -290,13 +290,15 @@ module Metric
             it "writes the last partial interval with #{library}, async: #{async}" do
               output = run_ruby(library, script(async: async))
 
-              assert_includes output, '"message":"users.signup","payload":{"sum":4}'
+              assert_includes output, '"message":"users.signup"'
+              assert_includes output, '"payload":{"sum":4}'
             end
 
             it "writes the last partial interval once closed, with #{library}, async: #{async}" do
               output = run_ruby(library, script(async: async, ending: "SemanticLogger.close"))
 
-              assert_includes output, '"message":"users.signup","payload":{"sum":4}'
+              assert_includes output, '"message":"users.signup"'
+              assert_includes output, '"payload":{"sum":4}'
             end
           end
 
@@ -306,7 +308,8 @@ module Metric
               script(async: true).sub("add_appender(metric: :summary)", "add_appender(metric: :summary, async: true)")
             )
 
-            assert_includes output, '"message":"users.signup","payload":{"sum":4}'
+            assert_includes output, '"message":"users.signup"'
+            assert_includes output, '"payload":{"sum":4}'
           end
         end
       end

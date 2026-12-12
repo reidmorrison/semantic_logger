@@ -240,27 +240,23 @@ The file, IO, and HTTP appenders can emit machine-readable output by choosing a 
 ~~~json
 {
   "timestamp": "ISO-8601",
+  "level": "trace|debug|info|warn|error|fatal",
+  "level_index": "0|1|2|3|4|5",
+  "message": "The message text without any colorization",
+  "name": "Name of the class that generated the log message. Including namespace, if any.",
 
+  "host": "Host name",
   "application": "Application name",
   "environment": "Custom Environment name",
-  "host": "Host name",
   "pid": "Process Id",
   "thread": "Thread name or id",
   "file": "filename",
   "line": "line number",
   "method": "Method that logged it, such as Order#submit",
 
-  "level": "trace|debug|info|warn|error|fatal",
-  "level_index": "0|1|2|3|4|5",
-  "message": "The message text without any colorization",
-  "name": "Name of the class that generated the log message. Including namespace, if any.",
-  "tags": ["tag_name 1", "tag_name 2"],
-  "duration": "Human readable duration",
   "duration_ms": "Duration in milliseconds",
-  "metric": "Name of the metric",
-  "metric_amount": "Size of the metric, usually 1",
-  "dimensions": {"region": "The metric's dimensions, when it has any"},
-
+  "duration": "Human readable duration",
+  "tags": ["tag_name 1", "tag_name 2"],
   "named_tags": {
     "tag1": "any named tags will be inside this named_tags tag",
     "tag2": "any named tags will be inside this named_tags tag"
@@ -281,6 +277,10 @@ The file, IO, and HTTP appenders can emit machine-readable output by choosing a 
       "stack_trace": ["line 1", "line 2"]
     }
   },
+
+  "metric": "Name of the metric",
+  "metric_amount": "Size of the metric, usually 1",
+  "dimensions": {"region": "The metric's dimensions, when it has any"},
 
   "trace_id": "32 hex digits of the trace the entry was logged in",
   "span_id": "16 hex digits of its span",

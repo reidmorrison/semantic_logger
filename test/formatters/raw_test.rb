@@ -42,6 +42,17 @@ module SemanticLogger
           formatter
         end
 
+        describe "call" do
+          it "puts the time, level, message, and name first, then the fields that are the same for many entries" do
+            log.message = "Hello World"
+            log.payload = {first: 1}
+            hash        = SemanticLogger::Formatters::Raw.new.call(log, appender)
+
+            assert_equal %i[time level level_index message name host application environment pid], hash.keys.first(9)
+            assert_equal :payload, hash.keys.last
+          end
+        end
+
         describe "host, application, environment" do
           it "logs them from the appender" do
             assert_equal "test_host", formatter.hash[:host]

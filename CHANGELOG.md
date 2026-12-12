@@ -235,6 +235,11 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Changed
 
+- The `:json` formatter, and the formatters built on `Raw`, write `timestamp`, `level`, `level_index`,
+  `message`, and `name` first, then `host`, `application`, and `environment`, so that a line whose end
+  is cut off, as a container runtime can cut a long line, still holds them. Only the order of the
+  fields changed. From pull request #322 by Francesco Belladonna. See
+  [`:json` writes the time, level, message, and name first](https://logger.reidmorrison.com/upgrading.html#json-writes-the-time-level-message-and-name-first).
 - The `:rabbitmq` appender declares its queue as durable, since RabbitMQ 4.3 and later refuse by
   default the queue that is not durable that it declared before, so that no entry was written. On
   RabbitMQ 4.2 and earlier, a queue that v5 declared must be deleted first, or kept with
