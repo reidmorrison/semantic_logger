@@ -83,7 +83,7 @@ module SemanticLogger
     def log_aside(logs)
       if @monitor.mon_owned?
         @aside_count += 1
-        logs.each { |log| log(log) }
+        logs.each { |log| log_captured(log) }
       else
         defer do
           @aside_count += 1

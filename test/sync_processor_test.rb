@@ -163,6 +163,21 @@ module SemanticLogger
           assert_includes appender.events, aside
         end
 
+        it "runs no source captures on the entries, which the thread inside it did not log" do
+          sync     = processor
+          captured = []
+          capture  = ->(log) { captured << log.message }
+          appender.define_singleton_method(:source_captures) { [capture] }
+          SemanticLogger::SourceCaptures.changed
+          logged = [aside]
+          appender.define_singleton_method(:flush) { sync.log_aside(logged.shift(1)) }
+          sync.log(SemanticLogger::Log.new("Test", :info).tap { |log| log.message = "logged" })
+          sync.flush
+
+          assert_equal %w[logged], captured
+          assert_equal %w[logged aside], appender.events.map(&:message)
+        end
+
         it "does not wait on another thread for the thread inside it, which writes the entries as it flushes" do
           sync    = processor
           logged  = [aside]
