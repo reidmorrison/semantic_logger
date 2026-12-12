@@ -54,7 +54,7 @@ config.rails_semantic_logger.metrics = false
 
 | Metric | Kind | What it measures | Dimensions |
 |--------|------|------------------|------------|
-| `http.server.request.duration` | histogram | Each request, from the first middleware until its body is closed | `http.request.method`, `url.scheme`, `http.route` (`/articles/:id`), `http.response.status_code`, `error.type` |
+| `http.server.request.duration` | histogram | Each request, from the first middleware until its body is closed. Not a request whose connection the application took over (a full hijack, such as a WebSocket or a message_bus long poll), whatever status it returned | `http.request.method`, `url.scheme`, `http.route` (`/articles/:id`), `http.response.status_code`, `error.type` |
 | `rack.request.queue.duration` | histogram | How long each request waited between the proxy and the application; see [Request queue time](#request-queue-time) | |
 | `rails.action_controller.process_action.duration` | histogram | The controller action, without the middleware | `code.function.name` (`ArticlesController#show`), `http.response.status_code`, `error.type` |
 | `rails.action_controller.redirects` | counter | Redirects by a controller's `redirect_to`; a redirect declared in the routes is a request in `http.server.request.duration`, with its `http.route` and `http.response.status_code` | `code.function.name`, `http.response.status_code` |
@@ -75,7 +75,7 @@ config.rails_semantic_logger.metrics = false
 | `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `rails.active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `rails.active_job.job.class` |
 | `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job`, `sidekiq` or `delayed_job`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `rails.active_job.job.class`, `sidekiq.job.class` or `delayed_job.job.class`, by the system, `error.type` |
 | `rails.active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class` |
-| `rails.active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries, given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class`, and for the first three `error.type` |
+| `rails.active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries of a job that raised (not a continuation that Active Job enqueues again after an interruption), given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class`, and for the first three `error.type` |
 | `rails.active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class`, `rails.active_job.step.name`, `rails.active_job.step.interrupted`, `error.type` |
 | `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
 | `rails.action_cable.perform_action.duration` | histogram | Each action that a channel performed for a client | `code.function.name` (`ChatChannel#speak`), `error.type` |
@@ -86,7 +86,7 @@ config.rails_semantic_logger.metrics = false
 | `rails.action_cable.worker_pool.thread.count` | up-down counter | The threads of the worker pool. Only while the server has connections | `rails.action_cable.worker_pool.thread.state` (`busy` or `idle`) |
 | `rails.action_cable.worker_pool.thread.limit` | up-down counter | The most threads the worker pool starts, `config.action_cable.worker_pool_size`. Only while the server has connections | |
 | `puma.thread_pool.thread.count` | up-down counter | The threads that Puma started; only with Puma's plugin, see [Puma](#puma) | `puma.thread_pool.thread.state` (`busy` or `idle`), and in cluster mode `puma.worker.index` |
-| `puma.thread_pool.thread.limit` | up-down counter | Puma's `max_threads` | in cluster mode `puma.worker.index` |
+| `puma.thread_pool.thread.limit` | up-down counter | Puma's `max_threads`, which Puma 8's threads for io-bound requests (`max_io_threads`) can exceed | in cluster mode `puma.worker.index` |
 | `puma.thread_pool.pending_requests` | up-down counter | The requests that Puma has read and that wait for a thread, its `backlog` | in cluster mode `puma.worker.index` |
 | `rails.active_storage.operation.duration` | histogram | Each operation of an Active Storage service, such as an upload or a download. Not previews, analysis or variant transformations. A `streaming_download`'s duration and `error.type` include the block that the caller gives each chunk to | `rails.active_storage.operation.name` (`upload`, `download`, `streaming_download`, `download_chunk`, `delete`, `delete_prefixed`, `exist`, `url`, `update_metadata`, `mirror`), `rails.active_storage.service` (the kind of service, such as `Disk`, `S3`, `GCS`, `Mirror`, or `AzureStorage` on Rails 7.2; a custom service adds its own), `error.type` |
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
@@ -114,6 +114,12 @@ for a request without one, the status code of a 5xx response. These are its othe
 - `enqueue_error`, when Solid Queue could not enqueue a recurring task.
 - `_OTHER`, when the exception's class has no name.
 
+`http.request.method` is the request's method when OpenTelemetry knows it (CONNECT, DELETE, GET, HEAD,
+OPTIONS, PATCH, POST, PUT, QUERY and TRACE), else `_OTHER`. To record others by name, such as WebDAV's
+PROPFIND, set `OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS` to a comma-separated, case-sensitive list of
+methods, which replaces that list rather than adds to it, such as
+`GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS,PROPFIND`. It is read once, as the application starts.
+
 Every dimension has a small, fixed set of values, so no id, path, or
 SQL text becomes a series, as long as the application's own names keep to that too (see
 [Query summaries](#query-summaries)).
@@ -137,11 +143,11 @@ http-request set-header X-Request-Start t=%[date(0,ms)]
 http-request del-header X-Queue-Start
 ~~~
 
-The time is the seconds, milliseconds, or microseconds since the epoch, with or without `t=` before
-it. Without a header nothing is recorded, nor for a time that is invalid, in the future, or over an
-hour old. If the proxy's clock is ahead of the application's, the shortest waits look like times in the
-future and are left out, so keep the clocks synchronized. The time that Puma waited for a slow client
-to send the request body is left out of the wait.
+The time is the seconds, milliseconds, microseconds, or nanoseconds since the epoch, with or without
+`t=` before it. Without a header nothing is recorded, nor for a time that is invalid, more than a minute
+in the future, or over an hour old. A time up to a minute in the future, as when the proxy's clock is a
+little ahead of the application's, is recorded as no wait, so keep the clocks synchronized. The time
+that Puma waited for a slow client to send the request body is left out of the wait.
 
 Have the proxy set or remove both headers, as above: a client can send them too, and would otherwise
 choose the wait that is recorded.
@@ -190,7 +196,8 @@ initialized records none.
 ## Connection pools
 
 Each process reports its own pools each time the metrics are collected, without checking out a
-connection. `db.client.connection.pool.name` is the name of the database configuration in
+connection (reading them builds the pool of each database configuration that the process has yet to
+use, without connecting). `db.client.connection.pool.name` is the name of the database configuration in
 `config/database.yml`, and pools of the same name are added together.
 
 Alert when `db.client.connection.pending_requests` stays above zero, or when the `used` connections
@@ -256,7 +263,8 @@ Once Puma has booted, it reports, each time the metrics are collected:
 
 - `puma.thread_pool.thread.count`, the threads that Puma has started, by
   `puma.thread_pool.thread.state`: `busy` while one handles a request, else `idle`.
-- `puma.thread_pool.thread.limit`, Puma's `max_threads`.
+- `puma.thread_pool.thread.limit`, Puma's `max_threads`. Puma 8's threads for io-bound requests
+  (`max_io_threads`) can take the busy threads past it.
 - `puma.thread_pool.pending_requests`, the requests that Puma has read and that wait for a thread,
   its `backlog`. Requests that keep waiting mean every thread is busy: add threads or processes.
   `rack.request.queue.duration` shows how long they waited.

@@ -283,8 +283,8 @@ such as Solid Queue during a deploy, or before a step that is `isolated: true`, 
 new execution.
 
 **Puma.** The Rails dashboard's Puma row shows Puma's threads, busy and idle, against its
-`max_threads`, the share of its threads that each process, or each worker in cluster mode, had busy,
-and the requests that Puma had read and that wait for a thread. It stays empty until Puma's plugin is
+`max_threads`, the share of its `max_threads` that each process, or each worker in cluster mode, had
+busy (which Puma 8's threads for io-bound requests, `max_io_threads`, can take past 100%), and the requests that Puma had read and that wait for a thread. It stays empty until Puma's plugin is
 enabled, in `config/puma.rb`:
 
 ~~~ruby
