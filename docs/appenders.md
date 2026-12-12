@@ -401,7 +401,7 @@ Semantic Logger fields map to ECS as follows:
 | `host` | `host.hostname` |
 | `application` | `service.name` |
 | `environment` | `service.environment` |
-| `exception` | `error.type` / `error.message` / `error.stack_trace` |
+| `exception` | `error.type` / `error.message` / `error.stack_trace`, followed by each cause; with `log_exception_details`, `error.message` is followed by the exception's details |
 | `duration` | `event.duration` (nanoseconds) |
 | `tags` | `tags` |
 | `named_tags` | `labels.*` |
@@ -490,9 +490,11 @@ Notes:
 * Rotating the file is left to the file appender, with `reopen_period:`, `reopen_size:`, or an external
   tool followed by `SemanticLogger.reopen`.
 * Each line holds at most `max_bytes:`, 1 MiB by default, the most that the receiver reads of one line
-  unless its `max_log_size` is raised. A longer line is cut until it fits: first the exception's stack
-  trace, then the body, each ending with `...[truncated]`, then the attributes, the largest first,
-  counted in the record's `droppedAttributesCount`.
+  unless its `max_log_size` is raised. A longer line is cut until it fits, the largest part of its
+  record first: the text of the body or of an attribute, such as the exception's stack trace or a
+  large payload value, is cut, ending with `...[truncated]`, and an attribute that is not text, or
+  whose text is too short to cut, is dropped, counted in the record's `droppedAttributesCount`. A line
+  that still does not fit, such as when `max_bytes:` is smaller than the resource, is written as it is.
 * The resource takes `application:`, `host:`, `environment:`, and `resource_attributes:` given to the
   formatter over `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, which win over the appender's own
   application, host, and environment. Each line holds the `process.pid` and the

@@ -324,7 +324,9 @@ configured appenders or their formats.
 logger = SemanticLogger::Test::CaptureLogEvents.new
 ~~~
 
-The examples below stub with Minitest's `stub`. Other frameworks use their own stubbing, for example
+The examples below stub with Minitest's `stub`, which Minitest 6 and later only define with the
+`minitest-mock` gem: add it to your Gemfile and `require "minitest/mock"`. (The
+`SemanticLogger::Test::Minitest` helpers do not need it.) Other frameworks use their own stubbing, for example
 RSpec's `allow(SemanticLogger::Logger).to receive(:processor).and_return(logger)`.
 
 Stub it onto a single class to capture just that class's logging:
