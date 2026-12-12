@@ -1585,8 +1585,10 @@ module Metric
             assert_equal({ca_file: "/etc/ssl/given.pem", key: key}, options.slice(:ca_file, :cert, :key))
             assert_equal({cert_store: :given},
                          new_appender(ssl: {cert_store: :given, cert: nil}).ssl_options.slice(:ca_file, :cert_store))
-            refute new_appender(url: "http://localhost:4318", ssl: nil).ssl_options
-            refute new_appender(url: "http://localhost:4318", ssl: false).ssl_options
+            assert_empty new_appender(url: "http://localhost:4318", ssl: nil).ssl_options
+            assert_empty new_appender(url: "http://localhost:4318", ssl: false).ssl_options
+            assert_equal({use_ssl: true, verify_mode: OpenSSL::SSL::VERIFY_PEER},
+                         new_appender(url: "https://localhost:4318", ssl: nil).ssl_options)
             assert_empty new_appender(url: "http://localhost:4318").ssl_options
           end
 
