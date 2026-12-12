@@ -255,6 +255,13 @@ module Appender
           assert_equal OpenSSL::SSL::VERIFY_NONE, appender.http.verify_mode
         end
 
+        it "takes nil as no options, using TLS with peer verification for an https url" do
+          appender = appender_with(nil)
+
+          assert_predicate appender.http, :use_ssl?
+          assert_equal OpenSSL::SSL::VERIFY_PEER, appender.http.verify_mode
+        end
+
         it "does not use TLS for an http url given a Hash that another appender uses for an https url" do
           ssl = {ca_file: "ca.pem"}
           appender_with(ssl)

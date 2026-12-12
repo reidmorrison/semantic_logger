@@ -9,7 +9,7 @@ require "json"
 # Example
 #   SemanticLogger.add_appender(
 #     appender: :splunk_http,
-#     url:      'http://localhost:8080',
+#     url:      'http://localhost:8088/services/collector/event',
 #     token:    '70CA900C-3D7E-42A4-9C79-7975D1C422A8'
 #   )
 #
@@ -80,8 +80,9 @@ module SemanticLogger
       #
       #   ssl: [Hash]
       #     Specific SSL options: For more details see NET::HTTP.start
-      #       ca_file, ca_path, cert, cert_store, ciphers, key, open_timeout, read_timeout, ssl_timeout,
-      #       ssl_version, use_ssl, verify_callback, verify_depth and verify_mode.
+      #       ca_file, ca_path, cert, cert_store, ciphers, key, ssl_timeout,
+      #       ssl_version, verify_callback, verify_depth and verify_mode.
+      #     Set the timeouts with open_timeout:, read_timeout: and continue_timeout: instead (see Appender::Http).
       #
       #   level: [:trace | :debug | :info | :warn | :error | :fatal]
       #     Override the log level for this appender.

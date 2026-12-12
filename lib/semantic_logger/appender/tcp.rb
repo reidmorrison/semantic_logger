@@ -153,7 +153,7 @@ module SemanticLogger
 
       private
 
-      # Returns [SemanticLogger::Formatters::Default] formatter default for this Appender
+      # Returns [SemanticLogger::Formatters::Json] formatter default for this Appender
       def default_formatter
         SemanticLogger::Formatters::Json.new
       end

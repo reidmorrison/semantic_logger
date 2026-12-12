@@ -204,15 +204,13 @@ module SemanticLogger
       #       ca_file, ca_path, cert, cert_store, ciphers, key, ssl_timeout,
       #       ssl_version, verify_callback, verify_depth and verify_mode.
       #
-      #   proxy_url: [String]
-      #     URL of proxy server to use for HTTP(s) connections.  Should
-      #       include username and password if required.
-      #       Example: http://user@pass:example.com/some_path
-      #     To enable SSL include https in the URL.
-      #       Example: https://example.com/some_path
-      #     If this is set to :ENV, Net::HTTP will use the environment http_proxy*
-      #       variables if they are set.  If set to nil then no proxy will be used,
-      #       even if the environment variables are set.
+      #   proxy_url: [String|:ENV|nil]
+      #     URL of the proxy server to connect through, with the user and password if it needs them.
+      #       Example: http://user:pass@proxy.example.com:3128
+      #     The connection to the proxy itself is not encrypted, whatever the scheme of proxy_url.
+      #     :ENV uses the http_proxy, https_proxy and no_proxy environment variables, when set.
+      #     nil uses no proxy, even when those variables are set.
+      #     Default: :ENV
       #
       #   level: [:trace | :debug | :info | :warn | :error | :fatal]
       #     Override the log level for this appender.
@@ -252,8 +250,8 @@ module SemanticLogger
                      &)
         @url              = url
         @proxy_url        = proxy_url
-        # A copy, to which an https url adds use_ssl: and verify_mode: (see Subscriber#copy_options).
-        @ssl_options      = ssl && copy_options(ssl)
+        # A copy, to which an https url adds use_ssl: and verify_mode: (see Subscriber#copy_options). nil is none.
+        @ssl_options      = copy_options(ssl || {})
         @username         = username
         @password         = password
         @compress         = compress
@@ -469,12 +467,10 @@ module SemanticLogger
                   Net::HTTP.new(server, port, @proxy_url)
                 end
 
-        if @ssl_options
-          @http.methods.grep(/\A(\w+)=\z/) do |meth|
-            key = Regexp.last_match(1).to_sym
-            @ssl_options.key?(key) || next
-            @http.__send__(meth, @ssl_options[key])
-          end
+        @http.methods.grep(/\A(\w+)=\z/) do |meth|
+          key = Regexp.last_match(1).to_sym
+          @ssl_options.key?(key) || next
+          @http.__send__(meth, @ssl_options[key])
         end
 
         @http.open_timeout     = @open_timeout
@@ -530,8 +526,8 @@ module SemanticLogger
       #   for none. See #process_request.
       def post(body, request_uri = path, **limit)
         request = Net::HTTP::Post.new(uri_with_query(request_uri), @header)
-        # Without a limit, as #process_request was called before it took one, for a subclass that
-        # overrides it.
+        # Passes no deadline: or timeout: keyword when none is given, so that a subclass that overrides
+        # #process_request(request, body) without them still works.
         process_request(request, body, **limit.compact)
       end
 
