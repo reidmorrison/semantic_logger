@@ -79,7 +79,7 @@ module SemanticLogger
       # Validator#accept). Otherwise returns false, at once when not collecting. Never locks a Mutex in a
       # signal trap, and never raises: when the Aggregator raises, such as for a dimension value without
       # #hash, returns false after reporting it once for the metric name (see #report_failure). When it
-      # fails itself, a defect, it reports that once for every metric name (see
+      # fails itself, a defect, it reports that once in all, whatever the metric name (see
       # Validator#report_collector_failure).
       #
       # In a forked child that was not reopened, such as one forked while SemanticLogger.reopen_on_fork
@@ -158,17 +158,19 @@ module SemanticLogger
         nil
       end
 
-      # Collects the snapshot of the metrics recorded since the last one, up to `now`, by default once
-      # the observers have reported their values, and hands it to the current processor, which gives it
-      # to the metric appenders (see Processor#log_metrics). Returns false without collecting when not
-      # collecting.
+      # Collects the snapshot of the metrics recorded since the last one, up to `now`, once the observers
+      # have reported their values (unless they are being read already, see Observers#observe), and hands
+      # it to the current processor, which gives it to the metric appenders (see Processor#log_metrics).
+      # Returns false without collecting when not collecting.
       #
       # In a signal trap, where the Aggregator cannot lock its Mutex, returns false without collecting:
       # the next tick, or flush, outside the trap, delivers what it holds.
       #
       # Called by the thread at each interval, and by SemanticLogger.flush, so that the flush at exit
       # delivers the last partial interval. The snapshots of two calls at once may reach the appenders
-      # in either order, which they allow for (see Snapshots#log_metrics).
+      # in either order: Snapshots#log_metrics merges one that arrives late while it still holds the
+      # other, but not one that arrives after the other was written, and at exit the snapshot of the
+      # thread may even arrive after the final flush.
       #
       # only_raise: given by the thread, and by the flush at exit, as the only exceptions of an observer's
       # block to raise (see Observer#observe).
@@ -206,11 +208,11 @@ module SemanticLogger
         end
       end
 
-      # Runs the block, which flushes the processor (see SemanticLogger.flush), and returns its value, once
-      # the metric appenders are given the metrics recorded so far, which they write as they are flushed.
-      # The processor writes and flushes the log entries that a metric appender writes as it is flushed,
-      # such as Metric::Summary, before its flush returns (see Processor#log_aside), such as the flush at
-      # exit, which failing to collect the metrics does not stop (see #deliver_at_exit).
+      # Runs the block, which flushes the processor (see SemanticLogger.flush), and returns its value, after
+      # giving the metric appenders the metrics recorded so far, which they write as they are flushed. Log
+      # entries that a metric appender writes as it is flushed, such as those of Metric::Summary, are
+      # written and flushed before the processor's flush returns (see Processor#log_aside). At exit, a
+      # failure to collect the metrics is reported and does not stop the flush (see #deliver_at_exit).
       def flushing
         exiting? ? deliver_at_exit : deliver
         yield

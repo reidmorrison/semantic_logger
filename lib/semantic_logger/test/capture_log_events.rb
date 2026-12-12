@@ -1,6 +1,6 @@
 module SemanticLogger
   module Test
-    # Logging class to captures all logging events in memory.
+    # Captures log events, and metric calls, in memory, standing in for a logger, the processor, or an appender.
     #
     # Example:
     #

@@ -10,9 +10,10 @@ module SemanticLogger
     # holds the values of the series over the interval:
     #
     #   counter:   {sum: 12}
+    #   gauge:     {value: 42}, and an up-down counter too
     #   histogram: {count: 1204, sum: 98.1, min: 0.012, max: 2.7, p50: 0.061, p95: 0.24, p99: 0.81, unit: "s"}
     #
-    # The payload also holds the unit of a counter that has one, and `dimensions:` for a series that has
+    # The payload also holds the unit of a series that has one, and `dimensions:` for a series that has
     # any. Sums, minimums, maximums, and the estimated percentiles are rounded to 3 significant digits,
     # keeping every digit before the decimal point. A percentile is an estimate, made within the bucket
     # of the histogram that holds it (see ExponentialHistogram#quantile).

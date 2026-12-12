@@ -274,7 +274,7 @@ module SemanticLogger
       # over kept in `remainders`, to add to its next amount, so that fractional amounts add up over the
       # intervals.
       def send_counter(datagrams, name, amount, remainders)
-        # Infinity and NaN cannot be counted, whether a Float or a BigDecimal.
+        # A Float sum that is not finite cannot be counted.
         return if amount.respond_to?(:finite?) && !amount.finite?
 
         amount   += @remainders.fetch(name, 0)
