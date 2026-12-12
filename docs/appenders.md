@@ -44,9 +44,11 @@ Pass one of these keywords to each call, and call `add_appender` once for each d
 [Logging to several destinations at once](#logging-to-several-destinations-at-once). Given more than
 one of `file_name:`, `io:`, `logger:`, `appender:`, and `metric:`, it raises an `ArgumentError`.
 
-In a Rails app using [rails_semantic_logger](rails.html), put `add_appender` calls in an initializer
-such as `config/initializers/semantic_logger.rb`. Otherwise add them wherever you configure Semantic
-Logger when the application boots.
+In a Rails app using [rails_semantic_logger](rails.html), declare them in its appenders block
+instead, in `config/application.rb` or an environment file, as `appenders.add(...)` with the same
+arguments. Declaring any appender there replaces the default log file and screen output, so declare
+those too (see [Configuring where logs go](rails.html#configuring-where-logs-go-the-appenders-block)).
+Otherwise add them wherever you configure Semantic Logger when the application boots.
 
 ## Step 2: Set the level, format, and filter
 
@@ -1419,7 +1421,8 @@ SemanticLogger.add_appender(
 )
 ~~~
 
-In a Rails application, add it in an initializer.
+In a Rails application, declare it in the appenders block, as `appenders.add(...)` with the same
+arguments.
 
 See [Papertrail's documentation](http://help.papertrailapp.com/kb/configuration/encrypting-remote-syslog-with-tls-ssl/)
 for more.
