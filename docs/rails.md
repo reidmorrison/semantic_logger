@@ -480,15 +480,27 @@ startup hook. App servers started **directly** (bare `puma`,
 does **not** guess (a detection that only sometimes works is worse than none).
 
 If you start your app with one of those servers and want your `add_server` appenders created, call
-the helper from that server's own boot hook. For example, in `config/puma.rb`:
+the helper in `config.ru`, which every Rack server loads, after it loads the application:
 
 ~~~ruby
-on_booted { RailsSemanticLogger.add_server_appenders }
+# config.ru
+require_relative "config/environment"
+RailsSemanticLogger.add_server_appenders
+
+run Rails.application
+Rails.application.load_server
 ~~~
 
-`add_server_appenders` creates them once per process, so calling it again adds nothing while they
-are still there: from a Puma `on_booted` hook that runs again on each phased restart, or in a
-process that is a server in more than one way, such as `rails server` that also starts a Delayed Job
+This works in each of Puma's modes: in a cluster that preloads the application, the master creates
+them before it forks its workers, and in one that does not, each worker creates its own. Do not call
+it from a Puma hook such as `after_booted`: Puma runs that hook only in its master, after the workers
+have started, so they never get the appenders, and without preloading the master has not loaded the
+application at all.
+
+`rails server` loads `config.ru` too, so with this line it creates the `add_server` appenders in every
+environment, not only where Rails logs to stdout. `add_server_appenders` creates them once per process,
+so calling it again adds nothing while they are still there, as in a process that is a server in more
+than one way, such as `rails server` in development, or `rails server` that also starts a Delayed Job
 worker.
 
 Alternatively, if you simply want a destination created in every context, declare it with `add`
