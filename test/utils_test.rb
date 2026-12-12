@@ -552,6 +552,29 @@ module SemanticLogger
         end
       end
 
+      describe ".json_safe" do
+        it "writes a Hash whose keys JSON names alike with String keys, the later value winning" do
+          value = {id: 1, user: 1, "user" => 2, nested: {1 => "a", "1" => "b"}}
+
+          assert_equal(
+            {"id" => 1, "user" => 2, "nested" => {"1" => "b"}},
+            SemanticLogger::Utils.json_safe(value)
+          )
+        end
+
+        it "keeps the keys of a Hash whose keys JSON names differently" do
+          assert_equal({id: 1, "user" => 2}, SemanticLogger::Utils.json_safe({id: 1, "user" => 2}))
+        end
+
+        it "lets .to_json write a Hash whose keys JSON names alike, with one value" do
+          # json 3 raises for such a Hash, so .to_json writes the .json_safe copy. json 2 writes it
+          # as it is, with the name twice, so the result is only checked where the copy is written.
+          skip "json 2 writes the Hash as it is" if JSON::VERSION.to_i < 3
+
+          assert_equal '{"user":2}', SemanticLogger::Utils.to_json({user: 1, "user" => 2})
+        end
+      end
+
       describe ".structure?" do
         it "is true for the values json_safe writes as an object or array" do
           [{}, [], Set[], Struct.new(:a).new(1), Data.define(:a).new(a: 1)].each do |value|
