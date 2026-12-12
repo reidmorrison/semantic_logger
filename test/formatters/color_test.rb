@@ -72,6 +72,20 @@ module SemanticLogger
 
             assert_equal "#{SemanticLogger::AnsiColors::YELLOW}D#{clear}", formatter.level
           end
+
+          it "takes color_map: nil as the default colors" do
+            formatter = Formatters::Color.new(color_map: nil)
+            formatter.call(log, nil)
+
+            assert_equal "#{SemanticLogger::AnsiColors::GREEN}D#{clear}", formatter.level
+          end
+
+          it "takes a color_map: Hash with String keys, as a configuration file gives it" do
+            formatter = Formatters.factory(color: {color_map: {"debug" => SemanticLogger::AnsiColors::YELLOW}})
+            formatter.call(log, nil)
+
+            assert_equal "#{SemanticLogger::AnsiColors::YELLOW}D#{clear}", formatter.level
+          end
         end
 
         describe "tags" do

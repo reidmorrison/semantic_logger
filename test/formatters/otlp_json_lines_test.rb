@@ -164,6 +164,16 @@ module SemanticLogger
             assert body.start_with?("\u0001" * 50)
           end
 
+          it "cuts short text by its length in the line, which escaping makes longer" do
+            log.exception = nil
+            log.message   = "\u0001" * 20
+            full          = OtlpJsonLines.new.call(log, appender)
+            line          = OtlpJsonLines.new(max_bytes: full.bytesize - 40).call(log, appender)
+
+            assert_operator line.bytesize, :<=, full.bytesize - 40
+            assert record(parse(line))["body"]["stringValue"].end_with?(OtlpJsonLines::TRUNCATED)
+          end
+
           it "drops the largest attributes that are not text, and counts them" do
             log.message = "m"
             log.payload = {big: (1..1000).to_a, small: 1}

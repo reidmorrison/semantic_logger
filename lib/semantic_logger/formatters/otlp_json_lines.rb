@@ -193,7 +193,7 @@ module SemanticLogger
       # Whether the AnyValue is text long enough to be cut.
       def cuttable?(value)
         text = value && value[:stringValue]
-        text.is_a?(String) && text.bytesize >= CUTTABLE_BYTES
+        text.is_a?(String) && text_bytes(text) >= CUTTABLE_BYTES
       end
 
       # Returns [Integer] the bytes of the text in the JSON line, without its quotes, which escaping, such

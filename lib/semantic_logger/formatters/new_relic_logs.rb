@@ -107,10 +107,10 @@ module SemanticLogger
           named_tag_conflicts = []
 
           hash[:named_tags].each do |key, value|
-            if result_keys.include?(key.to_s)
-              named_tag_conflicts << key
-            else
+            if result_keys.add?(key.to_s)
               result[key] = value
+            else
+              named_tag_conflicts << key
             end
           end
 

@@ -149,7 +149,13 @@ module SemanticLogger
         extra[:dimensions]    = hash[:dimensions] if hash[:dimensions]
 
         unless extra.empty?
-          namespace ? result[namespace] = extra : labels.merge!(extra)
+          if namespace
+            result[namespace] = extra
+          else
+            # Compared by name, since :payload and "payload" are the same key in the JSON.
+            labels.delete_if { |key, _| extra.key?(key.to_s.to_sym) }
+            labels.merge!(extra)
+          end
         end
 
         result[:labels] = labels unless labels.empty?

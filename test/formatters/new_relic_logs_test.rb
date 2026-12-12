@@ -175,6 +175,14 @@ module SemanticLogger
             assert_equal %w[message timestamp logger], result[:named_tag_conflicts]
             refute(result.keys.any? { |key| key.is_a?(String) && %w[message timestamp logger].include?(key) })
           end
+
+          it "logs a named tag that another named tag already named, as a String or a Symbol, as a conflict" do
+            log.named_tags = {user: 1, "user" => 2}
+            result = formatted_log
+
+            assert_equal 1, result[:user]
+            assert_equal ["user"], result[:named_tag_conflicts]
+          end
         end
 
         describe "exceptions" do

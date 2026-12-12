@@ -209,6 +209,16 @@ module SemanticLogger
             refute parsed.key?(:semantic_logger)
           end
 
+          it "replaces a named tag with the payload when namespace is nil, whatever the class of its key" do
+            formatter = SemanticLogger::Formatters::Ecs.new(namespace: nil)
+            log.payload    = {first: 1}
+            log.named_tags = {"payload" => "tag", user_id: 5}
+            json = formatter.call(log, appender)
+
+            assert_equal 1, json.scan('"payload"').size
+            assert_equal 1, JSON.parse(json, symbolize_names: true).dig(:labels, :payload, :first)
+          end
+
           it "omits the namespace when there is no extra data" do
             refute result.key?(:semantic_logger)
           end
