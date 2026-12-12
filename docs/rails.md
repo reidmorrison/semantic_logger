@@ -631,8 +631,8 @@ with `logger.add_tags`, as Rails gives them.
 | `Subscription class not found` | `:error` | `channel_class` (or `channel_class_text`, `channel_class_length`) |
 | `Unsubscribing from channel` | `:info` | `identifier` (or `identifier_text`, `identifier_length`) |
 | `Unable to process action` | `:error` | `channel_class`, `action` (or `action_text`, `action_length`), `data` (or `data_text`, `data_length`) |
-| `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`) |
-| `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `exception_class` |
+| `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `gc_time` |
+| `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `exception_class`, `gc_time` |
 | `ChatChannel transmitted` | `:debug` | `channel_class`, `via`, `data` (or `data_text`, `data_length`) |
 | `ChatChannel transmitted the subscription confirmation` | `:debug` | `channel_class`, `identifier` (or `identifier_text`, `identifier_length`) |
 | `ChatChannel transmitted the subscription rejection` | `:debug` | `channel_class`, `identifier` (or `identifier_text`, `identifier_length`) |
@@ -1114,13 +1114,14 @@ Solid Queue keeps none of its jobs.
 #### Sidekiq job lifecycle messages
 
 For every Sidekiq job, Rails Semantic Logger emits a `Start #perform` and a `Completed #perform`
-entry, whose duration is how long the job ran. A job that raised is logged at `:error`, with the
+entry, whose duration is how long the job ran, and whose `gc_time` is the milliseconds that the
+process spent in garbage collection meanwhile. A job that raised is logged at `:error`, with the
 exception that the job raised, rather than the `Sidekiq::JobRetry::Handled` that Sidekiq raises in
 its place when it will retry the job. A job that Sidekiq skipped, or stopped as it shut down, did not
 fail: an iterable job that Sidekiq interrupted and re-queued, such as at a deploy, or a job that
 Sidekiq stopped as it shut down, is logged as `Interrupted #perform`, and a job skipped for any other
 reason (`Sidekiq::JobRetry::Skip`, from Sidekiq 7.3) as `Skipped #perform`, both at `:info` without
-an exception. Every entry logged while a job runs, and Sidekiq's `Job raised exception` entry, is
+an exception, with the same duration and `gc_time`. Every entry logged while a job runs, and Sidekiq's `Job raised exception` entry, is
 tagged with the job's `jid`, `class` and `queue`, and a job that Active Job runs also with its Active
 Job `job_id`. Exceptions that Sidekiq reports outside a job, such as in its scheduled job poller, are
 logged at `:error` through Sidekiq's logger.
@@ -1260,13 +1261,14 @@ plugin to `Delayed::Worker.plugins`, and replaces the text that the worker logs,
 | Entry | Level | Instead of | Payload |
 |-------|-------|------------|---------|
 | `Start #perform` | the worker's `default_log_level` (`:info`) | `RUNNING` | |
-| `Completed #perform` | the worker's `default_log_level` | `COMPLETED after <seconds>` | |
-| `Completed #perform` | `:error` | `FAILED (<n> prior attempts) with <class>: <message>` | `attempts`, and the exception |
+| `Completed #perform` | the worker's `default_log_level` | `COMPLETED after <seconds>` | `gc_time` |
+| `Completed #perform` | `:error` | `FAILED (<n> prior attempts) with <class>: <message>` | `attempts`, `gc_time`, and the exception |
 | `Failed permanently` | `:error` | `FAILED permanently because of <n> consecutive failures`, `FAILED permanently with <class>: <message>` | `attempts` |
 | `Jobs processed` | the worker's `default_log_level` | `<n> jobs processed at <rate> j/s, <m> failed` | `worker`, `processed`, `failed` |
 
 `Completed #perform` has the time the job ran as its `duration`, which includes rescheduling or
-failing the job when it failed, and `Jobs processed` the time the batch took. `attempts` is how many
+failing the job when it failed, and as its `gc_time` the milliseconds that the process spent in
+garbage collection meanwhile, and `Jobs processed` the time the batch took. `attempts` is how many
 times the job has failed, as Delayed Job counts them. A job whose payload cannot be loaded fails at
 once, with a `Delayed::DeserializationError`.
 
