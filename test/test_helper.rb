@@ -68,11 +68,19 @@ module Minitest
     # Skips the test unless error_highlight can find the failing call that raised the exception, so
     # that it adds its source snippet. It cannot when Ruby compiled the code with a parser whose node
     # ids differ from those of the Prism gem in the bundle, such as Ruby 3.4.13 or 4.0.10 with Prism
-    # 2.3.0, and then it leaves the snippet out of every exception.
-    def skip_unless_error_highlighted(exception)
-      return if defined?(ErrorHighlight) && ErrorHighlight.spot(exception)
+    # 2.3.0, and then it leaves the snippet out of every exception. Also skips when error_highlight
+    # raises, or finds a snippet that does not hold the expected source.
+    def skip_unless_error_highlighted(exception, source)
+      spot =
+        begin
+          defined?(ErrorHighlight) && ErrorHighlight.spot(exception)
+        rescue StandardError => e
+          skip "error_highlight raised #{e.class}, on Ruby #{RUBY_VERSION}"
+        end
+      return if spot.is_a?(Hash) && spot[:snippet].to_s.include?(source)
 
-      skip "error_highlight cannot find the failing call, with Prism #{defined?(Prism::VERSION) && Prism::VERSION}"
+      prism = defined?(Prism::VERSION) ? Prism::VERSION : "not loaded"
+      skip "error_highlight cannot find the failing call, on Ruby #{RUBY_VERSION} with Prism #{prism}"
     end
 
     # Yields a logger named after the appender, whose entries are written on this thread to the

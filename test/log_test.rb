@@ -1097,6 +1097,7 @@ module SemanticLogger
         it "omits the source snippet by default" do
           user_name = "jack"
           ex        = raised.call { user_name.upcas }
+          skip_unless_error_highlighted(ex, "user_name.upcas")
 
           refute_includes log.exception_details(ex), "user_name.upcas"
         end
@@ -1104,7 +1105,7 @@ module SemanticLogger
         it "includes the source snippet when requested" do
           user_name = "jack"
           ex        = raised.call { user_name.upcas }
-          skip_unless_error_highlighted(ex)
+          skip_unless_error_highlighted(ex, "user_name.upcas")
 
           assert_includes log.exception_details(ex, source: true), "user_name.upcas"
         end
