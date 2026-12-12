@@ -84,7 +84,7 @@ Logger's [own metrics](metrics.html#internal-metrics), which the Semantic Logger
 It adds OTLP appenders to no other environment, and adds only what development is missing, as it
 finds it in `config/application.rb` and `config/environments/development.rb`. It does not read
 `config/initializers`: if a file there already adds an OTLP appender, remove that one or the
-generator's, or each entry is sent twice.
+generator's, or development sends its logs or metrics twice.
 
 * When development already sends its logs or its metrics over OTLP, it adds only the other one. An
   OTLP appender sends them always when it is added with no condition: with `add` in an appenders
@@ -98,9 +98,10 @@ generator's, or each entry is sent twice.
   from `Rails.env` alone and without an `else`, plainly excludes development, such as
   `if Rails.env.production?` or `unless Rails.env.local?`; under any other condition, such as
   `if ENV["OTLP"]`, it may apply in development too.
-* When `config/application.rb` declares the appenders, so that development has no block of its own,
-  it adds the OTLP appenders in a block of their own in `config/environments/development.rb`, as the
-  declarations of every file add up.
+* When `config/application.rb` declares the appenders, with no condition, so that development has no
+  block of its own, it adds the OTLP appenders in a block of their own in
+  `config/environments/development.rb`, as the declarations of every file add up. When that file has
+  no `.configure do` block to put it in, it says so, and shows the lines to add.
 * Otherwise, when it finds no appenders block that always applies to add them to, such as when
   development declares its appenders only inside a condition, it says so, and shows the lines to add,
   in a block that must also list the default appenders, since a block of only these turns off the
