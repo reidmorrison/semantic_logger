@@ -53,12 +53,16 @@ Logging to the following destinations are all supported "out-of-the-box":
 * File
 * Screen
 * ElasticSearch. (Use with Kibana for Dashboards and Visualizations)
+* OpenSearch
+* Grafana Loki
 * Graylog
+* Kafka
+* RabbitMQ
 * BugSnag
-* NewRelic
+* New Relic Logs
 * Splunk
 * MongoDB
-* Honeybadger (exceptions and events)
+* Honeybadger (exceptions, and events with Honeybadger Insights)
 * Sentry
 * HTTP
 * TCP
@@ -68,17 +72,6 @@ Logging to the following destinations are all supported "out-of-the-box":
 * OpenTelemetry (OTLP/HTTP, with no extra gems)
 * Add any existing Ruby logger as another destination.
 * Roll-your-own
-
-Semantic Logger is capable of logging thousands of lines per second without slowing
-down the application. Traditional logging systems make the application wait while
-the log information is being saved. Semantic Logger avoids this slowdown by pushing
-log events to an in-memory queue that is serviced by a separate thread that only
-handles saving log information to multiple destinations / appenders.
-
-## Rails
-
-When running Rails, use [rails_semantic_logger](http://github.com/reidmorrison/rails_semantic_logger)
-instead of Semantic Logger directly since it will automatically replace the Rails default logger with Semantic Logger.
 
 ## Rocket Job
 
@@ -92,7 +85,10 @@ sent via Semantic Logger to your favorite dashboards.
 The following gems are only required when their corresponding appenders are being used,
 and are therefore not automatically included by this gem:
 - Bugsnag Appender: gem 'bugsnag'
-- MongoDB Appender: gem 'mongo' 1.9.2 or above
+- MongoDB Appender: gem 'mongo' 2.0 or above
+- Graylog Appender: gem 'gelf'
+- RabbitMQ Appender: gem 'bunny'
+- CloudWatch Logs Appender: gem 'aws-sdk-cloudwatchlogs'
 - Honeybadger Appender: gem 'honeybadger'
 - HoneybadgerInsights Appender: gem 'honeybadger'
 - New Relic Logs Appender: gem 'newrelic_rpm'
@@ -118,8 +114,19 @@ That installs the latest release, v5, whose documentation is in its
 
     gem install semantic_logger --pre
 
-In a Rails application, wait for a pre-release of `rails_semantic_logger` v6: its v5 releases do not
-support Semantic Logger v6.
+Or, in a `Gemfile`:
+
+~~~ruby
+gem "semantic_logger", "~> 6.0.0.beta1"
+~~~
+
+In a Rails application, upgrade `rails_semantic_logger` to its v6 pre-release at the same time, since its
+v5 releases do not support Semantic Logger v6:
+
+~~~ruby
+gem "semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+~~~
 
 To configure a stand-alone application for Semantic Logger:
 
