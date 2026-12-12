@@ -3,8 +3,7 @@ module SemanticLogger
     class GarbageCollectionLogger
       include Java::JavaxManagement::NotificationListener
 
-      # Only log the garbage collection if the number of microseconds exceeds
-      # this value
+      # Only log the garbage collection if it took at least this number of microseconds.
       def initialize(min_microseconds = 10_000)
         @min_microseconds = min_microseconds
       end
@@ -16,15 +15,16 @@ module SemanticLogger
           return
         end
 
-        info     = Java::ComSunManagement::GarbageCollectionNotificationInfo.from(notification.user_data)
-        gc_info  = info.gc_info
-        duration = gc_info.duration
+        info    = Java::ComSunManagement::GarbageCollectionNotificationInfo.from(notification.user_data)
+        gc_info = info.gc_info
+        # In milliseconds (see com.sun.management.GcInfo#getDuration).
+        duration_ms = gc_info.duration
 
-        return unless duration >= @min_microseconds
+        return unless duration_ms * 1_000 >= @min_microseconds
 
         SemanticLogger["GarbageCollector"].measure_warn(
           "Garbage Collection completed: #{info.gc_name} ##{gc_info.id}",
-          duration: duration.to_f / 1000
+          duration: duration_ms.to_f
         )
       end
     end
