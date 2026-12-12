@@ -89,7 +89,7 @@ module SemanticLogger
         log = {level: hash[:level].to_s}
         log[:logger] = hash[:name] if hash[:name]
         {
-          "@timestamp": hash[:timestamp],
+          "@timestamp": hash[time_key],
           message:      hash[:message],
           ecs:          {version: ECS_VERSION},
           log:          log
@@ -124,13 +124,15 @@ module SemanticLogger
         result[:event] = {duration: (hash[:duration_ms] * 1_000_000).round}
       end
 
+      # The logged exception. Its stack trace is followed by each exception that caused it, as the text
+      # formatters write them, and its message by its details, with `log_exception_details`.
       def add_error(result, hash)
         return unless hash[:exception]
 
         result[:error] = {
           type:        hash[:exception][:name],
-          message:     hash[:exception][:message],
-          stack_trace: stack_trace(Array(hash[:exception][:stack_trace]))
+          message:     message_with_details(hash[:exception]),
+          stack_trace: exception_backtrace
         }
       end
 

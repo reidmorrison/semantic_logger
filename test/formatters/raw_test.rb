@@ -79,6 +79,14 @@ module SemanticLogger
             refute formatter.hash.key?(:application)
             refute formatter.hash.key?(:environment)
           end
+
+          it "omits them without an appender" do
+            hash = SemanticLogger::Formatters::Raw.new.call(log, nil)
+
+            refute hash.key?(:host)
+            refute hash.key?(:application)
+            refute hash.key?(:environment)
+          end
         end
 
         describe "time" do

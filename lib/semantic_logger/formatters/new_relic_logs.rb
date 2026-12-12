@@ -84,12 +84,14 @@ module SemanticLogger
           }.compact
         end
 
+        # The stack trace is followed by each exception that caused it, as the text formatters write
+        # them, and the message by its details, with `log_exception_details`. An exception that was never
+        # raised, such as one built to be logged, has no backtrace.
         if hash[:exception]
           result[:error] = {
-            message: hash[:exception][:message],
+            message: message_with_details(hash[:exception]),
             class:   hash[:exception][:name],
-            # An exception that was never raised, such as one built to be logged, has no backtrace.
-            stack:   stack_trace(Array(hash[:exception][:stack_trace]))
+            stack:   exception_backtrace
           }
         end
 
@@ -98,13 +100,14 @@ module SemanticLogger
         # NOTE: Any named tags are merged directly into the result
         # unless there are conflicts with other keys. In that
         # case we clearly log this in the NR log entry so it can
-        # be easily alerted on.
+        # be easily alerted on. Keys are compared by name, since
+        # :message and "message" are the same key in the JSON.
         if hash[:named_tags].is_a?(Hash)
-          result_keys = result.keys.to_set
+          result_keys = result.each_key.to_set(&:to_s)
           named_tag_conflicts = []
 
           hash[:named_tags].each do |key, value|
-            if result_keys.include?(key)
+            if result_keys.include?(key.to_s)
               named_tag_conflicts << key
             else
               result[key] = value

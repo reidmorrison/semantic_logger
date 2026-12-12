@@ -167,6 +167,14 @@ module SemanticLogger
 
             assert_includes result[:named_tag_conflicts], :message
           end
+
+          it "logs a conflict whether the named tag's key is a String or a Symbol" do
+            log.named_tags = {"message" => "forged", "timestamp" => 1, "logger" => "x"}
+            result = formatted_log
+
+            assert_equal %w[message timestamp logger], result[:named_tag_conflicts]
+            refute(result.keys.any? { |key| key.is_a?(String) && %w[message timestamp logger].include?(key) })
+          end
         end
 
         describe "exceptions" do
@@ -203,6 +211,31 @@ module SemanticLogger
 
             assert_equal "Never raised", result.dig(:error, :message)
             assert_equal "", result.dig(:error, :stack)
+          end
+
+          it "writes each cause after the stack trace" do
+            cause = RuntimeError.new("connection refused")
+            cause.set_backtrace(["lib/db.rb:7:in 'connect'"])
+            error = ArgumentError.new("boom")
+            error.set_backtrace(["app/order.rb:1:in 'save'"])
+            error.define_singleton_method(:cause) { cause }
+            log.exception = error
+
+            assert_equal "app/order.rb:1:in 'save'\nCause: RuntimeError: connection refused\nlib/db.rb:7:in 'connect'",
+                         formatted_log.dig(:error, :stack)
+          end
+
+          it "writes the exception details after the message, with log_exception_details" do
+            detailed = Class.new(StandardError) do
+              def detailed_message(highlight: false, **)
+                "#{super}\n  order_id: 42"
+              end
+            end
+            log.exception = detailed.new("boom")
+            formatter     = SemanticLogger::Formatters::NewRelicLogs.new(log_exception_details: true)
+
+            assert_match(/\Aboom.*\n  order_id: 42\z/m, formatter.call(log, appender).dig(:error, :message))
+            assert_equal "boom", formatted_log.dig(:error, :message)
           end
 
           it "omits exception if not set" do
