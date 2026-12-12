@@ -233,11 +233,12 @@ Which code counts as the call site:
   delegates, is recorded as the call site: add its path to `call_site_skip_paths` (see below).
 * When the log call supplies a `backtrace:`, the first line of that backtrace. For example
   `logger.backtrace` passes the backtrace of the thread it logs, and `rails_semantic_logger` passes
-  the application code that ran a SQL query when `SemanticLogger.backtrace?` says to (see the
-  deprecated `backtrace_level` above). A backtrace returned by a logging block does not change the call site.
-* Entries that `rails_semantic_logger` logs for Rails' own events, such as `Processing`,
-  `Completed`, `Rendered`, and SQL entries without a backtrace, are logged from Active Support's
-  notifications, so their call site is an Active Support frame rather than the application's code.
+  the stack trace of an open or path relative redirect that Rails reports. A backtrace returned by a
+  logging block does not change the call site.
+* `rails_semantic_logger` supplies `call_site:` for the entries that it logs for Rails' own events,
+  such as `Processing`, `Completed`, `Rendered`, and SQL queries, which it logs from Active Support's
+  notifications: the application code behind each one, or `false` when there is none (see
+  [Source file name, line number, and method](rails.html#source-file-name-line-number-and-method)).
 * With a call site, an entry's file name and line number are the call site's, also for an entry that
   logs an exception. Without one, they still come from a captured backtrace, or else the first line
   of the exception's backtrace, unless the log call passed `call_site: false`.
@@ -263,6 +264,10 @@ Set the application's cleaner once:
 ~~~ruby
 SemanticLogger.backtrace_cleaner = Rails.backtrace_cleaner
 ~~~
+
+In a Rails application, Rails Semantic Logger already sets it, wrapping `Rails.backtrace_cleaner`
+(see [Cleaning exception backtraces](rails.html#cleaning-exception-backtraces)): add silencers and
+filters to `Rails.backtrace_cleaner` instead.
 
 A cleaner is any object that responds to `#clean`, as `ActiveSupport::BacktraceCleaner` does, or to
 `#call`, such as a Proc. It is given each backtrace as an Array of Strings, and returns the lines to
