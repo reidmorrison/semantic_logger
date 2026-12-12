@@ -71,7 +71,7 @@ Each dashboard answers one question. These four suit any application that uses S
 | Dashboard | It answers | Panels |
 |-----------|------------|--------|
 | **Overview** | Is the service healthy, and where should I look? | Log entries, errors, the share of entries that are errors, the processes reporting, and entries lost; entries by level, the top exceptions, and each process with its entries, errors, and when it was last seen |
-| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the latest 500 entries, filtered by level, logger, text, exception, trace id, and process, and in Rails by request, action, and job |
+| **Logs** | What happened? | Log volume by level, errors by exception, the loggers that log the most, and the latest 500 entries, filtered by level, logger, text, exception, trace id, and process, and in Rails by request, action, job, and job id |
 | **Metrics** | What is any one metric doing? | Every metric with its type, unit, series, and when it was last seen. Click one to see its rate by dimension, its percentiles (p50, p95, p99) for a histogram, or its latest value for a gauge or an up-down counter |
 | **Semantic Logger** | Is logging keeping up, and are entries lost? | Entries written per second by appender, entries lost per second (dropped or failed), how full each queue is, and each process's queues |
 
@@ -80,8 +80,8 @@ pools, and the Active Job jobs: see [Rails Observability](rails-observability.ht
 
 Click a number, a bar, or a row, such as an exception, a level, or a process on Overview, or an action
 on Rails, to open the Logs dashboard with its filters set: the log entries behind that number, in the
-same time range and process. On Logs, the trace id of an entry opens every entry of its trace. Hover
-over the title of a panel to read what it shows.
+same time range and process. On Logs, the trace id of an entry opens every entry of its trace in the
+process chosen. Hover over the title of a panel to read what it shows.
 
 The service menu at the top of each dashboard chooses the application, by its
 `SemanticLogger.application`: here `demo`. The process menu shows every process, or one of them, by its
@@ -95,7 +95,8 @@ docker compose -f demo/compose.yml restart app
 ~~~
 
 The demo's [README](https://github.com/reidmorrison/rails_semantic_logger/tree/main/demo) lists the
-tasks that send a burst of requests, a burst of errors, or use up the database connections.
+tasks that send a burst of requests, a burst of errors, use up the database connections, or connect
+a burst of busy chat clients to Action Cable.
 
 ### What they look like
 
@@ -238,8 +239,8 @@ read or to copy:
 | `compose.observability.yml` | Starts ClickHouse, the Collector, and Grafana |
 | `observability/otel-collector.yaml` | Receives OTLP/HTTP on port 4318, and writes the logs and metrics to ClickHouse, keeping them for 72 hours |
 | `observability/grafana/` | Connects Grafana to ClickHouse, and loads the seven dashboards |
-| `demo/template.rb` | The `rails new` template that adds the gems, runs the generator, and adds the endpoints and the job |
-| `demo/files/lib/tasks/demo.rake` | The traffic |
+| `demo/template.rb` | The `rails new` template that adds the gems, runs the generator, and adds the endpoints, the jobs, Solid Queue, Action Cable with Solid Cable, and Puma's plugin |
+| `demo/files/lib/tasks/demo.rake` | The traffic, with `demo_cable_client.rb`, its small WebSocket client |
 | `demo/check_values.rb` | Sends log entries and metrics of known values, and checks that ClickHouse holds exactly those, percentiles included |
 | `demo/check_dashboards.rb` | Checks that every dashboard panel shows data, that every link finds what it opens, and that the releases are marked |
 
