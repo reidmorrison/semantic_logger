@@ -2547,7 +2547,9 @@ class SemanticLoggerTest < Minitest::Test
         traps    = capture_signal_handlers
         original = SemanticLogger.default_level
         begin
-          SemanticLogger.default_level = "warn"
+          # As one set before default_level= turned a String into its Symbol.
+          SemanticLogger.instance_variable_set(:@default_level, "warn")
+          SemanticLogger.instance_variable_set(:@default_level_index, SemanticLogger::Levels.index("warn"))
           semantic_logger_events { traps["USR2"].call }
 
           assert_equal :info, SemanticLogger.default_level

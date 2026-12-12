@@ -423,8 +423,11 @@ module SemanticLogger
     # Returns the Hash as it is, unless JSON would write two of its keys as the same name, such as
     # :user and "user": then a copy with every key as the String that JSON writes, the later value
     # winning, as :logfmt and :loki do. json 3 raises for such a Hash, and json 2 writes the name
-    # twice.
+    # twice. Keys that are all Symbols, or all Strings, cannot clash, so most Hashes are returned
+    # without a copy.
     private_class_method def self.json_unique_keys(hash)
+      return hash if hash.each_key.all?(Symbol) || hash.each_key.all?(String)
+
       hash.each_key.uniq(&:to_s).size < hash.size ? hash.transform_keys(&:to_s) : hash
     end
 

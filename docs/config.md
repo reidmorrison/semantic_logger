@@ -62,6 +62,10 @@ To log everything, set the global default to `:trace`:
 SemanticLogger.default_level = :trace
 ~~~
 
+It also takes the level as a String, such as `"warn"`, or as a Ruby `Logger` level, such as
+`Logger::WARN`, and keeps it as its Symbol. It raises `ArgumentError` for nil or an unknown level,
+and the default level is left as it was.
+
 Every logger uses this global default unless it has been given its own level. Once a logger has an
 explicit level, changing `SemanticLogger.default_level` no longer affects it. An appender does not
 use the global default: without a level of its own it writes every entry that the loggers emit, and

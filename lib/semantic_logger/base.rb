@@ -386,7 +386,7 @@ module SemanticLogger
     # Returns result of block.
     #
     # Tagged example:
-    #   SemanticLogger.tagged(12345, 'jack') do
+    #   SemanticLogger.tagged('12345', 'jack') do
     #     logger.debug('Hello World')
     #   end
     #
