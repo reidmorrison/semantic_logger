@@ -30,9 +30,7 @@ module SemanticLogger
     # Returns [URI] the parsed url, supplied as the named option.
     #
     # Raises URI::InvalidURIError for an invalid url, including nil, as .without_url_in_errors does.
-    def self.parse_url(url, option: ":url", hint: nil)
-      without_url_in_errors(option: option, hint: hint) { URI.parse(url) }
-    end
+    def self.parse_url(url, option: ":url", hint: nil) = without_url_in_errors(option:, hint:) { URI.parse(url) }
 
     # Returns the result of the block, which uses the url supplied as the named option, for example
     # to build a client gem's connection.
@@ -187,6 +185,8 @@ module SemanticLogger
     #   which earlier versions write as UTF-8, with a warning that is dropped for log data (see
     #   CoreExt::Warning).
     # * Infinity and NaN, which raise JSON::GeneratorError.
+    # * From json 3, a Hash with two keys written as the same name, such as :user and "user",
+    #   which raises JSON::GeneratorError.
     # * Structures nested deeper than the json gem allows, which raise
     #   JSON::NestingError (a JSON::ParserError, not a GeneratorError).
     # * A Struct, Data, Set, or OpenStruct instance. The json gem writes one as the String
@@ -314,8 +314,7 @@ module SemanticLogger
     # #to_s, which is its #inspect.
     def self.structure?(value)
       case value
-      when Hash, Array, ::Set, Struct, ::Data
-        true
+      when Hash, Array, ::Set, Struct, ::Data then true
       else
         open_struct?(value)
       end
@@ -338,6 +337,8 @@ module SemanticLogger
     #   these same rules.
     # * A Hash key that is itself a structure becomes the JSON of its copy, since JSON writes a
     #   key with #to_s, which for a structure is its #inspect.
+    # * A Hash with two keys that JSON writes as the same name, such as :user and "user", has its
+    #   keys written as Strings, the later value winning, since json 3 raises for it.
     # * Any other object whose JSON raises because of invalid UTF-8, such as an exception
     #   message or a Pathname built from an uploaded file name, becomes its #to_s converted to
     #   valid UTF-8.
@@ -403,11 +404,12 @@ module SemanticLogger
     def self.json_safe_members(value, depth, ancestors)
       members = structure_members(value)
       if members.is_a?(Hash)
-        members.each_with_object({}) do |(key, val), hash|
+        hash = members.each_with_object({}) do |(key, val), copy|
           key       = json_safe(key, depth, ancestors)
           key       = key.to_json if key.is_a?(Hash) || key.is_a?(Array)
-          hash[key] = json_safe(val, depth, ancestors)
+          copy[key] = json_safe(val, depth, ancestors)
         end
+        json_unique_keys(hash)
       elsif json_array?(value)
         members.map { |element| json_safe(element, depth, ancestors) }
       else
@@ -418,6 +420,17 @@ module SemanticLogger
     end
     private_class_method :json_safe_members
 
+    # Returns the Hash as it is, unless JSON would write two of its keys as the same name, such as
+    # :user and "user": then a copy with every key as the String that JSON writes, the later value
+    # winning, as :logfmt and :loki do. json 3 raises for such a Hash, and json 2 writes the name
+    # twice. Keys that are all Symbols, or all Strings, cannot clash, so most Hashes are returned
+    # without a copy.
+    private_class_method def self.json_unique_keys(hash)
+      return hash if hash.each_key.all?(Symbol) || hash.each_key.all?(String)
+
+      hash.each_key.uniq(&:to_s).size < hash.size ? hash.transform_keys(&:to_s) : hash
+    end
+
     # Returns [true|false] whether the value is a structure that the JSON formatters write as an array
     # of its own elements (see .structure_members): an Array or a Set.
     def self.json_array?(value) = value.is_a?(Array) || value.is_a?(::Set)
@@ -427,10 +440,8 @@ module SemanticLogger
     # or OpenStruct, which is a Hash unless that method returns something else.
     def self.structure_members(value)
       case value
-      when Hash, Array
-        value
-      when ::Set
-        value.to_a
+      when Hash, Array then value
+      when ::Set then value.to_a
       else
         value.to_h
       end

@@ -2,9 +2,9 @@
 # internal logger, which can be in a signal trap, where Ruby does not allow a require.
 require "semantic_logger/appender/text_output"
 
-# File appender
+# IO appender
 #
-#   Writes log messages to a file or open iostream
+#   Writes log messages to an IO stream, such as $stdout, or any object that responds to #write.
 #
 module SemanticLogger
   module Appender
@@ -20,10 +20,10 @@ module SemanticLogger
       #    Default: none (:trace), so it writes every entry that a logger emits; each logger
       #    filters by its own level.
       #
-      #  :formatter: [Object|Proc]
+      #  :formatter [Object|Proc]
       #    An instance of a class that implements #call, or a Proc to be used to format
       #    the output from this appender
-      #    Default: Use the built-in formatter (See: #call)
+      #    Default: SemanticLogger::Formatters::Default
       #
       #  :filter [Regexp|Proc]
       #    RegExp: Only include log messages where the class name matches the supplied
@@ -59,8 +59,7 @@ module SemanticLogger
         true
       end
 
-      # Flush all pending logs to disk.
-      #  Waits for all sent documents to be written to disk
+      # Flushes the IO's Ruby buffer, if any, to the operating system. Does not fsync.
       def flush
         @io.flush if @io.respond_to?(:flush)
       end

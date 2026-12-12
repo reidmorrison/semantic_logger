@@ -227,7 +227,9 @@ an `exception:` that is not an Exception is logged as an `ArgumentError` naming 
 merged into it, and win over its values of the same name. Data your code did not write out itself
 always goes in `payload:`; see [Logging untrusted hashes](security.html#logging-untrusted-hashes).
 
-A block can return the same keys as a Hash, but it never replaces an argument the entry already has.
+A block can return `message`, `exception`, `backtrace`, `duration`, `metric`, `metric_amount`, and
+`dimensions` in a Hash (its other keys are payload fields), but it never replaces an argument the entry
+already has.
 That includes the backtrace that an entry captures when its level is at or above the deprecated
 `SemanticLogger.backtrace_level`, so to attach a backtrace of your own, pass `backtrace:` with the
 call rather than returning it from the block. An `exception:` that a block returns is only used when
@@ -312,11 +314,13 @@ end
 
 ### Supply the duration yourself
 
-When you already have a duration, log it without a block. This keeps the duration as structured data
-rather than embedding it in the message text:
+When you already have a duration in milliseconds, log it without a block. This keeps the duration as
+structured data rather than embedding it in the message text:
 
 ~~~ruby
-duration = Time.now - start_time
+start    = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+# ...
+duration = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) * 1000
 logger.measure_info("Called external interface", duration: duration)
 ~~~
 
@@ -329,10 +333,13 @@ A measure call takes these keyword options after the message:
 - `:min_duration` [Float]: only log if the block takes longer than this many milliseconds. Default
   `0.0` (always log).
 - `:metric` [String]: record the duration as a metric with this name, once a metric appender is
-  added, at every level. It must be in the options before the call to be timed below the level.
+  added, at every level. Below the log level, the block is timed for the metric only when `metric:` is
+  in the options passed to the call; a `metric:` that the block adds to the options is recorded only
+  when the level is met.
 - `:dimensions` [Hash]: key/value labels that break the metric down, such as `{supplier: "acme"}`.
 - `:payload` [Hash]: an optional payload to log with the entry.
-- `:exception` [Exception]: an exception to log along with the duration.
+- `:exception` [Exception]: an exception to report with the duration, as if the block had raised it:
+  it is logged as `:log_exception` says (by default in the message), and then raised.
 - `:duration` [Float]: the duration in ms, used when no block is supplied (then it is mandatory; with
   a block it is ignored).
 - `:log_exception` [Symbol]: how to report an exception raised in the block. `:full` logs the class,
@@ -655,12 +662,13 @@ end
 Both exceptions are logged, the second backtrace starting at `Cause:`:
 
 ~~~
-E [17641:70311685126260 demo.rb:17] Demo -- Failed calling oh_no -- Exception: RuntimeError: Failed to write to file
-demo.rb:6:in `rescue in oh_no'
-demo.rb:2:in `oh_no'
+E [17641:1264 demo.rb:10 <main>] Demo -- Failed calling oh_no -- Exception: RuntimeError: Failed to write to file
+demo.rb:4:in 'Object#oh_no'
+demo.rb:8:in '<main>'
 Cause: IOError: not opened for reading
-demo.rb:4:in `read'
-demo.rb:4:in `oh_no'
+demo.rb:2:in 'IO#read'
+demo.rb:2:in 'Object#oh_no'
+demo.rb:8:in '<main>'
 ~~~
 
 ### Replace the logger in other gems

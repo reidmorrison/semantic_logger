@@ -87,7 +87,7 @@ Its 95th percentile weights each positive bucket by its count, at the bucket's m
 2<sup>(PositiveOffset + i + 0.5) × 2<sup>-Scale</sup></sup>, with `i` counted from 0, which is within
 one bucket of the durations recorded. Zeros are in no positive bucket, but counted in `ZeroCount`, so
 the query puts that count first, at 0: without it, a percentile leaves out every zero, and is too high
-for a histogram that has them, such as one of `record` with a count that is often 0:
+for a histogram that has them, such as one of `record` with a count that is often 0.
 
 For `http.server.request.duration`, which the demo of [Observability](observability.html) records:
 
@@ -162,7 +162,7 @@ use `String` for one with many, such as a request id.
 In production, have Semantic Logger write only to its own host: a local file, or an OpenTelemetry
 Collector on `localhost`. The agent then owns the network, its retries, and a buffer on disk, so a
 ClickHouse that is down or slow never reaches the application. Run the Collector beside each
-application, as a sidecar or one per host, with the `clickhouse` exporter of the quick start pointed
+application, as a sidecar or one per host, with the `clickhouse` exporter of [The Collector](#the-collector) pointed
 at your ClickHouse, and a persistent queue:
 
 ~~~yaml
@@ -199,5 +199,5 @@ Then choose how the application hands its entries to the Collector:
 
   Its queue holds 10,000 entries by default (`max_queue_size:`); once it is full, the entries dropped
   are counted, and reported on the internal logger. After `async_max_retries` failures in a row,
-  100 by default, the appender stops for good, until the process restarts: give
+  100 by default, the appender stops, until `SemanticLogger.reopen(force: true)` or a restart of the process: give
   `async_max_retries: -1` to keep trying through a long outage of the Collector.

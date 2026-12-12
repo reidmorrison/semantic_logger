@@ -7,6 +7,7 @@ require "semantic_logger/queue_processor/aside"
 require "semantic_logger/queue_processor/held_write"
 require "semantic_logger/queue_processor/batch_failure"
 require "semantic_logger/queue_processor/reopener"
+require "semantic_logger/queue_processor/worker_name"
 
 module SemanticLogger
   # Internal class that processes log messages from a queue on a separate thread.
@@ -77,11 +78,10 @@ module SemanticLogger
     #     Default: 30
     #
     #   async_max_retries: [Integer]
-    #     Maximum number of consecutive times to restart the worker thread after it raises an
-    #     exception while processing messages. Each restart first sleeps for `retry_count` seconds
-    #     (1s, then 2s, ...) as a back-off, unless a flush or close is waiting (see #flush), or the
-    #     process is exiting (see #process_exiting=). Once this many consecutive retries are
-    #     exhausted the thread stops instead of restarting. The counter resets to zero whenever a
+    #     Maximum number of times in a row that the worker thread carries on after a failure,
+    #     each after a back-off of `retry_count` seconds (1s, then 2s, ...), unless a flush or close
+    #     is waiting (see #flush), or the process is exiting (see #process_exiting=). At the next
+    #     failure in a row, it stops for good instead. The counter resets to zero whenever a
     #     message is processed successfully. A message or batch that the destination failed is
     #     written again after the back-off when the appender says that the write wrote none of it
     #     (see Subscriber#wrote_nothing?), up to HeldWrite::MAX_RESENDS times after the destination
@@ -199,15 +199,21 @@ module SemanticLogger
     # Nor does a thread that the worker thread may itself be waiting for wait for room on the full
     # queue (see #waited_on?): the message is dropped instead.
     def log(log)
-      enqueued = @inbox.push(log, wait: !(non_blocking? || stopped?)) { !stopped? && !waited_on? }
+      enqueued = @inbox.push(log, wait: !(non_blocking? || stopped?)) do
+        # A batching worker thread is woken before each wait for room, so that it makes room at
+        # once, rather than once the batch interval is up, such as when the queue holds fewer
+        # entries than a batch.
+        signal.set if batch?
+        !stopped? && !waited_on?
+      end
       # Reported at most once every dropped_message_report_seconds, with whether it was dropped
       # because the worker thread has stopped for good.
       message_dropped unless enqueued
 
       # For batches wake up the processing thread once the number of queued messages has been
-      # exceeded. Also wake it on a drop so it drains the full queue rather than waiting out the
-      # batch interval.
-      signal.set if batch? && (queue.size >= batch_size)
+      # reached. Also wake it once the queue is full, or on a drop, so it drains the full queue
+      # rather than waiting out the batch interval.
+      signal.set if batch? && (!enqueued || @inbox.full? || queue.size >= batch_size)
 
       enqueued
     end
@@ -318,7 +324,7 @@ module SemanticLogger
     # created the queue. Asks for no reopen of the appender: #reopen asks before it calls this.
     #
     # Called on the thread that reopens after the fork, which takes no lock (see #reopen). Called
-    # by Processor#reopen, through Appenders#renew_after_fork, before the appender is asked to
+    # by Processor#reopen, through Appenders::Writer#renew_after_fork, before the appender is asked to
     # reopen: the new worker thread has nothing to write until the processor's worker thread, which
     # asks first, hands it entries.
     def renew_after_fork
@@ -352,7 +358,7 @@ module SemanticLogger
       assigned        = Queue.new
       @thread         = Thread.new do
         assigned.pop
-        name_worker
+        WorkerName.apply(appender)
         process
       end
       @thread.tap { assigned << true }
@@ -367,16 +373,6 @@ module SemanticLogger
 
       @thread&.join(STOPPED_WORKER_WAIT_SECONDS)
       spawn_worker
-    end
-
-    # Name the worker thread after its appender, such as "SL File", short enough for tools that
-    # list threads, such as `top -H`, to tell the workers apart: Linux keeps only the first 15 bytes.
-    # The name is only a label, so when Ruby rejects it, for example for a class given a temporary
-    # name with a NUL byte, the thread carries on without one.
-    def name_worker
-      Thread.current.name = ["SL", appender.class.name&.split("::")&.last].compact.join(" ")
-    rescue StandardError
-      nil
     end
 
     # Separate thread for processing log messages.
@@ -425,7 +421,7 @@ module SemanticLogger
     # Returns [true|false] whether the calling thread is one that the worker thread may be waiting
     # for: the worker thread of an appender written to by the appender of this processor, which is
     # then the Appenders of the main Processor, while that appender's own queue is full, or a flush or
-    # close submitted to it, such as by the worker thread, waits for it (see Appenders#holding_up?).
+    # close submitted to it, such as by the worker thread, waits for it (see Appenders::Writer#holding_up?).
     # Otherwise the worker thread, if it waits at all, waits on another thread, which makes room.
     # Asked only once a log message finds the queue full, then before each wait for room.
     def waited_on? = appender.respond_to?(:holding_up?) && appender.holding_up?
@@ -504,7 +500,8 @@ module SemanticLogger
         return !@stack_overflow.nil? || release_requests unless write_batch_then_run(logs, commands)
         return true if @stack_overflow
 
-        signal.reset unless queue.size >= batch_size
+        # Stays set while a batch or a full queue waits, so that the next one is written at once.
+        signal.reset unless queue.size >= batch_size || @inbox.full?
       end
     end
 

@@ -96,7 +96,7 @@ module SemanticLogger
       end
 
       # Returns [Numeric] the seconds between the snapshots it writes. Only a metric appender has one,
-      # so it is given the snapshots (see Appenders#log_metrics).
+      # so it is given the snapshots (see Appenders::Writer#log_metrics).
       def metrics_interval = @metrics_interval
 
       # Returns [true|false] whether it writes Semantic Logger's own metrics too.
@@ -176,7 +176,7 @@ module SemanticLogger
       # Discards the snapshots inherited from the parent process in a forked child, which the parent
       # writes itself, unless the child was started by Process.daemon (see CoreExt::Process.daemon?),
       # then reopens the appender, when it can. Called by SemanticLogger.reopen, through
-      # Appenders#reopen.
+      # Appenders::Writer#reopen.
       def reopen
         one_at_a_time do
           forget_parent_snapshots

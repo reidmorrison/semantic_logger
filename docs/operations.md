@@ -29,8 +29,7 @@ thread, so unless those are re-opened in the child, logging quietly stops.
 
 ### It is automatic (default)
 
-As of v5 you do not need to do anything. Semantic Logger installs a `Process._fork` hook (Ruby 3.1
-and later) that calls `SemanticLogger.reopen` in the child after `fork`, `Process.fork`,
+As of v5 you do not need to do anything. Semantic Logger installs a `Process._fork` hook that calls `SemanticLogger.reopen` in the child after `fork`, `Process.fork`,
 `Process.daemon`, and `IO.popen("-")`, the calls that fork the Ruby process. That covers every
 forking framework (Puma, Unicorn, Resque, Spring, Phusion Passenger, parallel tests, and so on).
 `Kernel#system`, backticks, `spawn`, and `IO.popen` with a command start another program instead,
@@ -44,7 +43,7 @@ After a fork, that is the child's own thread, which reopens the appender before 
 
 In the child, the appenders that keep a connection open to their server leave the one they inherited
 to the parent, without closing it or writing to it, and connect again: `:http` and the appenders
-built on it (`:elasticsearch_http`, `:splunk_http`, `:loki`, `metric: :otlp`, and
+built on it (`:elasticsearch_http`, `:splunk_http`, `:loki`, `:otlp`, `metric: :otlp`, and
 `metric: :signalfx`), `:tcp`, `:syslog` and `:graylog` over TCP, `:kafka`, and `:rabbitmq`. Closing a TLS connection sends the
 server a `close_notify`, which ends the connection for the parent too, and over TLS the server
 cannot read what the parent writes after the child has written to it. When one of them cannot
@@ -519,16 +518,16 @@ SemanticLogger.stats
 The `processed`, `dropped`, and `failed` counters are cumulative since process startup. Reading `stats` is
 thread-safe and adds no locking to the logging hot path.
 
-Semantic Logger also warns when an entry has waited on the queue too long. Tune the threshold and how
-often it is checked:
+Semantic Logger also warns when an entry has waited on the queue longer than
+`SemanticLogger.lag_threshold_s` (30 seconds), checking every `SemanticLogger.lag_check_interval`
+entries (1,000 by default), which you can change:
 
 ~~~ruby
-# Warn when an entry has been on the queue longer than this many seconds ( default: 30 )
-SemanticLogger.lag_threshold_s
-
-# Number of messages to process between lag checks ( default: 1,000 )
 SemanticLogger.lag_check_interval = 1_000
 ~~~
+
+An appender added with `async: true` takes its own `lag_threshold_s:` and, when it is not batched,
+`lag_check_interval:`.
 
 If a sustained burst is overwhelming logging, reduce the volume by raising the log level, reduce the
 number of appenders, or speed up the slow appender.

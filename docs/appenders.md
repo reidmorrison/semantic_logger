@@ -157,7 +157,9 @@ immediately from `add_appender` instead of failing later on the logging thread.
 A missing directory is created, along with any missing above it, each time the file is opened, once
 the directives in the file name, such as `%Y` for the year or `%p` for the process id, are replaced.
 So `file_name: "log/%Y/app.log"` writes to `log/2026/app.log`, and to `log/2027/app.log` once the
-file is reopened in 2027, for example with `reopen_period: "1d"`. New directories get the
+file is reopened in 2027, for example with `reopen_period: "1d"`. (`reopen_period:` takes a number
+followed by `m`, `h`, or `d`, or a word for the unit, such as `"30m"`, `"1.5h"`, which is 90 minutes,
+`"1d"`, or `"24hours"`.) New directories get the
 permissions of the process umask, unless `permissions:` is given: then only the owner may write to
 them, and those whom `permissions:` lets read the log file may read and search them, so `0o640`
 creates them with `0o750`. The umask can restrict new directories further, though not the log file
@@ -238,27 +240,23 @@ The file, IO, and HTTP appenders can emit machine-readable output by choosing a 
 ~~~json
 {
   "timestamp": "ISO-8601",
+  "level": "trace|debug|info|warn|error|fatal",
+  "level_index": "0|1|2|3|4|5",
+  "message": "The message text without any colorization",
+  "name": "Name of the class that generated the log message. Including namespace, if any.",
 
+  "host": "Host name",
   "application": "Application name",
   "environment": "Custom Environment name",
-  "host": "Host name",
   "pid": "Process Id",
   "thread": "Thread name or id",
   "file": "filename",
   "line": "line number",
   "method": "Method that logged it, such as Order#submit",
 
-  "level": "trace|debug|info|warn|error|fatal",
-  "level_index": "0|1|2|3|4|5",
-  "message": "The message text without any colorization",
-  "name": "Name of the class that generated the log message. Including namespace, if any.",
-  "tags": ["tag_name 1", "tag_name 2"],
-  "duration": "Human readable duration",
   "duration_ms": "Duration in milliseconds",
-  "metric": "Name of the metric",
-  "metric_amount": "Size of the metric, usually 1",
-  "dimensions": {"region": "The metric's dimensions, when it has any"},
-
+  "duration": "Human readable duration",
+  "tags": ["tag_name 1", "tag_name 2"],
   "named_tags": {
     "tag1": "any named tags will be inside this named_tags tag",
     "tag2": "any named tags will be inside this named_tags tag"
@@ -279,6 +277,10 @@ The file, IO, and HTTP appenders can emit machine-readable output by choosing a 
       "stack_trace": ["line 1", "line 2"]
     }
   },
+
+  "metric": "Name of the metric",
+  "metric_amount": "Size of the metric, usually 1",
+  "dimensions": {"region": "The metric's dimensions, when it has any"},
 
   "trace_id": "32 hex digits of the trace the entry was logged in",
   "span_id": "16 hex digits of its span",
@@ -399,25 +401,26 @@ Semantic Logger fields map to ECS as follows:
 | `host` | `host.hostname` |
 | `application` | `service.name` |
 | `environment` | `service.environment` |
-| `exception` | `error.type` / `error.message` / `error.stack_trace` |
+| `exception` | `error.type` / `error.message` / `error.stack_trace` (the stack trace followed by each cause; with `log_exception_details`, the message followed by the exception's details) |
 | `duration` | `event.duration` (nanoseconds) |
 | `tags` | `tags` |
 | `named_tags` | `labels.*` |
-| `payload`, `metric`, `metric_amount`, `dimensions` | nested under a custom namespace (see below) |
+| `payload`, `metric`, `metric_amount`, `dimensions` | `<namespace>.payload.*`, `<namespace>.metric`, `<namespace>.metric_amount`, `<namespace>.dimensions` (see below) |
 
 ECS reserves the top-level field names it defines, so Semantic Logger data with no native ECS home
 (`payload`, `metric`, `metric_amount`, and `dimensions`) is nested under a custom top-level namespace,
 `semantic_logger` by default. A proper-noun namespace is
 [the approach ECS recommends](https://www.elastic.co/docs/reference/ecs/ecs-custom-fields-in-ecs) for
-custom fields, since it never collides with a current or future ECS field. Rename it with
-`namespace:`:
+custom fields, since it never collides with a current or future ECS field. So a payload field
+`order_id` is written as `semantic_logger.payload.order_id`. Rename the namespace with `namespace:`:
 
 ~~~ruby
 formatter = SemanticLogger::Formatters::Ecs.new(namespace: "my_app")
 SemanticLogger.add_appender(io: $stdout, formatter: formatter)
 ~~~
 
-Or set `namespace: nil` to merge the payload directly into ECS `labels` alongside the named tags:
+Or set `namespace: nil` to put them in ECS `labels` instead, alongside the named tags, as
+`labels.payload.*`, `labels.metric`, `labels.metric_amount`, and `labels.dimensions`:
 
 ~~~ruby
 formatter = SemanticLogger::Formatters::Ecs.new(namespace: nil)
@@ -487,9 +490,11 @@ Notes:
 * Rotating the file is left to the file appender, with `reopen_period:`, `reopen_size:`, or an external
   tool followed by `SemanticLogger.reopen`.
 * Each line holds at most `max_bytes:`, 1 MiB by default, the most that the receiver reads of one line
-  unless its `max_log_size` is raised. A longer line is cut until it fits: first the exception's stack
-  trace, then the body, each ending with `...[truncated]`, then the attributes, the largest first,
-  counted in the record's `droppedAttributesCount`.
+  unless its `max_log_size` is raised. A longer line is cut until it fits, the largest part of its
+  record first: the text of the body or of an attribute, such as the exception's stack trace or a
+  large payload value, is cut, ending with `...[truncated]`, and an attribute that is not text, or
+  whose text is too short to cut, is dropped, counted in the record's `droppedAttributesCount`. A line
+  that still does not fit, such as when `max_bytes:` is smaller than the resource, is written as it is.
 * The resource takes `application:`, `host:`, `environment:`, and `resource_attributes:` given to the
   formatter over `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, which win over the appender's own
   application, host, and environment. Each line holds the `process.pid` and the
@@ -545,9 +550,9 @@ SemanticLogger.add_appender(
 ~~~
 
 The query is applied after the request path, so it also works for the appenders built on top of the
-HTTP appender (`:elasticsearch_http`, `:splunk_http`, `:loki`, and the `:otlp` and `:signalfx`
-metric appenders), each of which appends its own path to the url. (`:otlp` appends `/v1/metrics`
-only to `url:`; it posts to an `endpoint:` as it is.) For example:
+HTTP appender (`:elasticsearch_http`, `:splunk_http`, `:loki`, `appender: :otlp`, and the `:otlp` and
+`:signalfx` metric appenders), each of which appends its own path to the url. (The `:otlp` appenders
+append `/v1/logs` or `/v1/metrics` only to `url:`; they post to an `endpoint:` as it is.) For example:
 
 ~~~ruby
 SemanticLogger.add_appender(
@@ -854,6 +859,10 @@ Or over UDP (the `syslog_protocol` gem is required):
 SemanticLogger.add_appender(appender: :syslog, url: "udp://myloghost:514")
 ~~~
 
+An IPv6 address is written in brackets, such as `udp://[::1]:514`. The host is looked up when the
+appender is added or reopened, rather than for each entry. As UDP does not wait for the server, an
+entry sent while no server listens is lost, without an error.
+
 Set the facility with one of Ruby's `::Syslog::LOG_*` facility constants (the default is
 `::Syslog::LOG_USER`). For remote syslog without the `syslog` gem, the same constants are available
 from `SemanticLogger::Formatters::Syslog`, for example `SemanticLogger::Formatters::Syslog::LOG_LOCAL0`:
@@ -976,8 +985,8 @@ Or over UDP:
 SemanticLogger.add_appender(appender: :graylog, url: "udp://localhost:12201")
 ~~~
 
-If not using Rails, the `facility` can be removed, or set to a custom string describing the
-application. Note: `:trace` level messages are mapped to `:debug`.
+The GELF `facility` is the application name; set another with `gelf_options: {facility: "my_app"}`.
+Note: `:trace` level messages are mapped to `:debug`.
 
 When the appender cannot connect over TCP as it is added, such as while the server is down or its
 name does not resolve, it reports `Could not connect` to the internal logger rather than raising, and
@@ -1363,7 +1372,8 @@ module Logentries
   class Formatter < SemanticLogger::Formatters::Json
     attr_accessor :token
 
-    def initialize(token)
+    def initialize(token, **args)
+      super(**args)
       @token = token
     end
 
@@ -1398,16 +1408,18 @@ Once entries have been sent, open the Loggly web interface, select Search, and s
 Papertrail accepts log entries over TLS TCP in syslog format:
 
 ~~~ruby
-config.semantic_logger.add_appender(
+SemanticLogger.add_appender(
   appender:   :syslog,
   url:        "tcp://something.papertrailapp.com:1234",
   tcp_client: {
     ssl: {
-      ca_file: File.join(Rails.root, "config", "papertrail-bundle.pem")
+      ca_file: "config/papertrail-bundle.pem"
     }
   }
 )
 ~~~
+
+In a Rails application, add it in an initializer.
 
 See [Papertrail's documentation](http://help.papertrailapp.com/kb/configuration/encrypting-remote-syslog-with-tls-ssl/)
 for more.
@@ -1551,14 +1563,14 @@ Each entry is stored as a document:
 > db.semantic_logger.findOne()
 {
 	"_id" : ObjectId("53a8d5b99b9eb4f282000001"),
-	"time" : ISODate("2014-06-24T01:34:49.489Z"),
-	"host_name" : "appserver1",
-	"pid" : null,
-	"thread_name" : "2160245740",
-	"name" : "Example",
+	"host" : "appserver1",
+	"application" : "my_application",
+	"time" : ISODate("2026-06-24T01:34:49.489Z"),
 	"level" : "info",
 	"level_index" : 2,
-	"application" : "my_application",
+	"pid" : 18934,
+	"thread" : "puma srv tp 001",
+	"name" : "Example",
 	"message" : "This message is written to mongo as a document"
 }
 ~~~

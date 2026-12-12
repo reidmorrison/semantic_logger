@@ -167,7 +167,8 @@ logger.time("sidekiq.job.duration", dimensions: lambda { |_result, error|
 
 Without a block, it is called with `nil` and `nil`. It is always called with these two arguments,
 so write it as `->(result, error) { ... }`, or as `->(*) { ... }` when it needs neither: a lambda
-that takes another number of arguments raises.
+that takes another number of arguments raises `ArgumentError` when it is called, which is reported as
+below, and the time is not recorded.
 
 It is called only while `collecting_metrics?` (below) is `true`. Until then, `time` with a block only
 calls the block, without reading the clock, and `time` without one returns `false`, as it does
@@ -1278,7 +1279,9 @@ Pass a class to `capture_semantic_logger_metrics(Signup) { ... }`, or `on: Signu
 ### Without the helpers
 
 Stub a `CaptureLogEvents` in for a class's logger, or for the processor, and read its
-`metric_events`. Standing in for the processor, it also keeps in `snapshots` each
+`metric_events` (the example uses Minitest's `stub`, which Minitest 6 defines only with the
+`minitest-mock` gem; with RSpec, use
+`allow(Signup).to receive(:logger).and_return(capture)`). Standing in for the processor, it also keeps in `snapshots` each
 `SemanticLogger::Metric::Snapshot` that the collector gives it, as the metric appenders would be
 given them:
 

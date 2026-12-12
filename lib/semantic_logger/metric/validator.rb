@@ -43,7 +43,7 @@ module SemanticLogger
 
       # Returns [Symbol|nil] why the metric is dropped, or nil when it can be recorded. Never warns.
       #
-      # kind: :counter, :histogram, or :gauge.
+      # kind: :counter, :histogram, :gauge, or :up_down_counter.
       def self.problem(kind, name, value, dimensions)
         if !(name.is_a?(String) || name.is_a?(Symbol)) || name.empty?
           :name

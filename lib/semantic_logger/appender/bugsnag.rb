@@ -30,11 +30,13 @@ module SemanticLogger
       #     Proc: Only include log messages where the supplied Proc returns true
       #           The Proc must return true or false.
       def initialize(level: :error, **args, &block)
-        raise "Bugsnag only supports :info, :warn, or :error log levels" unless %i[info warn error
-                                                                                   fatal].include?(level)
+        unless %i[info warn error fatal].include?(level)
+          raise(ArgumentError, "Bugsnag only supports the :info, :warn, :error, or :fatal levels")
+        end
 
-        # Replace the Bugsnag logger so that we can identify its log messages and not forward them to Bugsnag
-        ::Bugsnag.configure { |config| config.logger = SemanticLogger[Bugsnag] }
+        # Replace the Bugsnag logger so that we can identify its log messages and not forward them to Bugsnag.
+        # Named with a String, since the bare constant here is this appender class.
+        ::Bugsnag.configure { |config| config.logger = SemanticLogger["Bugsnag"] }
 
         super
       end

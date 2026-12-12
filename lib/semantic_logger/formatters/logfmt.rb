@@ -4,15 +4,16 @@ module SemanticLogger
   module Formatters
     # Produces logfmt formatted messages
     #
-    # The following fields are extracted from the raw log and included in the formatted message:
-    #   :timestamp, :level, :name, :message, :duration, :tags, :named_tags
+    # Writes the time key, `level`, `name`, `message`, `duration`, `duration_ms`, `tag`, the tags,
+    # named tags, and payload, and the exception fields below. Host, application, environment, pid,
+    # thread, call site, and metric fields are not written.
     #
     # E.g.
     #   timestamp="2020-07-20T08:32:05.375276Z" level=info name="DefaultTest" base="breakfast"
     #   spaces="second breakfast" double_quotes="\"elevensies\"" single_quotes="'lunch'" tag="success"
     #
-    # All timestamps are ISO8601 formatteed
-    # All user supplied values are escaped and surrounded by double quotes to avoid ambiguious message delimeters
+    # Timestamps are ISO 8601 unless `time_format:` says otherwise.
+    # All user supplied values are escaped and surrounded by double quotes to avoid ambiguous message delimiters
     # `tags` are treated as keys with boolean values.
     # In every key (tags, named tags, payload), spaces, control and format characters, `=`, and `"`
     # are replaced with `_`, so that untrusted data cannot inject fields or lines, or disguise a key.
@@ -27,7 +28,7 @@ module SemanticLogger
     # An exception is emitted as `exception_name`, `exception_message`, `stack_trace`, and `cause`,
     # and with `log_exception_details` also `exception_details`.
     #
-    # Futher Reading https://brandur.org/logfmt
+    # Further Reading https://brandur.org/logfmt
     class Logfmt < Raw
       # The entry's own fields in the Raw hash, written in this order after the time key.
       ENTRY_FIELDS = %i[level name message duration duration_ms].freeze

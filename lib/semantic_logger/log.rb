@@ -18,13 +18,13 @@ module SemanticLogger
   #   Text message to be logged
   #
   # payload
-  #   Optional Hash or Ruby Exception object to be logged
+  #   Optional Hash of data to be logged with the message
   #
   # time
   #   The time at which the log entry was created
   #
   # duration
-  #   The time taken to complete a measure call
+  #   Milliseconds that a measure call took, or the duration: that a log call supplied
   #
   # tags
   #   Any tags active on the thread when the log call was made
@@ -36,7 +36,7 @@ module SemanticLogger
   #   Ruby Exception object to log
   #
   # metric [Object]
-  #   Object supplied when measure_x was called
+  #   The metric: that the log call supplied, usually a String name
   #
   # backtrace [Array<String>]
   #   The backtrace of the code that made the log call: the one the log call supplied, or the one

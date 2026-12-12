@@ -37,7 +37,7 @@ module SemanticLogger
     # when it answers #source_captures (see Formatters::Base#source_captures), other than this
     # appender itself, when it formats its own entries with #call.
     #
-    # The appenders that are added run them (see Appenders#capture): each capture once for each entry,
+    # The appenders that are added run them (see Appenders#current_captures): each capture once for each entry,
     # however many appenders return it, so return the same object each time, such as a constant, and
     # only for an entry that one of them writes at its level (see #writes_level?). The capture decides
     # anything more, such as to take a backtrace only for an entry without an exception. Keep them
@@ -127,7 +127,7 @@ module SemanticLogger
     end
 
     # Returns [Numeric|nil] the seconds between the snapshots of metrics that this appender writes, for
-    # a metric appender (see Metric::Snapshots), which is given them (see Appenders#log_metrics).
+    # a metric appender (see Metric::Snapshots), which is given them (see Appenders::Writer#log_metrics).
     # Nil for any other appender, which is never given one.
     def metrics_interval
       nil
@@ -324,7 +324,7 @@ module SemanticLogger
     # otherwise stop an asynchronous appender's thread, since that rescues only a StandardError.
     #
     # A SystemStackError is raised as it is, so that rescuing StandardError does not swallow it:
-    # the thread that overflowed must not keep writing (see Appenders#log).
+    # the thread that overflowed must not keep writing (see Appenders::Writer#log).
     #
     # The block, when given, turns the formatter's output into what the appender sends, such as
     # its JSON. An error doing so is also caused by the content of the message.
@@ -358,10 +358,10 @@ module SemanticLogger
     end
 
     # Returns [String] why #format_batch cannot format a batch with the formatter, and what to do
-    # instead, or nil when it can. It needs a formatter that implements #batch(logs, logger), which a
-    # formatter block or Proc does not, other than this appender itself, which is its own formatter
-    # when it implements #call, and whose #batch is the appender's own. Such an appender sets the
-    # format of each entry that its destination takes, so the only advice for it is `batch: false`.
+    # instead, or nil when it can. It needs a formatter that implements #batch(logs, logger). A
+    # formatter block or Proc does not. Nor does this appender itself when it is its own formatter (it
+    # implements #call): its #batch is the appender's #batch, not a formatter's. Such an appender sets
+    # the format of each entry that its destination takes, so the only advice for it is `batch: false`.
     #
     # #format_batch raises with it, and a #batch_refusal that answers for a #batch that calls
     # #format_batch, such as that of Appender::Http, returns it, so that both give the same answer.

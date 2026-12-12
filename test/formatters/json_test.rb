@@ -148,6 +148,16 @@ module SemanticLogger
           assert_equal({"user" => "joe"}, parsed["named_tags"])
         end
 
+        it "writes the time, level, message, and name first, so that a line cut off at its end keeps them" do
+          log.message = "Hello World"
+          log.payload = {first: 1}
+
+          expected = %({"timestamp":"2017-01-14T08:32:05.375276Z","level":"debug","level_index":1,) +
+                     %("message":"Hello World","name":"JsonTest","host":"test_host",)
+
+          assert formatter.call(log, appender).start_with?(expected), "Expected the line to start with #{expected}"
+        end
+
         it "serializes an exception" do
           begin
             raise "Oh no"

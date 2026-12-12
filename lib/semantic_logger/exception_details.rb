@@ -15,9 +15,10 @@ module SemanticLogger
     # would raise, so that the detail would be lost, and on Ruby 3.2 String#delete_prefix does not
     # delete an invalid prefix, so that the message would be returned with it.
     #
-    # Never raises, so that an exception's own #detailed_message cannot stop a log entry being
-    # written, nor its #message, which Ruby's #detailed_message calls: as Utils.exception_message,
-    # that includes a ScriptError, such as the NotImplementedError of an abstract #message.
+    # Never raises a StandardError or a ScriptError, so that neither an exception's own
+    # #detailed_message nor its #message, which Ruby's #detailed_message calls, can stop a log entry
+    # being written. As in Utils.exception_message, ScriptError is included for the
+    # NotImplementedError of an abstract #message.
     def self.extract(exception, source: false)
       detailed = full_detailed_message(exception, source)
       return unless detailed

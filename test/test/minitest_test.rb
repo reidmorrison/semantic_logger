@@ -46,6 +46,51 @@ class MinitestHelpersTest < Minitest::Test
       assert_raises(ArgumentError) { semantic_logger_events(User) { User.new.enable! } }
     end
 
+    it "restores the class's logger afterwards, even when the block raises" do
+      original = User.logger
+      assert_raises(ZeroDivisionError) { semantic_logger_events(klass: User) { 1 / 0 } }
+
+      assert_same original, User.logger
+    end
+
+    it "restores the processor afterwards, even when the block raises" do
+      original = SemanticLogger::Logger.processor
+      assert_raises(ZeroDivisionError) { semantic_logger_events { 1 / 0 } }
+
+      assert_same original, SemanticLogger::Logger.processor
+    end
+
+    it "needs no mocking library, under plain Minitest without minitest/mock" do
+      script = <<~RUBY
+        require "minitest"
+        require "semantic_logger"
+        abort "Object#stub is defined" if Object.method_defined?(:stub) || Object.private_method_defined?(:stub)
+
+        class PlainMinitestTest < Minitest::Test
+          include SemanticLogger::Test::Minitest
+
+          class User
+            include SemanticLogger::Loggable
+          end
+
+          def test_helpers
+            assert_equal ["all"], semantic_logger_events { SemanticLogger["X"].info("all") }.map(&:message)
+            assert_equal ["user"], semantic_logger_events(klass: User) { User.logger.info("user") }.map(&:message)
+            assert_equal ["any"], semantic_logger_events(silence: nil) { SemanticLogger["X"].info("any") }.map(&:message)
+            assert_metric(semantic_logger_metrics { SemanticLogger["X"].increment("x") }, name: "x")
+            assert_metric(semantic_logger_metrics(klass: User) { User.logger.increment("u") }, name: "u")
+          end
+        end
+
+        exit(Minitest.run(["--seed", "1"]) ? 0 : 1)
+      RUBY
+      require "open3"
+      output, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script)
+
+      assert_predicate status, :success?, output
+      assert_includes output, "1 runs, 5 assertions, 0 failures, 0 errors"
+    end
+
     it "captures events below the global default level" do
       original_level = SemanticLogger.default_level
       SemanticLogger.default_level = :error
@@ -56,6 +101,63 @@ class MinitestHelpersTest < Minitest::Test
       ensure
         SemanticLogger.default_level = original_level
       end
+    end
+  end
+
+  describe "SemanticLogger::Test::SingletonMethodStub" do
+    let(:stub_class) { SemanticLogger::Test::SingletonMethodStub }
+
+    it "puts back the method that the object defines itself" do
+      object = Object.new
+      def object.value = :original
+
+      assert_equal :stubbed, stub_class.with(object, :value, :stubbed) { object.value }
+      assert_equal :original, object.value
+    end
+
+    it "removes the stub of a method that the object inherits" do
+      parent = Class.new { def self.value = :inherited }
+      child  = Class.new(parent)
+
+      stub_class.with(child, :value, :stubbed) { assert_equal :stubbed, child.value }
+
+      assert_equal :inherited, child.value
+      refute child.singleton_class.method_defined?(:value, false)
+    end
+
+    it "keeps the method private when it was" do
+      object = Object.new
+      object.singleton_class.send(:define_method, :value) { :original }
+      object.singleton_class.send(:private, :value)
+
+      stub_class.with(object, :value, :stubbed) { assert_equal :stubbed, object.value }
+
+      assert_equal :original, object.send(:value)
+      assert object.singleton_class.private_method_defined?(:value, false)
+    end
+
+    it "raises NameError for a method the object does not have, as Object#stub does" do
+      assert_raises(NameError) { stub_class.with(Object.new, :value, 1) { flunk "must not yield" } }
+    end
+
+    it "nests, putting back each method in turn" do
+      object = Object.new
+      def object.value = :original
+
+      stub_class.with(object, :value, :outer) do
+        stub_class.with(object, :value, :inner) { assert_equal :inner, object.value }
+
+        assert_equal :outer, object.value
+      end
+
+      assert_equal :original, object.value
+    end
+
+    it "yields the object, and returns the block's value" do
+      object = Object.new
+      def object.value = :original
+
+      assert_equal [object, 1], stub_class.with(object, :value, 1) { |yielded| [yielded, object.value] }
     end
   end
 

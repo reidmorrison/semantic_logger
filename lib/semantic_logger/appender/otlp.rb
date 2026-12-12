@@ -37,8 +37,8 @@
 # message or an exception, is left out, unless `metrics: true` is given, since it is meant for the
 # metric appenders.
 #
-# While it is open, the trace of each log call is captured, for its formatter to write (see
-# Subscriber#formatter=).
+# While the appender is added, the trace context of each log call is captured on the thread that
+# logged it, for its formatter to write (see Subscriber#source_captures).
 module SemanticLogger
   module Appender
     class Otlp < SemanticLogger::Appender::Http

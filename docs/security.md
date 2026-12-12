@@ -208,8 +208,8 @@ costs a few microseconds for a typical payload, off the application's own thread
 
 `on_log` subscribers and logger filters run earlier, on the thread that logs the entry, and receive it
 as it was logged. The [Rollbar](appenders.html#rollbar) integration is one: it sends `log.to_h`, so
-its entries are not redacted. So do the [testing helpers](testing.html), which capture entries as they
-were logged.
+its entries are not redacted. The [testing helpers](testing.html) also capture entries as they were
+logged, before redaction.
 
 When an entry cannot be redacted, for example because a Proc raises an error, the field is replaced
 with `{redaction_failed: "ErrorClass"}`, never written as it is. The error's class, and where it was
@@ -377,4 +377,4 @@ Auditing the resolved dependency versions for known advisories is the responsibi
 the consuming application, which should run a tool such as
 [bundler-audit](https://github.com/rubysec/bundler-audit) against its own
 `Gemfile.lock`. Pinning dependencies with a committed lockfile, and verifying it in CI
-with `bundle install --frozen`, prevents an unexpected dependency from being pulled in.
+with `BUNDLE_FROZEN=true bundle install`, prevents an unexpected dependency from being pulled in.

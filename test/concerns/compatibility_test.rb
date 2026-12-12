@@ -14,6 +14,16 @@ class CompatibilityTest < Minitest::Test
       assert_equal :info, log.level
     end
 
+    it "#add treats a nil severity as UNKNOWN, as Ruby's Logger does" do
+      log = nil
+      SemanticLogger::Logger.processor.stub(:log, ->(_log) { log = _log }) do
+        logger.add(nil, "hello world")
+      end
+
+      assert_equal "hello world", log.message
+      assert_equal :error, log.level
+    end
+
     it "#log" do
       log = nil
       SemanticLogger::Logger.processor.stub(:log, ->(_log) { log = _log }) do

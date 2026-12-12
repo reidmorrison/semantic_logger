@@ -198,6 +198,102 @@ class AppendersTest < Minitest::Test
       # end
     end
 
+    describe "#writer" do
+      it "writes to the appenders as they are after each change" do
+        first  = InMemoryAppender.new
+        second = InMemoryAppender.new
+        appenders << first
+        appenders.push(second)
+
+        assert_equal [first, second], appenders.writer.members
+        assert_predicate appenders.writer.members, :frozen?
+
+        appenders.reverse!
+
+        assert_equal [second, first], appenders.writer.members
+
+        appenders.delete(second)
+
+        assert_equal [first], appenders.writer.members
+      end
+
+      it "writes to the appenders as they are when a block raises after the list changed" do
+        first  = InMemoryAppender.new
+        second = InMemoryAppender.new
+        appenders.push(first, second)
+
+        assert_raises(RuntimeError) do
+          appenders.delete_if { |appender| appender.equal?(first) || raise("boom") }
+        end
+
+        assert_equal [second], appenders.to_a
+        assert_equal [second], appenders.writer.members
+
+        # Two appenders, since Ruby 4.0 does not call the block of sort_by! for one.
+        appenders << first
+        assert_raises(RuntimeError) { appenders.sort_by! { raise "boom" } }
+
+        assert_equal [second, first], appenders.writer.members
+      end
+
+      # On JRuby every method of the list holds its monitor, so a write that went through the list
+      # held it while it waited on an appender, and a worker thread asking #holding_up? waited for it.
+      it "never goes through the list to write or answer" do
+        appender = InMemoryAppender.new
+        appenders << appender
+        appenders.define_singleton_method(:each) { |*| raise "the list was gone through" }
+        appenders.define_singleton_method(:any?) { |*| raise "the list was gone through" }
+        log = SemanticLogger::Log.new("Test", :info)
+        log.message = "hello"
+
+        appenders.writer.log(log)
+        appenders.writer.flush
+        appenders.writer.process_exiting = false
+
+        refute_predicate appenders.writer, :holding_up?
+        refute_predicate appenders.writer, :worker_thread?
+        assert_equal "hello", appender.message.message
+      end
+
+      it "is the writer of the copy, not of the original, for a copy" do
+        appender = InMemoryAppender.new
+        appenders << appender
+        copy = appenders.dup
+        copy.clear
+
+        assert_equal [appender], appenders.writer.members
+        assert_empty copy.writer.members
+        refute_same appenders.writer, copy.writer
+      end
+
+      it "shows only its appenders when inspected" do
+        appender = InMemoryAppender.new
+        appenders << appender
+        appenders.writer.instance_variable_set(:@skipped, {appender => Object.new.tap { |o| def o.inspect = "secret" }})
+
+        assert_equal "#<SemanticLogger::Appenders::Writer #{[appender].inspect}>", appenders.writer.inspect
+        refute_includes appenders.writer.inspect, "secret"
+      end
+
+      it "names the processor's worker thread SL Appenders" do
+        processor = SemanticLogger::Processor.new
+        processor.log(SemanticLogger::Log.new("Test", :info))
+        processor.flush
+
+        assert_equal "SL Appenders", processor.thread.name
+      ensure
+        processor&.close
+      end
+
+      it "is what the processor's worker thread writes through" do
+        processor = SemanticLogger::Processor.new
+
+        assert_same processor.appenders.writer, processor.appender
+      ensure
+        processor&.close
+      end
+    end
+
     describe "#close" do
       it "returns true once every appender was asked to close, when the internal logger writes no traces" do
         capture_logger.level = :warn

@@ -51,7 +51,10 @@ module SemanticLogger
       #   time_format: [String|Symbol|nil]
       #     See Time#strftime for the format of this string.
       #     :iso_8601 Outputs an ISO8601 Formatted timestamp.
-      #     :ms       Output in miliseconds since epoch.
+      #     :rfc_3339 RFC 3339 in UTC, e.g. "2026-12-12T15:27:20+00:00".
+      #     :ms       Output in milliseconds since epoch.
+      #     :seconds  Float seconds since epoch.
+      #     :none     The Time itself, for formatters that return a Hash.
       #     :notime   Returns an empty string for time ( no time is output ).
       #     Default: '%Y-%m-%d %H:%M:%S.%<precision>N'
       #   log_host: [Boolean]
@@ -59,6 +62,9 @@ module SemanticLogger
       #     Default: true
       #   log_application: [Boolean]
       #     Whether or not to include application name in logs
+      #     Default: true
+      #   log_environment: [Boolean]
+      #     Whether or not to include the environment name in logs
       #     Default: true
       #   precision: [Integer]
       #     How many fractional digits to log times with.
@@ -73,8 +79,9 @@ module SemanticLogger
       #     when logging data that may contain attacker-controlled content.
       #     Note: Has no effect on structured formatters such as :json, which
       #     already escape control characters via JSON encoding, except that
-      #     :loki and :open_telemetry, which write the exception's stack trace
-      #     as text, escape its backtrace lines and the messages of its causes.
+      #     :loki, :open_telemetry, :ecs, and :new_relic_logs, which write the
+      #     exception's stack trace as text, escape its backtrace lines and the
+      #     messages of its causes.
       #     Default: false (preserve newlines and ANSI colors in text output)
       #   log_exception_details: [true|false|:with_source]
       #     Whether to log the detail that Ruby's Exception#detailed_message adds to an

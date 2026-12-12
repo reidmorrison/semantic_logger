@@ -83,9 +83,10 @@ module SemanticLogger
       #     Default: 30
       #
       #   async_max_retries: [Integer]
-      #     Maximum number of consecutive times to restart the worker thread (with a back-off)
-      #     after it raises an exception while processing messages, before giving up and stopping
-      #     the thread. The counter resets after any message is processed successfully.
+      #     Maximum number of times in a row that the worker thread carries on after a failure,
+      #     each after a back-off of `retry_count` seconds (1s, then 2s, ...). At the next failure
+      #     in a row, it stops for good instead. The counter resets after any message is processed
+      #     successfully.
       #     Once stopped, messages are dropped when the queue is full, rather than block.
       #     -1: Retry indefinitely and never stop the thread (the pre-v5 behaviour).
       #     Default: 100
@@ -111,7 +112,7 @@ module SemanticLogger
       # between writes, without waiting for it (see QueueProcessor#hand_over), so that a slow
       # destination holds up nobody else. What the appender raises is reported, whatever its class,
       # not raised on the worker thread, since it is no failure to write a log message: it backs off
-      # for none. Except a stack overflow, which is raised, as Appenders#log_metrics raises it, for
+      # for none. Except a stack overflow, which is raised, as Appenders::Writer#log_metrics raises it, for
       # the worker thread to hand over to a new one.
       #
       # When no worker thread runs, each snapshot handed over is given to the appender on a thread of

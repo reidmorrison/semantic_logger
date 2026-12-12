@@ -110,12 +110,14 @@ test. The available checks are:
 | `message` | Exact match of the text message. |
 | `message_includes` | Partial (substring) match of the message. |
 | `level` | Log level: `:trace`, `:debug`, `:info`, `:warn`, `:error`, `:fatal`. |
+| `level_index` | Numeric form of the level. |
 | `payload` | Exact match of the payload Hash. |
 | `payload_includes` | Partial match: the given keys/values, ignoring any others. |
 | `tags` | Tags active on the thread when logged. |
 | `named_tags` | Named tags active on the thread when logged. |
 | `name` | Class name of the logger. |
 | `exception` | The Ruby exception that was logged. |
+| `exception_includes` | Partial match of the exception's attributes, such as `{message: "timeout"}`. |
 | `metric` | The metric name. |
 | `metric_amount` | The metric amount. |
 | `dimensions` | The metric dimensions. |
@@ -125,6 +127,9 @@ test. The available checks are:
 | `backtrace` | The backtrace, if any: the one the log call supplied, or the one captured for each entry at `:error` and above. |
 | `call_site` | Where the entry was logged, a `SemanticLogger::CallSite`, when the level is at or above `SemanticLogger.call_site_level`, or the log call supplied one. |
 | `thread_name` | Name of the thread that logged the entry, or its object id when the thread has no name. |
+
+An expected value that is a Class matches by type, and `:nil` asserts the attribute is `nil`, for
+example `time: Time, exception: :nil`.
 
 ### Match part of a message or payload
 
@@ -240,8 +245,7 @@ end
 ~~~
 
 Every argument is optional, so you assert only on what matters to the test. The available checks are
-the same as the [Minitest table above](#step-3-assert-on-the-events), plus `message_includes`,
-`payload_includes`, and `exception_includes` for partial matches:
+the same as the [Minitest table above](#step-3-assert-on-the-events):
 
 ~~~ruby
 expect(events[0]).to be_a_semantic_logger_event(
@@ -251,7 +255,7 @@ expect(events[0]).to be_a_semantic_logger_event(
 )
 ~~~
 
-An expected value that is a Class matches by type, and `:nil` asserts the attribute is `nil`:
+As in Minitest, an expected value that is a Class matches by type, and `:nil` asserts the attribute is `nil`:
 
 ~~~ruby
 expect(events[0]).to be_a_semantic_logger_event(time: Time, exception: :nil)
@@ -319,6 +323,11 @@ configured appenders or their formats.
 ~~~ruby
 logger = SemanticLogger::Test::CaptureLogEvents.new
 ~~~
+
+The examples below stub with Minitest's `stub`, which Minitest 6 and later only define with the
+`minitest-mock` gem: add it to your Gemfile and `require "minitest/mock"`. (The
+`SemanticLogger::Test::Minitest` helpers do not need it.) Other frameworks use their own stubbing, for example
+RSpec's `allow(SemanticLogger::Logger).to receive(:processor).and_return(logger)`.
 
 Stub it onto a single class to capture just that class's logging:
 

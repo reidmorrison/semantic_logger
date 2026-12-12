@@ -62,6 +62,10 @@ To log everything, set the global default to `:trace`:
 SemanticLogger.default_level = :trace
 ~~~
 
+It also takes the level as a String, such as `"warn"`, or as a Ruby `Logger` level, such as
+`Logger::WARN`, and keeps it as its Symbol. It raises `ArgumentError` for nil or an unknown level,
+and the default level is left as it was.
+
 Every logger uses this global default unless it has been given its own level. Once a logger has an
 explicit level, changing `SemanticLogger.default_level` no longer affects it. An appender does not
 use the global default: without a level of its own it writes every entry that the loggers emit, and
@@ -962,7 +966,8 @@ every other formatter, including `:one_line` and the syslog formatters, so their
 change. The syslog appender also turns it off for the formatter it uses with a local syslog daemon.
 When enabled, `:one_line` joins the detail onto the same line, after ` -- `. With the `:json`
 formatter and the others built on `:raw`, it adds an `exception.details` field (and `details`
-within each `cause`), which `:logfmt` writes as `exception_details`. `:loki` writes the logged
+within each `cause`), which `:logfmt` writes as `exception_details`; `:ecs` and `:new_relic_logs`
+append it to `error.message`, on a line of its own. `:loki` writes the logged
 exception's detail as `exception_details` in the structured metadata:
 
 ```ruby
@@ -1048,7 +1053,7 @@ on the entry from `#source_captures`: Semantic Logger calls each with the entry 
 logged it, after the `on_log` subscribers, while the appender is added. A capture keeps an object for
 the appender with `log.capture(key, value)`, which formatters do not write, and the appender reads it
 with `log.captured(key)`. A capture can also take a backtrace with `log.capture_backtrace!`, which
-keeps one that the entry already has:
+does nothing when the entry already has one:
 
 ~~~ruby
 class SimpleAppender < SemanticLogger::Subscriber

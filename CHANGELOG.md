@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
-## [6.0.0.beta1] 2026-11-29
+## [6.0.0.beta1] 2026-12-12
 
 See [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
 and [Metrics](https://logger.reidmorrison.com/metrics.html).
@@ -35,8 +35,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 - `formatter: :otlp_json_lines` writes each log entry as one line of OTLP JSON, a `LogsData` with the
   resource of the process, the scope of its logger, and its log record, as `appender: :otlp` sends it,
   for the OpenTelemetry Collector's `otlpjsonfile` receiver. Each line is capped at `max_bytes:`,
-  1 MiB by default: a longer one is cut, first the stack trace, then the body, then the largest
-  attributes.
+  1 MiB by default: a longer one is cut, the largest part of its record first, whether that is a
+  payload value, the stack trace, or the body.
 - Every logger has `increment(name, amount = 1, unit: nil, dimensions: nil)` for a counter,
   `time(name, duration: nil, dimensions: nil) { ... }` for a histogram of durations in seconds (it
   times the block and returns its result, or records a `duration:` given in milliseconds; when the
@@ -235,6 +235,12 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Changed
 
+- The `:json` formatter writes `timestamp`, `level`, `level_index`, `message`, and `name` first, then
+  `host`, `application`, and `environment`, so that a line whose end is cut off, as a container runtime
+  can cut a long line, still holds them. Only the order of the fields changed. The order comes from
+  `Formatters::Raw`, so the Hash of `Log#to_h`, the other formatters built on `Raw`, and the documents
+  that the `:mongodb` appender stores have it too. From pull request #322 by Francesco Belladonna. See
+  [`:json` writes the time, level, message, and name first](https://logger.reidmorrison.com/upgrading.html#json-writes-the-time-level-message-and-name-first).
 - The `:rabbitmq` appender declares its queue as durable, since RabbitMQ 4.3 and later refuse by
   default the queue that is not durable that it declared before, so that no entry was written. On
   RabbitMQ 4.2 and earlier, a queue that v5 declared must be deleted first, or kept with
@@ -422,12 +428,65 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 
 ### Fixed
 
+- `SemanticLogger.default_level=` raises `ArgumentError` for nil or an unknown level and keeps the level
+  it had, and stores a String or Ruby `Logger` level as its Symbol, so that the `USR2` handler of
+  `add_signal_handler` no longer raises after `default_level = "warn"`. `backtrace_level=` also stores
+  its level as a Symbol.
+- `logger.measure(level, ...)` and `logger.backtrace(level: ...)` log a String or Ruby `Logger` level as
+  its Symbol, rather than writing `2` or `"info"` as the level.
+- `logger.tagged(nil) { |logger| ... }` and `logger.tagged("") { |logger| ... }` yield the logger, as other
+  tags do, rather than nil.
+- `logger.add(nil, message)` logs at `:error`, Ruby `Logger`'s UNKNOWN, as Ruby's `Logger` does, rather
+  than raising `ArgumentError`.
+- With json 3, the JSON formatters write one value, the later one, for keys that JSON names alike, such
+  as `:user` and `"user"` in a payload or the named tags, rather than losing the entry.
+- `:ecs` and `:new_relic_logs` write each cause of the logged exception after its stack trace and, with
+  `log_exception_details`, its details after its message, as the other formatters built on `:raw` do.
+- `:ecs` writes `@timestamp` with any `time_key:`, rather than `null`.
+- `:new_relic_logs` treats a named tag whose key is a String, such as `"message"`, as a conflict with the
+  entry's own field, rather than writing the key twice.
+- `formatter: {color: {color_map: {...}}}` accepts a Hash, with Symbol or String keys, as documented,
+  rather than raising `ArgumentError`. So does the `:graylog` appender's `level_map:`.
+- The `:raw`, `:json`, `:logfmt`, `:ecs`, and `:fluentd` formatters no longer raise when called without
+  an appender.
+- The `:syslog` appender with a `udp://` url sends to an IPv6 address in brackets, or to a host with only
+  IPv6 addresses, through a socket connected once when it is opened or reopened, rather than looking up
+  the host for each entry. A host that does not resolve when the appender is added is reported, and the
+  next write connects. An entry sent while no server listens is lost without an error, as before, and
+  one sent while the host has no route raises, as before, so that it is counted.
+- The `:elasticsearch` and `:opensearch` appenders leave the nested option Hashes they are given, such as
+  `transport_options: {headers: ...}`, unchanged, so that they can be frozen or shared.
+- The HTTP appenders take `ssl: nil` as no options, rather than raising `NoMethodError` for an https url.
+- The `:bugsnag` appender no longer sends the messages of Bugsnag's own logger to Bugsnag, and raises
+  `ArgumentError` for an unsupported level.
+- The file appender opens the log file again at the next write after a reopen that raised, rather than
+  writing to the closed file until its next scheduled reopen.
+- The file appender's `reopen_period:` takes a fraction in the next smaller unit, so that `"0.5h"` is 30
+  minutes, rather than truncating it, which reopened the file at every write. It still takes the unit as
+  a word, such as `"24hours"`. Anything else, such as `"1month"`, which it read as one minute, or
+  `"1h30m"`, which it read as one hour, raises `ArgumentError` when the appender is created.
+- `SemanticLogger::Test::Minitest#semantic_logger_events` and `#semantic_logger_metrics` work with
+  Minitest 6 without the `minitest-mock` gem, rather than raising `NoMethodError` for `stub`.
+- `SemanticLogger::Test::RSpec#capture_semantic_logger_events` and `#capture_semantic_logger_metrics`,
+  given a class, put back the class's logger once the block returns, rather than leaving it stubbed for
+  the rest of the example.
+- On JRuby, writing to the appenders no longer holds the list of appenders, so that an async appender
+  that logs while the main queue is full no longer deadlocks, and the flush at exit no longer waits out
+  the back-off of a failing async appender, or for another thread adding, flushing, or closing an
+  appender.
+- A batching appender whose `max_queue_size` is smaller than its `batch_size` writes as soon as its queue
+  is full, rather than making the logging threads wait out `batch_seconds`.
+- On JRuby, the garbage collection logger reads collection durations in milliseconds, so that it logs the
+  collections above its threshold, 100 ms by default, with their true duration.
+- In synchronous mode, entries logged aside, such as the summary that a `Metric::Summary` writes during a
+  flush, no longer get the call site, backtrace, or span of the thread that flushed them.
 - Logging no longer stops when the `SemanticLogger.sensitive_keys` raise an error that is not a
-  `StandardError`, such as `NotImplementedError`, and its message, which can hold the value being
+  `StandardError`: a `ScriptError` (such as `NotImplementedError`), `SecurityError`, or `NoMemoryError`, and its message, which can hold the value being
   redacted, is no longer written to the internal logger, for log entries, or for nested metric dimensions
   that `observe_metrics` blocks report. The field, or metric series, that cannot be redacted is never
-  written. After an exception of any other class, a log entry is not written, and those after it are,
-  and its message is not reported either, other than that of a stack overflow.
+  written. When the sensitive keys raise any other exception, such as `Interrupt`, the entry
+  is not written, since it may not have been redacted, and the entries after it still are. Its message
+  is not reported either, other than that of a stack overflow.
 - The `:rabbitmq` appender connects to RabbitMQ over TLS, rather than raising `NoMethodError` for `add`
   once it has opened the connection, with a Bunny version that writes the server's certificate to its
   logger, such as 3.1.0.

@@ -38,11 +38,15 @@ module SemanticLogger
   # class that was previously cached.
   def self.clear_logger_cache = @logger_cache&.clear
 
-  # Sets the global default log level
+  # Sets the global default log level: any level that .normalize_level accepts, stored as its Symbol.
+  #
+  # Raises ArgumentError for nil or a level that Semantic Logger does not know, leaving the default
+  # level unchanged.
   def self.default_level=(level)
-    @default_level = level
     # For performance reasons pre-calculate the level index
-    @default_level_index = Levels.index(level)
+    index                = Levels.index!(level)
+    @default_level_index = index
+    @default_level       = Levels.level(index)
   end
 
   # Returns the global default log level
@@ -74,10 +78,11 @@ module SemanticLogger
   #     Default: nil
   def self.backtrace_level=(level)
     deprecated = "SemanticLogger.backtrace_level= is deprecated: each appender captures the backtraces it sends"
-    Deprecation.warn(deprecated) unless level.nil?
-    @backtrace_level = level
     # For performance reasons pre-calculate the level index
-    @backtrace_level_index = level.nil? ? 65_535 : Levels.index(level)
+    index = Levels.index(level)
+    Deprecation.warn(deprecated) unless index.nil?
+    @backtrace_level_index = index.nil? ? 65_535 : index
+    @backtrace_level       = index.nil? ? nil : Levels.level(index)
   end
 
   # Returns the current backtrace level
@@ -105,8 +110,8 @@ module SemanticLogger
   # application: the frames of gems, of Ruby's own libraries, and of Semantic Logger and Rails
   # Semantic Logger, at the top of the stack, are left out. For an entry about the application code
   # that a library was running, such as the query that it ran, rather than about the library.
-  # nil when no application code is on the stack, so that an entry given it as its backtrace captures
-  # its own instead, as at backtrace_level.
+  # nil when no application code is on the stack, so that an entry given it as its backtrace: is
+  # logged as if no backtrace had been supplied.
   def self.application_backtrace
     backtrace = Utils.strip_backtrace(caller)
     backtrace unless backtrace.empty?
@@ -478,10 +483,9 @@ module SemanticLogger
   # async: true or in batches.
   def self.clear_appenders! = close
 
-  # Returns [SemanticLogger::Subscriber] a copy of the list of active
-  # appenders for debugging etc.
-  # Use SemanticLogger.add_appender and SemanticLogger.remove_appender
-  # to manipulate the active appenders list
+  # Returns [SemanticLogger::Appenders] the processor's list of active appenders, for inspecting
+  # them. It is the live list, not a copy: change it only with SemanticLogger.add_appender and
+  # SemanticLogger.remove_appender.
   def self.appenders = Logger.processor.appenders
 
   # Sets the internal logger, to which Semantic Logger reports its own problems, such as an appender
@@ -542,7 +546,7 @@ module SemanticLogger
   # it, but not to those of the appenders.
   def self.internal_logger = RactorSupport.other_ractor? ? Logger.processor.logger : InternalLogger.reporter
 
-  # Flush all queued log entries disk, database, etc.
+  # Flush all queued log entries to disk, database, etc.
   #  All queued log messages are written and then each appender is flushed in turn.
   #
   #  Once a write fails because of the destination of an appender added with async: true or in
@@ -609,7 +613,7 @@ module SemanticLogger
   # a thread of its own; a batching one reopens at its next batch, or flush. That also lets this be
   # called from a signal trap. With sync!, the appenders without a thread of their own are reopened
   # on the calling thread instead, or, in a signal trap, on a thread that the trap starts and waits
-  # for, at most SyncProcessor::TRAP_WAIT_SECONDS (see SyncProcessor#flush).
+  # for, at most SyncProcessor::TRAP_WAIT_SECONDS (see SyncProcessor#reopen).
   #
   # The log file of the internal logger is reopened too, when SemanticLogger.set_internal_logger
   # opened it (file_name:); in a signal trap, by a thread that the trap starts.
@@ -660,7 +664,7 @@ module SemanticLogger
   #
   # Example:
   #   module CaptureContext
-  #     def call(log)
+  #     def self.call(log)
   #       log.capture(:honeybadger, Honeybadger.get_context)
   #     end
   #   end
@@ -694,7 +698,7 @@ module SemanticLogger
   #   When the signal is raised on this process, Semantic Logger will write the list
   #   of threads to the log file, along with their back-traces when available
   #
-  #   For JRuby users this thread dump differs form the standard QUIT triggered
+  #   For JRuby users this thread dump differs from the standard QUIT triggered
   #   Java thread dump which includes system threads and Java stack traces.
   #
   #   It is recommended to name any threads you create in the application, by
@@ -711,7 +715,7 @@ module SemanticLogger
   def self.add_signal_handler(log_level_signal = "USR2", thread_dump_signal = "TTIN", gc_log_microseconds = 100_000)
     if log_level_signal
       Signal.trap(log_level_signal) do
-        current_level_index = LEVELS.find_index(default_level)
+        current_level_index = Levels.index(default_level)
         new_level_index = current_level_index == 0 ? LEVELS.size - 1 : current_level_index - 1
         new_level = LEVELS[new_level_index]
         self.default_level = new_level
@@ -754,7 +758,7 @@ module SemanticLogger
   # Returns result of block.
   #
   # Tagged example:
-  #   SemanticLogger.tagged(12345, 'jack') do
+  #   SemanticLogger.tagged('12345', 'jack') do
   #     logger.debug('Hello World')
   #   end
   #
@@ -764,7 +768,7 @@ module SemanticLogger
   #   end
   #
   # Notes:
-  # - Tags should be a list without any empty values, or contain any array.
+  # - Tags must be clean Strings: this fast API neither removes nil or empty values nor flattens Arrays.
   #   - `logger.tagged` is a slower api that will flatten the example below:
   #     `logger.tagged([['first', nil], nil, ['more'], 'other'])`
   #   to the equivalent of:
@@ -882,7 +886,7 @@ module SemanticLogger
   #     Default: :error
   #
   # Example:
-  #   # Silence all logging for this thread below :error level
+  #   # Silence all logging for this fiber below :error level
   #   SemanticLogger.silence do
   #     logger.info "this will _not_ be logged"
   #     logger.warn "this neither"

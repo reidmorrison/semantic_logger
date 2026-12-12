@@ -606,6 +606,46 @@ module Appender
           end
         end
 
+        it "opens the file again at the next write after a reopen that raised, rather than writing to the closed one" do
+          Dir.mktmpdir do |dir|
+            path     = File.join(dir, "test.log")
+            appender = SemanticLogger::Appender::File.new(path, retry_count: 0)
+            File.unlink(path)
+            File.chmod(0o500, dir)
+            begin
+              assert_raises(Errno::EACCES) { appender.reopen }
+            ensure
+              File.chmod(0o700, dir)
+            end
+
+            assert appender.log(log)
+            appender.flush
+
+            assert_includes File.read(path), log_message
+          end
+        end
+
+        it "closes the file it opened again when locking it fails on reopen" do
+          Dir.mktmpdir do |dir|
+            path     = File.join(dir, "test.log")
+            appender = SemanticLogger::Appender::File.new(path, exclusive_lock: true)
+            opened   = nil
+            open     = lambda do |options|
+              opened = File.open(path, options)
+              opened.define_singleton_method(:flock) { |*| raise Errno::ENOLCK }
+              opened
+            end
+
+            appender.stub(:open_file, open) do
+              assert_raises(Errno::ENOLCK) { appender.reopen }
+            end
+
+            assert_predicate opened, :closed?
+          ensure
+            appender&.close
+          end
+        end
+
         it "reports, rather than raises, a directory that cannot be created on reopen with permissions" do
           Dir.mktmpdir do |dir|
             appender        = SemanticLogger::Appender::File.new(File.join(dir, "log", "test.log"), permissions: 0o600)
@@ -975,6 +1015,31 @@ module Appender
           assert_equal [2, "m"], appender.send(:parse_period, "2.0m")
         end
 
+        it "takes the unit written as a word, as before the period was checked" do
+          assert_equal [30, "m"], appender.send(:parse_period, "30min")
+          assert_equal [5, "m"], appender.send(:parse_period, "5 minutes")
+          assert_equal [24, "h"], appender.send(:parse_period, "24hours")
+          assert_equal [2, "h"], appender.send(:parse_period, "2hrs")
+          assert_equal [1, "d"], appender.send(:parse_period, "1 day")
+        end
+
+        it "takes a fraction in the next smaller unit" do
+          assert_equal [30, "m"], appender.send(:parse_period, "0.5h")
+          assert_equal [90, "m"], appender.send(:parse_period, "1.5h")
+          assert_equal [12, "h"], appender.send(:parse_period, ".5d")
+          assert_equal [18, "m"], appender.send(:parse_period, "0.0125d")
+        end
+
+        it "reopens half an hour later for 0.5h, rather than at every write" do
+          reopen_at = Time.stub(:now, current_time) { appender.send(:next_reopen_period, "0.5h") }
+
+          assert_equal Time.parse("2015-12-09 18:20:00"), reopen_at
+        end
+
+        it "raises ArgumentError for an invalid reopen_period when it is created" do
+          assert_raises(ArgumentError) { SemanticLogger::Appender::File.new(file_name, reopen_period: "1weeks") }
+        end
+
         it "rejects bad periods" do
           assert_raises(ArgumentError) { appender.send(:parse_period, nil) }
           assert_raises(ArgumentError) { appender.send(:parse_period, "") }
@@ -982,6 +1047,11 @@ module Appender
           assert_raises(ArgumentError) { appender.send(:parse_period, "m") }
           assert_raises(ArgumentError) { appender.send(:parse_period, "m2") }
           assert_raises(ArgumentError) { appender.send(:parse_period, "2.0am") }
+          assert_raises(ArgumentError) { appender.send(:parse_period, "1hourly") }
+          assert_raises(ArgumentError) { appender.send(:parse_period, "x1h") }
+          assert_raises(ArgumentError) { appender.send(:parse_period, "1.2.3h") }
+          assert_raises(ArgumentError) { appender.send(:parse_period, "0m") }
+          assert_raises(ArgumentError) { appender.send(:parse_period, "0.5m") }
         end
       end
 

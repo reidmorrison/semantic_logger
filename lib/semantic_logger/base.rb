@@ -134,9 +134,9 @@ module SemanticLogger
 
     # Dynamically supply the log level with every measurement call
     def measure(level, message, params = {}, &block)
-      index = Levels.index(level)
+      index = Levels.index!(level)
       if level_index <= index
-        measure_internal(level, index, message, params, &block)
+        measure_internal(Levels.level(index), index, message, params, &block)
       elsif message.is_a?(Hash) || (params.is_a?(Hash) && params.key?(:metric))
         measure_below_level(message, params, &block)
       elsif block
@@ -359,7 +359,8 @@ module SemanticLogger
                   metric: nil,
                   metric_amount: nil)
       # The entry has the name, tags, and named tags of the thread whose backtrace it logs.
-      log = new_log(level, nil, thread)
+      index = Levels.index!(level)
+      log   = new_log(Levels.level(index), index, thread)
       unless meets_log_level?(log)
         record_log_metric(metric, metric_amount, nil, nil) if metric && collecting_metrics?
         return false
@@ -385,7 +386,7 @@ module SemanticLogger
     # Returns result of block.
     #
     # Tagged example:
-    #   SemanticLogger.tagged(12345, 'jack') do
+    #   SemanticLogger.tagged('12345', 'jack') do
     #     logger.debug('Hello World')
     #   end
     #
@@ -422,7 +423,7 @@ module SemanticLogger
       # Rails::Rack::Logger passes logs as an array with a single argument
       if tags.size == 1 && !tags.first.is_a?(Array)
         tag = tags[0]
-        return yield if tag.nil? || tag == ""
+        return yield(self) if tag.nil? || tag == ""
 
         return tag.is_a?(Hash) ? SemanticLogger.named_tagged(tag, &block) : SemanticLogger.fast_tag(tag.to_s, &block)
       end
@@ -501,7 +502,7 @@ module SemanticLogger
     #
     #  level [Symbol]
     #    Only allow log entries of this level or higher to be written to this appender
-    #    For example if set to :warn, this appender would only log :warn and :fatal
+    #    For example if set to :warn, this appender would only log :warn, :error, and :fatal
     #    log messages when other appenders could be logging :info and lower
     #
     #  filter [Regexp|Proc|Module]

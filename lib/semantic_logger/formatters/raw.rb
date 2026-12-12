@@ -13,7 +13,7 @@ module SemanticLogger
 
       # Host name
       def host
-        hash[:host] = logger.host if log_host && logger.host
+        hash[:host] = logger.host if log_host && logger&.host
       end
 
       # Application name
@@ -122,24 +122,28 @@ module SemanticLogger
       end
 
       # Returns log messages in Hash format
+      #
+      # The time, level, message, and name come first, so that they lead each line written from the
+      # Hash, such as by Json: a reader still finds them when the end of a long line is cut off, as
+      # a container runtime can cut it, and they are the first fields a person reads.
       def call(log, logger)
         self.hash   = {}
         self.log    = log
         self.logger = logger
 
+        time
+        level
+        message
+        name
         host
         application
         environment
-        time
-        level
         pid
         thread_name
         file_name_and_line
         duration
         tags
         named_tags
-        name
-        message
         payload
         exception
         metric
@@ -165,6 +169,15 @@ module SemanticLogger
       # next to a UTF-8 one, in a backtrace that the application set, are converted to valid UTF-8,
       # rather than losing the entry.
       def stack_trace(lines) = Utils.join_lines(lines)
+
+      # Returns [String] the message of the exception in the Hash, such as its `exception`, followed by
+      # its details, when it has them (see `log_exception_details`), on a line of their own, as in
+      # Exception#detailed_message, for a subclass that writes them as one text. They are joined
+      # whatever the encoding of the message, such as ISO-8859-1, since the details are always UTF-8.
+      def message_with_details(exception)
+        details = exception[:details]
+        details ? Utils.join_texts(exception[:message], "\n", details) : exception[:message]
+      end
     end
   end
 end

@@ -12,9 +12,12 @@ module SemanticLogger
     # Rotating the file is left to the file appender, such as with `reopen_period:` or `reopen_size:`.
     #
     # Each line holds at most `max_bytes:`, 1 MiB by default, the most that the receiver reads of one line
-    # unless told otherwise. A longer line is cut to fit, in order, until it does: first the stack trace
-    # of its exception, then its body, each ending with TRUNCATED; then its attributes, the largest first,
-    # counted in the record's droppedAttributesCount.
+    # unless told otherwise. A longer line is cut to fit, the largest part of its record first, until it
+    # does: the text of its body or of an attribute, such as the stack trace of its exception or a large
+    # payload value, is cut, ending with TRUNCATED, and an attribute whose value is not text, or whose text
+    # is too short to cut, is dropped, counted in the record's droppedAttributesCount. A line that still
+    # does not fit once its record has nothing left to cut or drop, such as when `max_bytes:` is smaller
+    # than the resource, is written as it is.
     #
     # The resource is built as the `:otlp` appender's is (see Otlp::Resource): `application:`, `host:`, and
     # `environment:` given win over OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES, which win over those of
@@ -27,6 +30,10 @@ module SemanticLogger
 
       # Ends the text of a value that was cut to fit the line.
       TRUNCATED = "...[truncated]".freeze
+
+      # The fewest bytes of text that is cut to fit the line: shorter text would save too few to be worth
+      # losing.
+      CUTTABLE_BYTES = 2 * TRUNCATED.bytesize
 
       # The most bytes that the droppedAttributesCount field adds to a line.
       DROPPED_COUNT_BYTES = %(,"droppedAttributesCount":4294967295).bytesize
@@ -101,14 +108,12 @@ module SemanticLogger
 
       private
 
-      # Returns [Otlp::Resource] the resource of the lines written for the appender: the latest one built,
-      # while it was built for this appender, by its object_id, so that an appender that is removed is not
-      # kept from being collected, and for the application, host, and environment that it has now, which
-      # are read once, for both; or else a new one, so that one set after its first line, such as by a
-      # framework as it starts, takes effect. One formatter usually serves one appender, so only the
-      # latest is kept.
-      #
-      # It is held in one instance variable, replaced whole, which a signal trap may do too.
+      # Returns [Otlp::Resource] the resource for lines written through the appender. The last resource
+      # built is reused while it was built for the same appender (compared by object_id, so that a removed
+      # appender can still be collected) and its application, host, and environment are unchanged;
+      # otherwise a new one is built, so that a value set after the first line, such as by a framework as
+      # it starts, takes effect. A formatter usually serves one appender, so only the last one is kept, in
+      # one instance variable replaced whole, which is safe in a signal trap.
       def resource_for(appender)
         source   = appender || SemanticLogger
         defaults = {application: source.application, host: source.host, environment: source.environment}
@@ -138,58 +143,93 @@ module SemanticLogger
       end
 
       # Returns [String] the line, with the record cut until it fits, as the class describes. A line that
-      # still does not fit once the record has no attributes left is returned as it is.
+      # still does not fit once nothing is left to cut or drop is returned as it is.
+      #
+      # Each pass goes through the parts of the record, the largest first, cutting or dropping each until
+      # what it removed covers the excess, then writes the line again to check.
       def fit(resource, name, record, line)
-        [stack_trace_value(record), record[:body]].each do |value|
-          line = line(resource, name, record) if cut(value, line.bytesize - max_bytes)
-          return line if line.bytesize <= max_bytes
-        end
-        drop_attributes(resource, name, record, line)
-      end
-
-      # Returns [Hash|nil] the AnyValue of the stack trace attribute of the record.
-      def stack_trace_value(record)
-        attribute = record[:attributes]&.find { |key_value| key_value[:key] == OpenTelemetry::EXCEPTION_STACKTRACE }
-        attribute && attribute[:value]
-      end
-
-      # Cuts the text of the AnyValue by at least `excess` bytes of the line, ending it with TRUNCATED.
-      # Each byte of text is at least one byte of JSON, so cutting as many bytes from the text removes at
-      # least as many from the line. Returns whether it cut anything.
-      def cut(value, excess)
-        text = value && value[:stringValue]
-        return false unless text.is_a?(String) && text.bytesize > TRUNCATED.bytesize
-
-        keep                = text.bytesize - excess - TRUNCATED.bytesize
-        kept                = keep.positive? ? text.byteslice(0, keep).scrub("") : ""
-        value[:stringValue] = "#{kept}#{TRUNCATED}"
-        true
-      end
-
-      # Returns [String] the line, with the attributes of the record dropped, the largest first, until it
-      # fits, or none is left, counted in droppedAttributesCount. Each pass drops attributes whose bytes,
-      # with the count it adds, cover the excess, then writes the line again to check.
-      def drop_attributes(resource, name, record, line)
-        attributes = record[:attributes]
-        return line unless attributes
-
-        largest = attributes.map { |attribute| [JSON.generate(attribute).bytesize + 1, attribute] }
-        largest.sort_by! { |size, _| -size }
         dropped = 0
-        while line.bytesize > max_bytes && dropped < largest.size
-          excess  = line.bytesize - max_bytes
-          excess += DROPPED_COUNT_BYTES if dropped.zero?
-          while excess.positive? && dropped < largest.size
-            size, attribute = largest[dropped]
-            attributes.delete_at(attributes.index { |kept| kept.equal?(attribute) })
-            excess  -= size
-            dropped += 1
+        loop do
+          excess = line.bytesize - max_bytes
+          parts  = parts(record)
+          return line if !excess.positive? || parts.empty?
+
+          parts.each do |size, value, attribute|
+            break unless excess.positive?
+
+            if value
+              excess -= cut(value, excess)
+            else
+              drop(record, attribute)
+              excess -= size
+              excess += DROPPED_COUNT_BYTES if dropped.zero?
+              dropped += 1
+            end
           end
-          record.delete(:attributes) if attributes.empty?
-          record[:droppedAttributesCount] = dropped
+          record[:droppedAttributesCount] = dropped if dropped.positive?
           line = line(resource, name, record)
         end
-        line
+      end
+
+      # Returns [Array<Array>] the parts of the record that can be made smaller, the largest first, each
+      # as [bytes, AnyValue to cut, attribute to drop]: the body, and each attribute whose value is text,
+      # while that text is at least CUTTABLE_BYTES long, cut; the other attributes dropped.
+      def parts(record)
+        parts = []
+        body  = record[:body]
+        parts << [text_bytes(body[:stringValue]), body, nil] if cuttable?(body)
+        record[:attributes]&.each do |attribute|
+          value = attribute[:value]
+          parts <<
+            if cuttable?(value)
+              [text_bytes(value[:stringValue]), value, nil]
+            else
+              [JSON.generate(attribute).bytesize + 1, nil, attribute]
+            end
+        end
+        parts.sort_by! { |size, _| -size }
+      end
+
+      # Whether the AnyValue is text long enough to be cut.
+      def cuttable?(value)
+        text = value && value[:stringValue]
+        text.is_a?(String) && text_bytes(text) >= CUTTABLE_BYTES
+      end
+
+      # Returns [Integer] the bytes of the text in the JSON line, without its quotes, which escaping, such
+      # as of a quote or a control character, makes longer than the text.
+      def text_bytes(text) = JSON.generate(text).bytesize - 2
+
+      # Cuts the text of the AnyValue so that its JSON is at least `excess` bytes shorter, ending it with
+      # TRUNCATED, and keeping as much of its start as fits. Returns [Integer] the bytes it removed from
+      # the line.
+      #
+      # A byte of text is at least one byte of JSON, so the start is first cut to the bytes it may take,
+      # then by the share of them that escaping takes, until its JSON fits.
+      def cut(value, excess)
+        text   = value[:stringValue]
+        before = text_bytes(text)
+        budget = before - excess - TRUNCATED.bytesize
+        kept   = ""
+        if budget.positive?
+          length = [budget, text.bytesize].min
+          loop do
+            kept = text.byteslice(0, length).scrub("")
+            size = text_bytes(kept)
+            break if size <= budget
+
+            length = [length - 1, length * budget / size].min
+          end
+        end
+        value[:stringValue] = "#{kept}#{TRUNCATED}"
+        before - text_bytes(value[:stringValue])
+      end
+
+      # Drops the attribute from the record, and the record's attributes once none is left.
+      def drop(record, attribute)
+        attributes = record[:attributes]
+        attributes.delete_at(attributes.index { |kept| kept.equal?(attribute) })
+        record.delete(:attributes) if attributes.empty?
       end
     end
   end

@@ -81,8 +81,9 @@ search, filter, and build dashboards on those fields directly, no log parsing re
 > These pages describe v6, which is a pre-release. The commands below install the latest release, v5.
 > For v6, use `gem install semantic_logger --pre`, or `gem "semantic_logger", "~> 6.0.0.beta1"` in your
 > `Gemfile`, and see [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6).
-> In a Rails application, wait for a pre-release of `rails_semantic_logger` v6: its v5 releases do not
-> support Semantic Logger v6.
+> In a Rails application, upgrade `rails_semantic_logger` to its v6 pre-release at the same time, since its
+> v5 releases do not support Semantic Logger v6: `gem "semantic_logger", "~> 6.0.0.beta1"` and
+> `gem "rails_semantic_logger", "~> 6.0.0.beta1"`.
 > For v5, see [its documentation](https://github.com/reidmorrison/semantic_logger/tree/v5.4.0/docs).
 
 Install the gem:
@@ -224,8 +225,8 @@ This design is also tunable for production workloads. The in-memory queue is cap
 (blocking when full so that no log message is lost), but it can instead drop messages to protect
 application availability, give a slow appender its own thread, retry transient appender failures,
 and be monitored at runtime. See
-[Performance and reliability tuning](operations.html#performance-and-reliability-tuning) in the
-Configuration guide.
+[Performance and reliability tuning](operations.html#performance-and-reliability-tuning) in
+Operations.
 
 ### Ruby Support
 
@@ -453,7 +454,9 @@ an `exception:` that is not an Exception is logged as an `ArgumentError` naming 
 merged into it, and win over its values of the same name. Data your code did not write out itself
 always goes in `payload:`; see [Logging untrusted hashes](security.html#logging-untrusted-hashes).
 
-A block can return the same keys as a Hash, but it never replaces an argument the entry already has.
+A block can return `message`, `exception`, `backtrace`, `duration`, `metric`, `metric_amount`, and
+`dimensions` in a Hash (its other keys are payload fields), but it never replaces an argument the entry
+already has.
 That includes the backtrace that an entry captures when its level is at or above the deprecated
 `SemanticLogger.backtrace_level`, so to attach a backtrace of your own, pass `backtrace:` with the
 call rather than returning it from the block. An `exception:` that a block returns is only used when
@@ -538,11 +541,13 @@ end
 
 ### Supply the duration yourself
 
-When you already have a duration, log it without a block. This keeps the duration as structured data
-rather than embedding it in the message text:
+When you already have a duration in milliseconds, log it without a block. This keeps the duration as
+structured data rather than embedding it in the message text:
 
 ~~~ruby
-duration = Time.now - start_time
+start    = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+# ...
+duration = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) * 1000
 logger.measure_info("Called external interface", duration: duration)
 ~~~
 
@@ -555,10 +560,13 @@ A measure call takes these keyword options after the message:
 - `:min_duration` [Float]: only log if the block takes longer than this many milliseconds. Default
   `0.0` (always log).
 - `:metric` [String]: record the duration as a metric with this name, once a metric appender is
-  added, at every level. It must be in the options before the call to be timed below the level.
+  added, at every level. Below the log level, the block is timed for the metric only when `metric:` is
+  in the options passed to the call; a `metric:` that the block adds to the options is recorded only
+  when the level is met.
 - `:dimensions` [Hash]: key/value labels that break the metric down, such as `{supplier: "acme"}`.
 - `:payload` [Hash]: an optional payload to log with the entry.
-- `:exception` [Exception]: an exception to log along with the duration.
+- `:exception` [Exception]: an exception to report with the duration, as if the block had raised it:
+  it is logged as `:log_exception` says (by default in the message), and then raised.
 - `:duration` [Float]: the duration in ms, used when no block is supplied (then it is mandatory; with
   a block it is ignored).
 - `:log_exception` [Symbol]: how to report an exception raised in the block. `:full` logs the class,
@@ -881,12 +889,13 @@ end
 Both exceptions are logged, the second backtrace starting at `Cause:`:
 
 ~~~
-E [17641:70311685126260 demo.rb:17] Demo -- Failed calling oh_no -- Exception: RuntimeError: Failed to write to file
-demo.rb:6:in `rescue in oh_no'
-demo.rb:2:in `oh_no'
+E [17641:1264 demo.rb:10 <main>] Demo -- Failed calling oh_no -- Exception: RuntimeError: Failed to write to file
+demo.rb:4:in 'Object#oh_no'
+demo.rb:8:in '<main>'
 Cause: IOError: not opened for reading
-demo.rb:4:in `read'
-demo.rb:4:in `oh_no'
+demo.rb:2:in 'IO#read'
+demo.rb:2:in 'Object#oh_no'
+demo.rb:8:in '<main>'
 ~~~
 
 ### Replace the logger in other gems
@@ -1247,6 +1256,10 @@ To log everything, set the global default to `:trace`:
 ~~~ruby
 SemanticLogger.default_level = :trace
 ~~~
+
+It also takes the level as a String, such as `"warn"`, or as a Ruby `Logger` level, such as
+`Logger::WARN`, and keeps it as its Symbol. It raises `ArgumentError` for nil or an unknown level,
+and the default level is left as it was.
 
 Every logger uses this global default unless it has been given its own level. Once a logger has an
 explicit level, changing `SemanticLogger.default_level` no longer affects it. An appender does not
@@ -2148,7 +2161,8 @@ every other formatter, including `:one_line` and the syslog formatters, so their
 change. The syslog appender also turns it off for the formatter it uses with a local syslog daemon.
 When enabled, `:one_line` joins the detail onto the same line, after ` -- `. With the `:json`
 formatter and the others built on `:raw`, it adds an `exception.details` field (and `details`
-within each `cause`), which `:logfmt` writes as `exception_details`. `:loki` writes the logged
+within each `cause`), which `:logfmt` writes as `exception_details`; `:ecs` and `:new_relic_logs`
+append it to `error.message`, on a line of its own. `:loki` writes the logged
 exception's detail as `exception_details` in the structured metadata:
 
 ```ruby
@@ -2234,7 +2248,7 @@ on the entry from `#source_captures`: Semantic Logger calls each with the entry 
 logged it, after the `on_log` subscribers, while the appender is added. A capture keeps an object for
 the appender with `log.capture(key, value)`, which formatters do not write, and the appender reads it
 with `log.captured(key)`. A capture can also take a backtrace with `log.capture_backtrace!`, which
-keeps one that the entry already has:
+does nothing when the entry already has one:
 
 ~~~ruby
 class SimpleAppender < SemanticLogger::Subscriber
@@ -2739,7 +2753,9 @@ immediately from `add_appender` instead of failing later on the logging thread.
 A missing directory is created, along with any missing above it, each time the file is opened, once
 the directives in the file name, such as `%Y` for the year or `%p` for the process id, are replaced.
 So `file_name: "log/%Y/app.log"` writes to `log/2026/app.log`, and to `log/2027/app.log` once the
-file is reopened in 2027, for example with `reopen_period: "1d"`. New directories get the
+file is reopened in 2027, for example with `reopen_period: "1d"`. (`reopen_period:` takes a number
+followed by `m`, `h`, or `d`, or a word for the unit, such as `"30m"`, `"1.5h"`, which is 90 minutes,
+`"1d"`, or `"24hours"`.) New directories get the
 permissions of the process umask, unless `permissions:` is given: then only the owner may write to
 them, and those whom `permissions:` lets read the log file may read and search them, so `0o640`
 creates them with `0o750`. The umask can restrict new directories further, though not the log file
@@ -2820,27 +2836,23 @@ The file, IO, and HTTP appenders can emit machine-readable output by choosing a 
 ~~~json
 {
   "timestamp": "ISO-8601",
+  "level": "trace|debug|info|warn|error|fatal",
+  "level_index": "0|1|2|3|4|5",
+  "message": "The message text without any colorization",
+  "name": "Name of the class that generated the log message. Including namespace, if any.",
 
+  "host": "Host name",
   "application": "Application name",
   "environment": "Custom Environment name",
-  "host": "Host name",
   "pid": "Process Id",
   "thread": "Thread name or id",
   "file": "filename",
   "line": "line number",
   "method": "Method that logged it, such as Order#submit",
 
-  "level": "trace|debug|info|warn|error|fatal",
-  "level_index": "0|1|2|3|4|5",
-  "message": "The message text without any colorization",
-  "name": "Name of the class that generated the log message. Including namespace, if any.",
-  "tags": ["tag_name 1", "tag_name 2"],
-  "duration": "Human readable duration",
   "duration_ms": "Duration in milliseconds",
-  "metric": "Name of the metric",
-  "metric_amount": "Size of the metric, usually 1",
-  "dimensions": {"region": "The metric's dimensions, when it has any"},
-
+  "duration": "Human readable duration",
+  "tags": ["tag_name 1", "tag_name 2"],
   "named_tags": {
     "tag1": "any named tags will be inside this named_tags tag",
     "tag2": "any named tags will be inside this named_tags tag"
@@ -2861,6 +2873,10 @@ The file, IO, and HTTP appenders can emit machine-readable output by choosing a 
       "stack_trace": ["line 1", "line 2"]
     }
   },
+
+  "metric": "Name of the metric",
+  "metric_amount": "Size of the metric, usually 1",
+  "dimensions": {"region": "The metric's dimensions, when it has any"},
 
   "trace_id": "32 hex digits of the trace the entry was logged in",
   "span_id": "16 hex digits of its span",
@@ -2981,25 +2997,26 @@ Semantic Logger fields map to ECS as follows:
 | `host` | `host.hostname` |
 | `application` | `service.name` |
 | `environment` | `service.environment` |
-| `exception` | `error.type` / `error.message` / `error.stack_trace` |
+| `exception` | `error.type` / `error.message` / `error.stack_trace` (the stack trace followed by each cause; with `log_exception_details`, the message followed by the exception's details) |
 | `duration` | `event.duration` (nanoseconds) |
 | `tags` | `tags` |
 | `named_tags` | `labels.*` |
-| `payload`, `metric`, `metric_amount`, `dimensions` | nested under a custom namespace (see below) |
+| `payload`, `metric`, `metric_amount`, `dimensions` | `<namespace>.payload.*`, `<namespace>.metric`, `<namespace>.metric_amount`, `<namespace>.dimensions` (see below) |
 
 ECS reserves the top-level field names it defines, so Semantic Logger data with no native ECS home
 (`payload`, `metric`, `metric_amount`, and `dimensions`) is nested under a custom top-level namespace,
 `semantic_logger` by default. A proper-noun namespace is
 [the approach ECS recommends](https://www.elastic.co/docs/reference/ecs/ecs-custom-fields-in-ecs) for
-custom fields, since it never collides with a current or future ECS field. Rename it with
-`namespace:`:
+custom fields, since it never collides with a current or future ECS field. So a payload field
+`order_id` is written as `semantic_logger.payload.order_id`. Rename the namespace with `namespace:`:
 
 ~~~ruby
 formatter = SemanticLogger::Formatters::Ecs.new(namespace: "my_app")
 SemanticLogger.add_appender(io: $stdout, formatter: formatter)
 ~~~
 
-Or set `namespace: nil` to merge the payload directly into ECS `labels` alongside the named tags:
+Or set `namespace: nil` to put them in ECS `labels` instead, alongside the named tags, as
+`labels.payload.*`, `labels.metric`, `labels.metric_amount`, and `labels.dimensions`:
 
 ~~~ruby
 formatter = SemanticLogger::Formatters::Ecs.new(namespace: nil)
@@ -3069,9 +3086,11 @@ Notes:
 * Rotating the file is left to the file appender, with `reopen_period:`, `reopen_size:`, or an external
   tool followed by `SemanticLogger.reopen`.
 * Each line holds at most `max_bytes:`, 1 MiB by default, the most that the receiver reads of one line
-  unless its `max_log_size` is raised. A longer line is cut until it fits: first the exception's stack
-  trace, then the body, each ending with `...[truncated]`, then the attributes, the largest first,
-  counted in the record's `droppedAttributesCount`.
+  unless its `max_log_size` is raised. A longer line is cut until it fits, the largest part of its
+  record first: the text of the body or of an attribute, such as the exception's stack trace or a
+  large payload value, is cut, ending with `...[truncated]`, and an attribute that is not text, or
+  whose text is too short to cut, is dropped, counted in the record's `droppedAttributesCount`. A line
+  that still does not fit, such as when `max_bytes:` is smaller than the resource, is written as it is.
 * The resource takes `application:`, `host:`, `environment:`, and `resource_attributes:` given to the
   formatter over `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`, which win over the appender's own
   application, host, and environment. Each line holds the `process.pid` and the
@@ -3127,9 +3146,9 @@ SemanticLogger.add_appender(
 ~~~
 
 The query is applied after the request path, so it also works for the appenders built on top of the
-HTTP appender (`:elasticsearch_http`, `:splunk_http`, `:loki`, and the `:otlp` and `:signalfx`
-metric appenders), each of which appends its own path to the url. (`:otlp` appends `/v1/metrics`
-only to `url:`; it posts to an `endpoint:` as it is.) For example:
+HTTP appender (`:elasticsearch_http`, `:splunk_http`, `:loki`, `appender: :otlp`, and the `:otlp` and
+`:signalfx` metric appenders), each of which appends its own path to the url. (The `:otlp` appenders
+append `/v1/logs` or `/v1/metrics` only to `url:`; they post to an `endpoint:` as it is.) For example:
 
 ~~~ruby
 SemanticLogger.add_appender(
@@ -3436,6 +3455,10 @@ Or over UDP (the `syslog_protocol` gem is required):
 SemanticLogger.add_appender(appender: :syslog, url: "udp://myloghost:514")
 ~~~
 
+An IPv6 address is written in brackets, such as `udp://[::1]:514`. The host is looked up when the
+appender is added or reopened, rather than for each entry. As UDP does not wait for the server, an
+entry sent while no server listens is lost, without an error.
+
 Set the facility with one of Ruby's `::Syslog::LOG_*` facility constants (the default is
 `::Syslog::LOG_USER`). For remote syslog without the `syslog` gem, the same constants are available
 from `SemanticLogger::Formatters::Syslog`, for example `SemanticLogger::Formatters::Syslog::LOG_LOCAL0`:
@@ -3558,8 +3581,8 @@ Or over UDP:
 SemanticLogger.add_appender(appender: :graylog, url: "udp://localhost:12201")
 ~~~
 
-If not using Rails, the `facility` can be removed, or set to a custom string describing the
-application. Note: `:trace` level messages are mapped to `:debug`.
+The GELF `facility` is the application name; set another with `gelf_options: {facility: "my_app"}`.
+Note: `:trace` level messages are mapped to `:debug`.
 
 When the appender cannot connect over TCP as it is added, such as while the server is down or its
 name does not resolve, it reports `Could not connect` to the internal logger rather than raising, and
@@ -3945,7 +3968,8 @@ module Logentries
   class Formatter < SemanticLogger::Formatters::Json
     attr_accessor :token
 
-    def initialize(token)
+    def initialize(token, **args)
+      super(**args)
       @token = token
     end
 
@@ -3980,16 +4004,18 @@ Once entries have been sent, open the Loggly web interface, select Search, and s
 Papertrail accepts log entries over TLS TCP in syslog format:
 
 ~~~ruby
-config.semantic_logger.add_appender(
+SemanticLogger.add_appender(
   appender:   :syslog,
   url:        "tcp://something.papertrailapp.com:1234",
   tcp_client: {
     ssl: {
-      ca_file: File.join(Rails.root, "config", "papertrail-bundle.pem")
+      ca_file: "config/papertrail-bundle.pem"
     }
   }
 )
 ~~~
+
+In a Rails application, add it in an initializer.
 
 See [Papertrail's documentation](http://help.papertrailapp.com/kb/configuration/encrypting-remote-syslog-with-tls-ssl/)
 for more.
@@ -4133,14 +4159,14 @@ Each entry is stored as a document:
 > db.semantic_logger.findOne()
 {
 	"_id" : ObjectId("53a8d5b99b9eb4f282000001"),
-	"time" : ISODate("2014-06-24T01:34:49.489Z"),
-	"host_name" : "appserver1",
-	"pid" : null,
-	"thread_name" : "2160245740",
-	"name" : "Example",
+	"host" : "appserver1",
+	"application" : "my_application",
+	"time" : ISODate("2026-06-24T01:34:49.489Z"),
 	"level" : "info",
 	"level_index" : 2,
-	"application" : "my_application",
+	"pid" : 18934,
+	"thread" : "puma srv tp 001",
+	"name" : "Example",
 	"message" : "This message is written to mongo as a document"
 }
 ~~~
@@ -4460,7 +4486,8 @@ logger.time("sidekiq.job.duration", dimensions: lambda { |_result, error|
 
 Without a block, it is called with `nil` and `nil`. It is always called with these two arguments,
 so write it as `->(result, error) { ... }`, or as `->(*) { ... }` when it needs neither: a lambda
-that takes another number of arguments raises.
+that takes another number of arguments raises `ArgumentError` when it is called, which is reported as
+below, and the time is not recorded.
 
 It is called only while `collecting_metrics?` (below) is `true`. Until then, `time` with a block only
 calls the block, without reading the clock, and `time` without one returns `false`, as it does
@@ -5571,7 +5598,9 @@ Pass a class to `capture_semantic_logger_metrics(Signup) { ... }`, or `on: Signu
 ### Without the helpers
 
 Stub a `CaptureLogEvents` in for a class's logger, or for the processor, and read its
-`metric_events`. Standing in for the processor, it also keeps in `snapshots` each
+`metric_events` (the example uses Minitest's `stub`, which Minitest 6 defines only with the
+`minitest-mock` gem; with RSpec, use
+`allow(Signup).to receive(:logger).and_return(capture)`). Standing in for the processor, it also keeps in `snapshots` each
 `SemanticLogger::Metric::Snapshot` that the collector gives it, as the metric appenders would be
 given them:
 
@@ -5671,7 +5700,7 @@ Its 95th percentile weights each positive bucket by its count, at the bucket's m
 2<sup>(PositiveOffset + i + 0.5) × 2<sup>-Scale</sup></sup>, with `i` counted from 0, which is within
 one bucket of the durations recorded. Zeros are in no positive bucket, but counted in `ZeroCount`, so
 the query puts that count first, at 0: without it, a percentile leaves out every zero, and is too high
-for a histogram that has them, such as one of `record` with a count that is often 0:
+for a histogram that has them, such as one of `record` with a count that is often 0.
 
 For `http.server.request.duration`, which the demo of [Observability](observability.html) records:
 
@@ -5746,7 +5775,7 @@ use `String` for one with many, such as a request id.
 In production, have Semantic Logger write only to its own host: a local file, or an OpenTelemetry
 Collector on `localhost`. The agent then owns the network, its retries, and a buffer on disk, so a
 ClickHouse that is down or slow never reaches the application. Run the Collector beside each
-application, as a sidecar or one per host, with the `clickhouse` exporter of the quick start pointed
+application, as a sidecar or one per host, with the `clickhouse` exporter of [The Collector](#the-collector) pointed
 at your ClickHouse, and a persistent queue:
 
 ~~~yaml
@@ -5783,7 +5812,7 @@ Then choose how the application hands its entries to the Collector:
 
   Its queue holds 10,000 entries by default (`max_queue_size:`); once it is full, the entries dropped
   are counted, and reported on the internal logger. After `async_max_retries` failures in a row,
-  100 by default, the appender stops for good, until the process restarts: give
+  100 by default, the appender stops, until `SemanticLogger.reopen(force: true)` or a restart of the process: give
   `async_max_retries: -1` to keep trying through a long outage of the Collector.
 
 
@@ -8483,8 +8512,7 @@ thread, so unless those are re-opened in the child, logging quietly stops.
 
 ### It is automatic (default)
 
-As of v5 you do not need to do anything. Semantic Logger installs a `Process._fork` hook (Ruby 3.1
-and later) that calls `SemanticLogger.reopen` in the child after `fork`, `Process.fork`,
+As of v5 you do not need to do anything. Semantic Logger installs a `Process._fork` hook that calls `SemanticLogger.reopen` in the child after `fork`, `Process.fork`,
 `Process.daemon`, and `IO.popen("-")`, the calls that fork the Ruby process. That covers every
 forking framework (Puma, Unicorn, Resque, Spring, Phusion Passenger, parallel tests, and so on).
 `Kernel#system`, backticks, `spawn`, and `IO.popen` with a command start another program instead,
@@ -8498,7 +8526,7 @@ After a fork, that is the child's own thread, which reopens the appender before 
 
 In the child, the appenders that keep a connection open to their server leave the one they inherited
 to the parent, without closing it or writing to it, and connect again: `:http` and the appenders
-built on it (`:elasticsearch_http`, `:splunk_http`, `:loki`, `metric: :otlp`, and
+built on it (`:elasticsearch_http`, `:splunk_http`, `:loki`, `:otlp`, `metric: :otlp`, and
 `metric: :signalfx`), `:tcp`, `:syslog` and `:graylog` over TCP, `:kafka`, and `:rabbitmq`. Closing a TLS connection sends the
 server a `close_notify`, which ends the connection for the parent too, and over TLS the server
 cannot read what the parent writes after the child has written to it. When one of them cannot
@@ -8973,16 +9001,16 @@ SemanticLogger.stats
 The `processed`, `dropped`, and `failed` counters are cumulative since process startup. Reading `stats` is
 thread-safe and adds no locking to the logging hot path.
 
-Semantic Logger also warns when an entry has waited on the queue too long. Tune the threshold and how
-often it is checked:
+Semantic Logger also warns when an entry has waited on the queue longer than
+`SemanticLogger.lag_threshold_s` (30 seconds), checking every `SemanticLogger.lag_check_interval`
+entries (1,000 by default), which you can change:
 
 ~~~ruby
-# Warn when an entry has been on the queue longer than this many seconds ( default: 30 )
-SemanticLogger.lag_threshold_s
-
-# Number of messages to process between lag checks ( default: 1,000 )
 SemanticLogger.lag_check_interval = 1_000
 ~~~
+
+An appender added with `async: true` takes its own `lag_threshold_s:` and, when it is not batched,
+`lag_check_interval:`.
 
 If a sustained burst is overwhelming logging, reduce the volume by raising the log level, reduce the
 number of appenders, or speed up the slow appender.
@@ -9312,8 +9340,8 @@ costs a few microseconds for a typical payload, off the application's own thread
 
 `on_log` subscribers and logger filters run earlier, on the thread that logs the entry, and receive it
 as it was logged. The [Rollbar](appenders.html#rollbar) integration is one: it sends `log.to_h`, so
-its entries are not redacted. So do the [testing helpers](testing.html), which capture entries as they
-were logged.
+its entries are not redacted. The [testing helpers](testing.html) also capture entries as they were
+logged, before redaction.
 
 When an entry cannot be redacted, for example because a Proc raises an error, the field is replaced
 with `{redaction_failed: "ErrorClass"}`, never written as it is. The error's class, and where it was
@@ -9481,7 +9509,7 @@ Auditing the resolved dependency versions for known advisories is the responsibi
 the consuming application, which should run a tool such as
 [bundler-audit](https://github.com/rubysec/bundler-audit) against its own
 `Gemfile.lock`. Pinning dependencies with a committed lockfile, and verifying it in CI
-with `bundle install --frozen`, prevents an unexpected dependency from being pulled in.
+with `BUNDLE_FROZEN=true bundle install`, prevents an unexpected dependency from being pulled in.
 
 
 ---
@@ -9531,7 +9559,7 @@ A handful of attributes are populated for **every** event:
 * `level`, `level_index`, `name`, `time`, `thread_name`, `tags`, `named_tags`.
 
 The rest are **situational**: they are set only when relevant to that particular call. For example
-`duration` is present only for `measure_*` calls, `exception` only when an exception was logged,
+`duration` is present only for `measure_*` calls and log calls given `duration:`, `exception` only when an exception was logged,
 `metric`/`metric_amount`/`dimensions` only for metrics, `backtrace` only when the log call supplied
 one or an appender that sends one captured it (see `capture_backtrace!` below), and `call_site` only
 when call site recording is enabled (`SemanticLogger.call_site_level`, `:error` by default) or the log
@@ -9549,10 +9577,10 @@ call supplied one. Always guard against `nil` when reading a situational field.
 |`time`|`Time`|The moment the event was created.|
 |`thread_name`|`String`|Name (or id) of the thread that made the log call.|
 |`tags`|`Array<String>`|Tags active on the thread when the call was made.|
-|`named_tags`|`Hash<String, Object>`|Named tags active on the thread when the call was made.|
+|`named_tags`|`Hash`|Named tags active on the thread when the call was made.|
 |`context`|`Hash`|Named contexts captured in-line at the point the event was created. `nil` when none.|
 |`captures`|`Hash`|Objects an appender or its formatter captured in-line for its own use, such as the current trace (see [Capturing what the logging thread knows](config.html#capturing-what-the-logging-thread-knows)). Unlike `context`, formatters do not write them, except the one that captured them, as `:new_relic_logs` writes the linking metadata it captures. `nil` when none.|
-|`duration`|`Float`|Time in milliseconds taken by a `measure_*` call. `nil` for ordinary log calls.|
+|`duration`|`Float`|Time in milliseconds: that of a `measure_*` call, or the `duration:` given to a log call. `nil` otherwise.|
 |`exception`|`Exception`|The Ruby exception that was logged. `nil` when none. Use `each_exception` to walk a `cause` chain.|
 |`backtrace`|`Array<String>`|The backtrace of the code that made the log call: the one it supplied with `backtrace:`, or one captured on the logging thread by an appender that sends it, such as `:sentry_ruby`, or by an `on_log` subscriber (see `capture_backtrace!`), or, while the deprecated `SemanticLogger.backtrace_level` is set, for each entry at that level and above. `nil` otherwise.|
 |`call_site`|`SemanticLogger::CallSite`|Where the entry was logged: the one the log call supplied with `call_site:`, at any level, or else present only when the level is at or above `SemanticLogger.call_site_level`. `nil` for `call_site: false`. See [The call site](#the-call-site).|
@@ -9594,11 +9622,11 @@ These read-only helpers derive convenient values from the attributes above:
 |`dimensions?`|`true`/`false`|Whether the event has a metric with dimensions, a `Hash` that is not empty. The formatters write the dimensions only then.|
 |`payload_to_s`|`String` or `nil`|The payload rendered with `inspect`, or `nil` when absent.|
 |`metric_only?`|`true`/`false`|`true` when the event has a metric but no message and no exception. Its metric is recorded for the metric appenders, which take no log entries; log appenders leave the entry out unless their `metrics` option is true. See [Metrics in log appenders](metrics.html#metrics-in-log-appenders).|
-|`duration_to_s`|`String` or `nil`|The duration in milliseconds as a short string, for example `"12ms"`. `nil` when there is no duration.|
+|`duration_to_s`|`String` or `nil`|The duration in milliseconds as a short string, for example `"12.0ms"`. `nil` when there is no duration.|
 |`duration_human`|`String` or `nil`|The duration in human readable form, scaling up to seconds, minutes, hours, or days as needed.|
 |`level_to_s`|`String`|The level as a single upper-case character, for example `"I"` for `:info`.|
 |`cleansed_message`|`String`|The message with Rails/ANSI color escape codes stripped. Used to keep terminal codes out of structured output.|
-|`each_exception`|Enumerator|Iterates the exception and its nested `cause` chain, yielding `(exception, depth)`.|
+|`each_exception { \|exception, depth\| ... }`|`nil`|Yields the exception and each exception that caused it, up to 5, with its depth (0 for the logged exception). A block is required.|
 |`backtrace_to_s(cleaner: nil)`|`String`|The exception backtrace as a string, including every exception in the `cause` chain. Lines are separated by a line break, with none before the first or after the last, so put your own line break before it. With a block, each cause's message and each backtrace line is replaced by the value the block returns, for example to escape it. With a `cleaner`, each backtrace is first cleaned as `backtrace_of` cleans it. Each cause is written as `Cause: Class: message`, with the class named as Ruby names it in `Exception#inspect`: the constant it was assigned to, even when the class overrides `self.name`, or for an anonymous class the class as Ruby writes it, such as `#<Class:0x000...>`. A cause's message, as written and as passed to the block, is always a `String`: when its `#message` raises, the message it was raised with is used instead, and a `nil` message is empty. Text in encodings that cannot be joined, such as a binary message and a UTF-8 backtrace line, is joined as UTF-8, and so are binary or US-ASCII backtrace lines that hold bytes outside ASCII, such as Ruby's own where no locale is set in a directory such as `café`, which would otherwise make the whole text binary or invalid US-ASCII.|
 |`backtrace_of(exception, cleaner: nil)`|`Array<String>` or `nil`|The backtrace of `exception` (this event's exception or one of its causes). With a [backtrace cleaner](config.html#cleaning-backtraces) object, such as `Rails.backtrace_cleaner` (not `true`, as the formatter option accepts), the lines it keeps, or the full backtrace when it keeps none; the exception is not changed. A cleaned backtrace, and each of its lines, is frozen and cached on the event.|
 |`exception_details(exception, source: false)`|`String` or `nil`|The detail Ruby's `Exception#detailed_message` adds to the message of `exception` (this event's exception or one of its causes), such as did_you_mean suggestions, without the class name. `source: true` also includes error_highlight's source snippet. `nil` when there is none. Always valid UTF-8, whatever the encoding of the exception's message, so convert a message that is not UTF-8 before joining them. Cached on the event.|
@@ -9729,12 +9757,14 @@ test. The available checks are:
 | `message` | Exact match of the text message. |
 | `message_includes` | Partial (substring) match of the message. |
 | `level` | Log level: `:trace`, `:debug`, `:info`, `:warn`, `:error`, `:fatal`. |
+| `level_index` | Numeric form of the level. |
 | `payload` | Exact match of the payload Hash. |
 | `payload_includes` | Partial match: the given keys/values, ignoring any others. |
 | `tags` | Tags active on the thread when logged. |
 | `named_tags` | Named tags active on the thread when logged. |
 | `name` | Class name of the logger. |
 | `exception` | The Ruby exception that was logged. |
+| `exception_includes` | Partial match of the exception's attributes, such as `{message: "timeout"}`. |
 | `metric` | The metric name. |
 | `metric_amount` | The metric amount. |
 | `dimensions` | The metric dimensions. |
@@ -9744,6 +9774,9 @@ test. The available checks are:
 | `backtrace` | The backtrace, if any: the one the log call supplied, or the one captured for each entry at `:error` and above. |
 | `call_site` | Where the entry was logged, a `SemanticLogger::CallSite`, when the level is at or above `SemanticLogger.call_site_level`, or the log call supplied one. |
 | `thread_name` | Name of the thread that logged the entry, or its object id when the thread has no name. |
+
+An expected value that is a Class matches by type, and `:nil` asserts the attribute is `nil`, for
+example `time: Time, exception: :nil`.
 
 ### Match part of a message or payload
 
@@ -9859,8 +9892,7 @@ end
 ~~~
 
 Every argument is optional, so you assert only on what matters to the test. The available checks are
-the same as the [Minitest table above](#step-3-assert-on-the-events), plus `message_includes`,
-`payload_includes`, and `exception_includes` for partial matches:
+the same as the [Minitest table above](#step-3-assert-on-the-events):
 
 ~~~ruby
 expect(events[0]).to be_a_semantic_logger_event(
@@ -9870,7 +9902,7 @@ expect(events[0]).to be_a_semantic_logger_event(
 )
 ~~~
 
-An expected value that is a Class matches by type, and `:nil` asserts the attribute is `nil`:
+As in Minitest, an expected value that is a Class matches by type, and `:nil` asserts the attribute is `nil`:
 
 ~~~ruby
 expect(events[0]).to be_a_semantic_logger_event(time: Time, exception: :nil)
@@ -9938,6 +9970,11 @@ configured appenders or their formats.
 ~~~ruby
 logger = SemanticLogger::Test::CaptureLogEvents.new
 ~~~
+
+The examples below stub with Minitest's `stub`, which Minitest 6 and later only define with the
+`minitest-mock` gem: add it to your Gemfile and `require "minitest/mock"`. (The
+`SemanticLogger::Test::Minitest` helpers do not need it.) Other frameworks use their own stubbing, for example
+RSpec's `allow(SemanticLogger::Logger).to receive(:processor).and_return(logger)`.
 
 Stub it onto a single class to capture just that class's logging:
 
@@ -10026,14 +10063,21 @@ v6 is a pre-release, `6.0.0.beta1`, which Bundler and RubyGems only install when
 gem "semantic_logger", "~> 6.0.0.beta1"
 ~~~
 
-In a Rails application, wait for a pre-release of `rails_semantic_logger` v6. Until there is one, Bundler
-chooses `rails_semantic_logger` 5.3 with this pre-release, without an error, when the `Gemfile` gives
-`rails_semantic_logger` no version, or one that allows 5.3. The two are not supported together. To have
-Bundler fail instead, require `gem "rails_semantic_logger", "~> 5.4"`. See
+In a Rails application, upgrade `rails_semantic_logger` to its v6 pre-release at the same time:
+
+~~~ruby
+# Gemfile
+gem "semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+~~~
+
+Without a version for `rails_semantic_logger`, Bundler can choose `rails_semantic_logger` 5.3 with this
+pre-release, without an error, since 5.3 does not exclude Semantic Logger v6, but the two are not
+supported together. See
 [Rails Semantic Logger](#rails-semantic-logger).
 
-These notes cover its metrics changes, and the removal of what v5
-deprecated, each in a section below. Before upgrading, run your application, or its tests, on the
+These notes cover its metrics changes, the removal of what v5 deprecated, and its other changes in
+behaviour, each in a section below. Before upgrading, run your application, or its tests, on the
 latest v5 with deprecation warnings on (see [Seeing deprecation warnings](#seeing-deprecation-warnings)),
 and fix each one that it reports.
 
@@ -10347,7 +10391,7 @@ What changes:
   outage. A write to a connection that the server reset or closed before any of it was sent, such as
   one that was idle, is written once more at once, on a new connection; a write that otherwise fails
   before any of it was sent, such as by timing out, is written again after the back-off instead.
-* **Timeouts.** A negative `connect_timeout:`, `write_timeout:`, or `handshake_timeout:`, such as `-1`,
+* **Timeouts.** A negative `connect_timeout:`, `write_timeout:`, or `handshake_timeout:` (a key of `ssl:`), such as `-1`,
   still waits as long as it takes, and an option given as `nil` takes its default. `connect_timeout:`
   also bounds the look-up of a host name, which `Net::TCPClient` left unbounded.
 * **Starting while the server is down.** When it cannot connect as it is added, or reopened, it
@@ -10385,8 +10429,8 @@ Code that rescued the error from `add_appender` no longer sees it. A `server:` t
 `"host:port"` still raises `ArgumentError`. Without `async: true`, the appender's own `reopen` still
 raises when it cannot connect; `SemanticLogger.reopen` still reports that to the internal logger.
 
-With `async: true`, its thread stops for good after `async_max_retries` (default `100`) failures in a
-row. To keep trying through a long outage, pass `async_max_retries: -1`, always with
+With `async: true`, its thread stops after `async_max_retries` (default `100`) failures in a
+row (`SemanticLogger.reopen(force: true)` starts it again). To keep trying through a long outage, pass `async_max_retries: -1`, always with
 `non_blocking: true`, so that its entries are dropped once its queue is full, rather than blocking
 logging; see [Drop messages instead of blocking](operations.html#drop-messages-instead-of-blocking).
 
@@ -10402,8 +10446,8 @@ a TLS certificate that does not verify, still raises, and so does a server that 
 during the TLS handshake. Without `async: true`, the appender's own `reopen` still raises when it
 cannot connect; `SemanticLogger.reopen` still reports that to the internal logger.
 
-With `async: true`, the thread of `:graylog` or `:rabbitmq` stops for good after `async_max_retries`
-(default `100`) failures in a row. To keep trying through a long outage, pass `async_max_retries: -1`,
+With `async: true`, the thread of `:graylog` or `:rabbitmq` stops after `async_max_retries`
+(default `100`) failures in a row (`SemanticLogger.reopen(force: true)` starts it again). To keep trying through a long outage, pass `async_max_retries: -1`,
 always with `non_blocking: true`, as for `:udp` above.
 
 Over TCP, whether its url or the `protocol:` of its `gelf_options:` chooses it, a url of `:graylog`
@@ -10465,6 +10509,11 @@ such as a client library's debug output. It cannot itself be the internal logger
 rather than the internal logger itself. To change the level of the internal logger, call
 `SemanticLogger.set_internal_logger` again with the destination and `level:`.
 
+The default internal logger, which writes to `$stderr`, reports under the name `SemanticLogger`
+rather than `SemanticLogger::Processor` or `SemanticLogger::SyncProcessor` when a report is made
+directly through it (`SemanticLogger.internal_logger`); reports from an appender or the list of
+appenders keep their own names. Update anything that looks for those names in its output.
+
 An internal logger set with `file_name:` is reopened by `SemanticLogger.reopen`, such as after a log
 rotation, and in a forked child, and takes the reopen options of `add_appender(file_name: ...)`. One
 given to `Processor.logger=` as a `File` appender was never reopened. A logger given to
@@ -10481,6 +10530,20 @@ before. See [JSON](appenders.html#json).
 
 The trace is captured on the thread of each log call while an appender whose formatter writes it is
 added, and no longer once it is removed.
+
+#### `:json` writes the time, level, message, and name first
+
+Each `:json` entry now starts with `timestamp`, `level`, `level_index`, `message`, and `name`, followed
+by `host`, `application`, `environment`, and the other fields. In v5 it started with `host`,
+`application`, and `environment`, and `message` came after the thread, file, tags, and named tags. So
+a line whose end is cut off, as a container runtime can cut a long line, still holds what happened,
+and a person reads it first. The fields and their values have not changed, only their order. Update
+anything that depends on that order, such as a regular expression that matches the line, a test that
+compares it with saved output, or code that goes through the keys of the parsed object in order.
+
+The order comes from `SemanticLogger::Formatters::Raw`, so the Hash of `Log#to_h`, the other formatters
+built on `Raw`, and the documents that the `:mongodb` appender stores have the same new order. See
+[JSON](appenders.html#json).
 
 #### No backtrace is captured for every entry, and `backtrace_level` is deprecated
 
@@ -10503,7 +10566,7 @@ grows with the depth of the stack. v6 captures none by default:
   `log.capture_backtrace!`.
 * `SemanticLogger::Test::CaptureLogEvents`, and so `semantic_logger_events`, still captures a backtrace
   for each event at `:error` and above.
-* `SemanticLogger.backtrace?` is false by default.
+* `SemanticLogger.backtrace?(level)` is false for every level by default.
 
 Setting `SemanticLogger.backtrace_level` reports a deprecation warning. It still captures a backtrace
 for every entry at that level and above, whichever appender writes it, until it is removed in v7.
@@ -10581,6 +10644,15 @@ umask can restrict further. If you relied on a missing directory raising, for ex
 mistyped path, check that the directory exists before adding the appender. A directory that cannot
 be created, such as one whose name a file already has, raises as a file that cannot be opened does.
 
+#### The file appender checks `reopen_period:` when it is added
+
+`reopen_period:` takes a number followed by `m`, `h`, or `d`, or by a word for the unit, such as
+`"30min"`, `"24hours"`, or `"1day"`. A fraction is taken in the next smaller unit, so that `"1.5h"` is
+now 90 minutes and `"0.5h"` 30 minutes, where v5 dropped the fraction: `"1.5h"` was one hour, and
+`"0.5h"` reopened the file at every write. Anything else, such as `"1week"`, now raises
+`ArgumentError` when the appender is added, rather than being read as whatever number and unit it
+held.
+
 #### Rails Semantic Logger
 
 In a Rails application, upgrade `rails_semantic_logger` to v6 together with Semantic Logger. The two
@@ -10591,7 +10663,15 @@ gems keep their major versions in step: `rails_semantic_logger` v6 requires Sema
 `rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
 Bundler can choose one of them, rather than 5.4, when the `Gemfile` lists `semantic_logger` with no
 version, or with one that allows v6, and its `rails_semantic_logger` requirement allows one of them
-but not v6, such as `"~> 5.0"`. So, once both gems have released 6.0.0, change both requirements:
+but not v6, such as `"~> 5.0"`. So change both requirements. For the pre-releases:
+
+~~~ruby
+# Gemfile
+gem "semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+~~~
+
+Once both gems have released 6.0.0:
 
 ~~~ruby
 # Gemfile

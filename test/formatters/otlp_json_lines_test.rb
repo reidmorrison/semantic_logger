@@ -118,7 +118,7 @@ module SemanticLogger
             end
           end
 
-          it "cuts the stack trace first, and keeps the body" do
+          it "cuts the largest text first, here the stack trace, and keeps the body" do
             line = formatter.call(log, appender)
             rec  = record(parse(line))
 
@@ -126,6 +126,21 @@ module SemanticLogger
             assert attribute(rec, "exception.stacktrace").end_with?(OtlpJsonLines::TRUNCATED)
             assert_equal "Created order", rec["body"]["stringValue"]
             assert_equal "boom", attribute(rec, "exception.message")
+          end
+
+          it "cuts a large payload value, keeping the body and the stack trace" do
+            formatter   = OtlpJsonLines.new(max_bytes: 8000)
+            log.payload = {request_body: "z" * 20_000}
+            line = formatter.call(log, appender)
+            rec  = record(parse(line))
+            body = attribute(rec, "request_body")
+
+            assert_equal 8000, line.bytesize
+            assert body.end_with?(OtlpJsonLines::TRUNCATED)
+            assert_operator body.bytesize, :>, 4000
+            assert_equal "Created order", rec["body"]["stringValue"]
+            assert_equal (["app/models/order.rb:1"] * 100).join("\n"), attribute(rec, "exception.stacktrace")
+            assert_nil rec["droppedAttributesCount"]
           end
 
           it "then cuts the body, keeping valid UTF-8" do
@@ -138,16 +153,44 @@ module SemanticLogger
             assert_predicate body, :valid_encoding?
           end
 
-          it "then drops the largest attributes, and counts them" do
+          it "keeps as much text as fits when escaping makes it longer" do
+            log.exception = nil
+            log.message   = "\u0001" * 2000
+            line = formatter.call(log, appender)
+            body = record(parse(line))["body"]["stringValue"]
+
+            assert_operator line.bytesize, :<=, max_bytes
+            assert_operator line.bytesize, :>, max_bytes - 10
+            assert body.start_with?("\u0001" * 50)
+          end
+
+          it "cuts short text by its length in the line, which escaping makes longer" do
+            log.exception = nil
+            log.message   = "\u0001" * 20
+            full          = OtlpJsonLines.new.call(log, appender)
+            line          = OtlpJsonLines.new(max_bytes: full.bytesize - 40).call(log, appender)
+
+            assert_operator line.bytesize, :<=, full.bytesize - 40
+            assert record(parse(line))["body"]["stringValue"].end_with?(OtlpJsonLines::TRUNCATED)
+          end
+
+          it "drops the largest attributes that are not text, and counts them" do
             log.message = "m"
-            log.payload = {big: "x" * 3000, small: 1}
+            log.payload = {big: (1..1000).to_a, small: 1}
             line = formatter.call(log, appender)
             rec  = record(parse(line))
 
             assert_operator line.bytesize, :<=, max_bytes
-            assert_nil attribute(rec, "big")
+            assert(rec["attributes"].none? { |kv| kv["key"] == "big" })
             assert_operator rec["droppedAttributesCount"], :>=, 1
             assert(rec["attributes"].any? { |kv| kv["key"] == "small" })
+          end
+
+          it "does not cut short text" do
+            formatter = OtlpJsonLines.new(max_bytes: 10)
+            line      = formatter.call(log, appender)
+
+            assert_equal "Created order", record(parse(line))["body"]["stringValue"]
           end
 
           it "fits whatever the cap, once it drops attributes" do

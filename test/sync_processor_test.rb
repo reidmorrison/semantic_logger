@@ -163,6 +163,21 @@ module SemanticLogger
           assert_includes appender.events, aside
         end
 
+        it "runs no source captures on the entries, which the thread inside it did not log" do
+          sync     = processor
+          captured = []
+          capture  = ->(log) { captured << log.message }
+          appender.define_singleton_method(:source_captures) { [capture] }
+          SemanticLogger::SourceCaptures.changed
+          logged = [aside]
+          appender.define_singleton_method(:flush) { sync.log_aside(logged.shift(1)) }
+          sync.log(SemanticLogger::Log.new("Test", :info).tap { |log| log.message = "logged" })
+          sync.flush
+
+          assert_equal %w[logged], captured
+          assert_equal %w[logged aside], appender.events.map(&:message)
+        end
+
         it "does not wait on another thread for the thread inside it, which writes the entries as it flushes" do
           sync    = processor
           logged  = [aside]
@@ -226,19 +241,22 @@ module SemanticLogger
           assert_same true, processor.close
         end
 
-        it "delegate to the appenders" do
-          mock = Minitest::Mock.new
-          mock.expect(:current_captures, nil)
-          mock.expect(:flush, nil)
-          mock.expect(:close, nil)
-          mock.expect(:reopen, nil)
+        it "delegate to the writer of the appenders" do
+          writer = Minitest::Mock.new
+          writer.expect(:flush, nil)
+          writer.expect(:close, nil)
+          writer.expect(:reopen, nil)
+          appenders = Minitest::Mock.new
+          appenders.expect(:writer, writer)
+          appenders.expect(:current_captures, nil)
 
-          sync = SemanticLogger::SyncProcessor.new(mock)
+          sync = SemanticLogger::SyncProcessor.new(appenders)
           sync.flush
           sync.close
           sync.reopen
 
-          mock.verify
+          writer.verify
+          appenders.verify
         end
       end
 
@@ -608,7 +626,7 @@ module SemanticLogger
           appenders = SemanticLogger::Appenders.new(internal)
           sync      = SemanticLogger::SyncProcessor.new(appenders)
 
-          closed = appenders.stub(:close, -> { raise SystemStackError, "stack level too deep" }) { sync.close }
+          closed = appenders.writer.stub(:close, -> { raise SystemStackError, "stack level too deep" }) { sync.close }
 
           assert_nil closed
           assert_kind_of SystemStackError, internal.events.last.exception

@@ -14,7 +14,7 @@ module SemanticLogger
     #   # a custom top-level namespace (default "semantic_logger"):
     #   SemanticLogger.add_appender(io: $stdout, formatter: {ecs: {namespace: "my_app"}})
     #
-    #   # Or merge the payload directly into ECS `labels` instead of a namespace:
+    #   # Or write them under ECS `labels`, beside the named tags (labels.payload, labels.metric, ...):
     #   SemanticLogger.add_appender(io: $stdout, formatter: {ecs: {namespace: nil}})
     #
     # == Field mapping (SemanticLogger -> ECS 8.x)
@@ -33,9 +33,9 @@ module SemanticLogger
     #   duration              -> event.duration   (nanoseconds, as required by ECS)
     #   tags                  -> tags             (ECS top-level array)
     #   named_tags            -> labels.*         (scalar key/value pairs)
-    #   payload               -> <namespace>.*    (or labels.* when namespace is nil)
-    #   metric/metric_amount  -> <namespace>.metric / <namespace>.metric_amount
-    #   dimensions            -> <namespace>.dimensions
+    #   payload               -> <namespace>.payload.*  (or labels.payload.* when namespace is nil)
+    #   metric/metric_amount  -> <namespace>.metric / <namespace>.metric_amount  (or labels.*)
+    #   dimensions            -> <namespace>.dimensions  (or labels.dimensions)
     #
     # == Reference
     #   * https://www.elastic.co/docs/reference/ecs
@@ -48,7 +48,8 @@ module SemanticLogger
       #   Top-level field set used to hold SemanticLogger-specific data that has
       #   no native ECS home (payload, metric, metric_amount, dimensions). A proper-noun
       #   namespace is guaranteed never to collide with a current or future ECS
-      #   field. Set to nil to merge the payload into ECS `labels` instead.
+      #   field. Set to nil to write them under ECS `labels` instead (labels.payload, labels.metric,
+      #   ...), where they replace a named tag of the same name.
       #   Default: "semantic_logger"
       attr_reader :namespace
 
@@ -89,7 +90,7 @@ module SemanticLogger
         log = {level: hash[:level].to_s}
         log[:logger] = hash[:name] if hash[:name]
         {
-          "@timestamp": hash[:timestamp],
+          "@timestamp": hash[time_key],
           message:      hash[:message],
           ecs:          {version: ECS_VERSION},
           log:          log
@@ -124,13 +125,15 @@ module SemanticLogger
         result[:event] = {duration: (hash[:duration_ms] * 1_000_000).round}
       end
 
+      # The logged exception. Its stack trace is followed by each exception that caused it, as the text
+      # formatters write them, and its message by its details, with `log_exception_details`.
       def add_error(result, hash)
         return unless hash[:exception]
 
         result[:error] = {
           type:        hash[:exception][:name],
-          message:     hash[:exception][:message],
-          stack_trace: stack_trace(Array(hash[:exception][:stack_trace]))
+          message:     message_with_details(hash[:exception]),
+          stack_trace: exception_backtrace
         }
       end
 
@@ -146,7 +149,13 @@ module SemanticLogger
         extra[:dimensions]    = hash[:dimensions] if hash[:dimensions]
 
         unless extra.empty?
-          namespace ? result[namespace] = extra : labels.merge!(extra)
+          if namespace
+            result[namespace] = extra
+          else
+            # Compared by name, since :payload and "payload" are the same key in the JSON.
+            labels.delete_if { |key, _| extra.key?(key.to_s.to_sym) }
+            labels.merge!(extra)
+          end
         end
 
         result[:labels] = labels unless labels.empty?

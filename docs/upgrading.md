@@ -70,14 +70,21 @@ v6 is a pre-release, `6.0.0.beta1`, which Bundler and RubyGems only install when
 gem "semantic_logger", "~> 6.0.0.beta1"
 ~~~
 
-In a Rails application, wait for a pre-release of `rails_semantic_logger` v6. Until there is one, Bundler
-chooses `rails_semantic_logger` 5.3 with this pre-release, without an error, when the `Gemfile` gives
-`rails_semantic_logger` no version, or one that allows 5.3. The two are not supported together. To have
-Bundler fail instead, require `gem "rails_semantic_logger", "~> 5.4"`. See
+In a Rails application, upgrade `rails_semantic_logger` to its v6 pre-release at the same time:
+
+~~~ruby
+# Gemfile
+gem "semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+~~~
+
+Without a version for `rails_semantic_logger`, Bundler can choose `rails_semantic_logger` 5.3 with this
+pre-release, without an error, since 5.3 does not exclude Semantic Logger v6, but the two are not
+supported together. See
 [Rails Semantic Logger](#rails-semantic-logger).
 
-These notes cover its metrics changes, and the removal of what v5
-deprecated, each in a section below. Before upgrading, run your application, or its tests, on the
+These notes cover its metrics changes, the removal of what v5 deprecated, and its other changes in
+behaviour, each in a section below. Before upgrading, run your application, or its tests, on the
 latest v5 with deprecation warnings on (see [Seeing deprecation warnings](#seeing-deprecation-warnings)),
 and fix each one that it reports.
 
@@ -391,7 +398,7 @@ What changes:
   outage. A write to a connection that the server reset or closed before any of it was sent, such as
   one that was idle, is written once more at once, on a new connection; a write that otherwise fails
   before any of it was sent, such as by timing out, is written again after the back-off instead.
-* **Timeouts.** A negative `connect_timeout:`, `write_timeout:`, or `handshake_timeout:`, such as `-1`,
+* **Timeouts.** A negative `connect_timeout:`, `write_timeout:`, or `handshake_timeout:` (a key of `ssl:`), such as `-1`,
   still waits as long as it takes, and an option given as `nil` takes its default. `connect_timeout:`
   also bounds the look-up of a host name, which `Net::TCPClient` left unbounded.
 * **Starting while the server is down.** When it cannot connect as it is added, or reopened, it
@@ -429,8 +436,8 @@ Code that rescued the error from `add_appender` no longer sees it. A `server:` t
 `"host:port"` still raises `ArgumentError`. Without `async: true`, the appender's own `reopen` still
 raises when it cannot connect; `SemanticLogger.reopen` still reports that to the internal logger.
 
-With `async: true`, its thread stops for good after `async_max_retries` (default `100`) failures in a
-row. To keep trying through a long outage, pass `async_max_retries: -1`, always with
+With `async: true`, its thread stops after `async_max_retries` (default `100`) failures in a
+row (`SemanticLogger.reopen(force: true)` starts it again). To keep trying through a long outage, pass `async_max_retries: -1`, always with
 `non_blocking: true`, so that its entries are dropped once its queue is full, rather than blocking
 logging; see [Drop messages instead of blocking](operations.html#drop-messages-instead-of-blocking).
 
@@ -446,8 +453,8 @@ a TLS certificate that does not verify, still raises, and so does a server that 
 during the TLS handshake. Without `async: true`, the appender's own `reopen` still raises when it
 cannot connect; `SemanticLogger.reopen` still reports that to the internal logger.
 
-With `async: true`, the thread of `:graylog` or `:rabbitmq` stops for good after `async_max_retries`
-(default `100`) failures in a row. To keep trying through a long outage, pass `async_max_retries: -1`,
+With `async: true`, the thread of `:graylog` or `:rabbitmq` stops after `async_max_retries`
+(default `100`) failures in a row (`SemanticLogger.reopen(force: true)` starts it again). To keep trying through a long outage, pass `async_max_retries: -1`,
 always with `non_blocking: true`, as for `:udp` above.
 
 Over TCP, whether its url or the `protocol:` of its `gelf_options:` chooses it, a url of `:graylog`
@@ -509,6 +516,11 @@ such as a client library's debug output. It cannot itself be the internal logger
 rather than the internal logger itself. To change the level of the internal logger, call
 `SemanticLogger.set_internal_logger` again with the destination and `level:`.
 
+The default internal logger, which writes to `$stderr`, reports under the name `SemanticLogger`
+rather than `SemanticLogger::Processor` or `SemanticLogger::SyncProcessor` when a report is made
+directly through it (`SemanticLogger.internal_logger`); reports from an appender or the list of
+appenders keep their own names. Update anything that looks for those names in its output.
+
 An internal logger set with `file_name:` is reopened by `SemanticLogger.reopen`, such as after a log
 rotation, and in a forked child, and takes the reopen options of `add_appender(file_name: ...)`. One
 given to `Processor.logger=` as a `File` appender was never reopened. A logger given to
@@ -525,6 +537,20 @@ before. See [JSON](appenders.html#json).
 
 The trace is captured on the thread of each log call while an appender whose formatter writes it is
 added, and no longer once it is removed.
+
+#### `:json` writes the time, level, message, and name first
+
+Each `:json` entry now starts with `timestamp`, `level`, `level_index`, `message`, and `name`, followed
+by `host`, `application`, `environment`, and the other fields. In v5 it started with `host`,
+`application`, and `environment`, and `message` came after the thread, file, tags, and named tags. So
+a line whose end is cut off, as a container runtime can cut a long line, still holds what happened,
+and a person reads it first. The fields and their values have not changed, only their order. Update
+anything that depends on that order, such as a regular expression that matches the line, a test that
+compares it with saved output, or code that goes through the keys of the parsed object in order.
+
+The order comes from `SemanticLogger::Formatters::Raw`, so the Hash of `Log#to_h`, the other formatters
+built on `Raw`, and the documents that the `:mongodb` appender stores have the same new order. See
+[JSON](appenders.html#json).
 
 #### No backtrace is captured for every entry, and `backtrace_level` is deprecated
 
@@ -547,7 +573,7 @@ grows with the depth of the stack. v6 captures none by default:
   `log.capture_backtrace!`.
 * `SemanticLogger::Test::CaptureLogEvents`, and so `semantic_logger_events`, still captures a backtrace
   for each event at `:error` and above.
-* `SemanticLogger.backtrace?` is false by default.
+* `SemanticLogger.backtrace?(level)` is false for every level by default.
 
 Setting `SemanticLogger.backtrace_level` reports a deprecation warning. It still captures a backtrace
 for every entry at that level and above, whichever appender writes it, until it is removed in v7.
@@ -625,6 +651,15 @@ umask can restrict further. If you relied on a missing directory raising, for ex
 mistyped path, check that the directory exists before adding the appender. A directory that cannot
 be created, such as one whose name a file already has, raises as a file that cannot be opened does.
 
+#### The file appender checks `reopen_period:` when it is added
+
+`reopen_period:` takes a number followed by `m`, `h`, or `d`, or by a word for the unit, such as
+`"30min"`, `"24hours"`, or `"1day"`. A fraction is taken in the next smaller unit, so that `"1.5h"` is
+now 90 minutes and `"0.5h"` 30 minutes, where v5 dropped the fraction: `"1.5h"` was one hour, and
+`"0.5h"` reopened the file at every write. Anything else, such as `"1week"`, now raises
+`ArgumentError` when the appender is added, rather than being read as whatever number and unit it
+held.
+
 #### Rails Semantic Logger
 
 In a Rails application, upgrade `rails_semantic_logger` to v6 together with Semantic Logger. The two
@@ -635,7 +670,15 @@ gems keep their major versions in step: `rails_semantic_logger` v6 requires Sema
 `rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
 Bundler can choose one of them, rather than 5.4, when the `Gemfile` lists `semantic_logger` with no
 version, or with one that allows v6, and its `rails_semantic_logger` requirement allows one of them
-but not v6, such as `"~> 5.0"`. So, once both gems have released 6.0.0, change both requirements:
+but not v6, such as `"~> 5.0"`. So change both requirements. For the pre-releases:
+
+~~~ruby
+# Gemfile
+gem "semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+~~~
+
+Once both gems have released 6.0.0:
 
 ~~~ruby
 # Gemfile

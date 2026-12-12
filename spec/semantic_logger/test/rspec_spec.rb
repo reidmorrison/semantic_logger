@@ -60,6 +60,12 @@ RSpec.describe SemanticLogger::Test::RSpec do
 
       expect(SemanticLogger::Logger.processor).not_to be_a(SemanticLogger::Test::CaptureLogEvents)
     end
+
+    it "restores the class's logger afterwards" do
+      capture_semantic_logger_events(RSpecMatcherUser) { user.enable! }
+
+      expect(RSpecMatcherUser.logger).to be_a(SemanticLogger::Logger)
+    end
   end
 
   describe "be_a_semantic_logger_event" do
@@ -234,6 +240,12 @@ RSpec.describe SemanticLogger::Test::RSpec do
       capture_semantic_logger_metrics { signup.call("free") }
 
       expect(SemanticLogger::Logger.processor).not_to be_a(SemanticLogger::Test::CaptureLogEvents)
+    end
+
+    it "restores the class's logger afterwards" do
+      capture_semantic_logger_metrics(RSpecMatcherSignup) { signup.call("free") }
+
+      expect(RSpecMatcherSignup.logger).to be_a(SemanticLogger::Logger)
     end
   end
 

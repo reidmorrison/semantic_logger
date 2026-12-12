@@ -36,7 +36,10 @@ module SemanticLogger
       # kept here rather than only on the queue, which a forked child replaces. Takes no lock to change.
       @pending_removals = Concurrent::Array.new
       @pid              = ::Process.pid
-      super(appender: @appenders, max_queue_size: max_queue_size)
+      # The worker thread writes through the writer of the appenders, which never holds the list (see
+      # Appenders::Writer).
+      @writer           = @appenders.writer
+      super(appender: @writer, max_queue_size: max_queue_size)
     end
 
     # Runs the source captures of the appenders on the calling thread, which logged the entry (see
@@ -44,6 +47,14 @@ module SemanticLogger
     def log(log)
       @captures.capture(log)
       log_captured(log)
+    end
+
+    # Tells the appenders whether the process is exiting (see Appenders::Writer#process_exiting=),
+    # through the writer, without calling the list, which JRuby synchronizes, so that the flush at
+    # exit does not wait for another thread adding, flushing, or closing appenders. Not the
+    # processor's own queue.
+    def appenders_exiting=(exiting)
+      @writer.process_exiting = exiting
     end
 
     # Queues an entry whose source captures already ran on the thread that logged it, such as one
@@ -54,7 +65,7 @@ module SemanticLogger
 
     # Reopen the appenders, after a fork or within the same process, each on the thread that writes
     # to it, between writes (see Appender::Async#reopen): the worker thread of this processor reopens
-    # the appenders (see Appenders#reopen).
+    # the appenders (see Appenders::Writer#reopen).
     #
     # After a fork, the queue and worker thread of each appender added with async: true or in batches
     # are first replaced on the calling thread, rather than once this processor's worker thread gets
@@ -70,7 +81,7 @@ module SemanticLogger
     def reopen
       forked = @pid != ::Process.pid
       @pid   = ::Process.pid
-      appenders.renew_after_fork
+      @writer.renew_after_fork
       super
       hand_over_pending_removals if forked
     end
@@ -138,7 +149,7 @@ module SemanticLogger
       refuse_on_appender_thread(:flush)
     end
 
-    # Flush and close the appenders, then remove them (see Appenders#close).
+    # Flush and close the appenders, then remove them (see Appenders::Writer#close).
     #
     # Returns false at once on the worker thread of an appender added with async: true or in batches,
     # as #flush does.
@@ -159,7 +170,7 @@ module SemanticLogger
     # Otherwise false: holding no lock while it queues an entry, this processor never has another
     # thread wait for the calling thread to return from a call to it, even on its own worker thread.
     def current_thread_inside?
-      appenders.worker_thread?
+      @writer.worker_thread?
     end
 
     # Start the appender thread
@@ -179,7 +190,7 @@ module SemanticLogger
     def log_metrics(snapshot)
       return super unless processor.worker_thread?
 
-      appenders.log_metrics(snapshot)
+      @writer.log_metrics(snapshot)
     end
 
     # Log the entries, in order, without waiting for room on the full queue (see
@@ -252,7 +263,7 @@ module SemanticLogger
     # removal is then no longer pending. Once a metric appender is removed, the collector is told, so
     # that it stops collecting when that was the last one (see Metric::Collector#check).
     #
-    # Reports an error rather than raise it to the worker thread, as Appenders#close does, whatever
+    # Reports an error rather than raise it to the worker thread, as Appenders::Writer#close does, whatever
     # its class, since one that is not a StandardError would stop the worker thread for good. Except
     # a stack overflow, which the worker thread must not carry on after: on macOS a second one on the
     # same thread crashes Ruby. It is raised, and a new worker thread carries on (see
@@ -265,7 +276,7 @@ module SemanticLogger
       rescue SystemStackError
         raise
       rescue Exception => e
-        appenders.logger.error "Failed to close appender: #{appender.name}", e
+        @writer.logger.error "Failed to close appender: #{appender.name}", e
       ensure
         appenders.delete(appender)
         @pending_removals.delete(appender)
@@ -278,10 +289,10 @@ module SemanticLogger
     def refuse_on_appender_thread(command)
       unless @refused_on_appender_thread
         @refused_on_appender_thread = true
-        appenders.logger.warn "SemanticLogger.#{command} was called on the worker thread of an appender " \
-                              "added with async: true or in batches, such as by that appender as it writes. " \
-                              "It returns false there, without waiting, since the processor's thread waits " \
-                              "for that thread. Reported only once."
+        @writer.logger.warn "SemanticLogger.#{command} was called on the worker thread of an appender " \
+                            "added with async: true or in batches, such as by that appender as it writes. " \
+                            "It returns false there, without waiting, since the processor's thread waits " \
+                            "for that thread. Reported only once."
       end
       false
     end
