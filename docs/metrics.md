@@ -141,7 +141,7 @@ Without a block, it records a duration measured elsewhere, given in milliseconds
 `duration:` of a log call:
 
 ~~~ruby
-logger.time("sidekiq.queue.latency", duration: latency_ms)
+logger.time("payments.queue.duration", duration: latency_ms)
 ~~~
 
 With a block, `duration:` is ignored.
@@ -158,7 +158,7 @@ them `nil`, so that the dimensions can depend on the outcome. Return an `"error.
 name the failure in place of the exception raised, such as the error that a wrapper exception holds:
 
 ~~~ruby
-logger.time("sidekiq.job.duration", dimensions: lambda { |_result, error|
+logger.time("payments.job.duration", dimensions: lambda { |_result, error|
   dimensions = {queue: queue}
   dimensions["error.type"] = error.cause.class.name if error.is_a?(Sidekiq::JobRetry::Handled) && error.cause
   dimensions

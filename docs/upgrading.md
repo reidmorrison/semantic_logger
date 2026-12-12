@@ -104,7 +104,7 @@ which log nothing:
 ~~~ruby
 logger.increment("users.signup")
 logger.time("supplier.add_user") { supplier.add_user(user) }
-logger.time("sidekiq.queue.latency", duration: latency_ms)
+logger.time("payments.queue.duration", duration: latency_ms)
 logger.record("upload.size", file.size, unit: "By")
 ~~~
 
