@@ -739,7 +739,8 @@ collection, such as `find`, `insert`, `aggregate` or `getMore`, not for one abou
 user, such as `listCollections` or `dropUser`.
 
 The command keeps its shape, its filter, sort, pipeline, projection and options, without the `$db`,
-`lsid` and `$clusterTime` that the driver adds to every command, but not its data: the documents of
+`lsid`, `$clusterTime`, `txnNumber` and `signature` that the driver adds to commands, and with each BSON
+number as its value and each BSON timestamp as its seconds and increment (`t` and `i`), but not its data: the documents of
 an `insert`, the updates of an `update` and the deletes of a `delete` are logged as their number, in
 `documents_count`, `updates_count` and `deletes_count`, and a binary value anywhere in it, such as a
 GridFS chunk, as its size, such as `"<binary 262144 bytes>"`:
@@ -750,8 +751,8 @@ D [12345:puma 1] (3.1ms) Mongo -- insert -- { database: "blog", collection: "art
 
 Where the driver cuts its whole text at 250 characters, the command stays a Hash: while the client
 truncates its logs (`truncate_logs`, on by default), each String in it is cut at 250 characters, and
-each Array at its first 100 items, followed by `"<N more>"`, such as for a filter's `$in` of many
-ids. A Hash keeps all its keys. A client created with `truncate_logs: false` logs them whole.
+each Array at its first 100 items, such as a filter's `$in` of many ids, with the number of items left
+out of all its Arrays in `omitted_elements_count`. A Hash keeps all its keys. A client created with `truncate_logs: false` logs them whole.
 
 The application's filter parameters redact the command's keys (see
 [Redacting sensitive data](#redacting-sensitive-data)). An authentication, or another command that the
@@ -1142,7 +1143,8 @@ reason (`Sidekiq::JobRetry::Skip`, from Sidekiq 7.3) as `Skipped #perform`, both
 an exception, with the same duration and `gc_time`. Every entry logged while a job runs, and Sidekiq's `Job raised exception` entry, is
 tagged with the job's `jid`, `class` and `queue`, and a job that Active Job runs also with its Active
 Job `job_id`. Exceptions that Sidekiq reports outside a job, such as in its scheduled job poller, are
-logged at `:error` through Sidekiq's logger.
+logged at `:error` through Sidekiq's logger, with Sidekiq's context as the message, or
+`Sidekiq raised exception` when Sidekiq gives none.
 
 On very high job volumes, the `Start #perform` and `Completed #perform` entries can add noise and
 cost in log aggregation tools. To turn them off (the job still runs, any exceptions are still
@@ -1174,8 +1176,9 @@ seconds, named after the OpenTelemetry conventions:
 | `sidekiq.queue.duration` | How long the job waited in its queue, from when it was enqueued until it started. No OpenTelemetry convention covers it, so it is named after Sidekiq. | `messaging.system.name` (`sidekiq`), `messaging.destination.name` (the queue) |
 | `messaging.process.duration` | How long the job ran. | The same, plus `messaging.operation.name` (`process`), `sidekiq.job.class`, and `error.type`, the exception class, when the job raised. A job that Sidekiq skips (`Sidekiq::JobRetry::Skip`), such as an iterable job that Sidekiq interrupts between iterations and re-queues at a deploy, has no `error.type`, as Sidekiq::Metrics does not count it as failed from Sidekiq 7.3. A job that Sidekiq stops as it shuts down has the `error.type` `Sidekiq::Shutdown`, as Sidekiq counts it as failed |
 
-A job enqueued by a host whose clock is ahead records a queue duration of zero, and a job without an
-`enqueued_at` records none. `config.rails_semantic_logger.metrics = false` turns them off, with the
+A job enqueued by a host whose clock is ahead records a queue duration of zero, and a job whose
+`enqueued_at` is not a number records none. `enqueued_at` is read as seconds or milliseconds since the
+epoch by its size, whatever its type, as Sidekiq 7 writes seconds and Sidekiq 8 milliseconds. `config.rails_semantic_logger.metrics = false` turns them off, with the
 other [Rails metrics](rails-metrics.html).
 
 #### Sidekiq queue depth
@@ -1282,6 +1285,8 @@ plugin to `Delayed::Worker.plugins`, and replaces the text that the worker logs,
 | `Completed #perform` | the worker's `default_log_level` | `COMPLETED after <seconds>` | `gc_time` |
 | `Completed #perform` | `:error` | `FAILED (<n> prior attempts) with <class>: <message>` | `attempts`, `gc_time`, and the exception |
 | `Failed permanently` | `:error` | `FAILED permanently because of <n> consecutive failures`, `FAILED permanently with <class>: <message>` | `attempts` |
+| `Error when running failure callback` | `:error` | `Error when running failure callback: <message>`, then the backtrace | `worker`, and the exception |
+| `Error while reserving job` | the worker's `default_log_level` | `Error while reserving job: <message>` | `worker`, and the exception |
 | `Jobs processed` | the worker's `default_log_level` | `<n> jobs processed at <rate> j/s, <m> failed` | `worker`, `processed`, `failed` |
 
 `Completed #perform` has the time the job ran as its `duration`, which includes rescheduling or
