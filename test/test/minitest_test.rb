@@ -136,6 +136,10 @@ class MinitestHelpersTest < Minitest::Test
       assert object.singleton_class.private_method_defined?(:value, false)
     end
 
+    it "raises NameError for a method the object does not have, as Object#stub does" do
+      assert_raises(NameError) { stub_class.with(Object.new, :value, 1) { flunk "must not yield" } }
+    end
+
     it "nests, putting back each method in turn" do
       object = Object.new
       def object.value = :original
@@ -151,6 +155,7 @@ class MinitestHelpersTest < Minitest::Test
 
     it "yields the object, and returns the block's value" do
       object = Object.new
+      def object.value = :original
 
       assert_equal [object, 1], stub_class.with(object, :value, 1) { |yielded| [yielded, object.value] }
     end

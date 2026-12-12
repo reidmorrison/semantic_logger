@@ -302,12 +302,12 @@ module SemanticLogger
         logger = SemanticLogger::Test::CaptureLogEvents.new
 
         if klass
-          stub_logger(klass, logger) do
+          semantic_logger_stub_logger(klass, logger) do
             block.call
             logger.read_observers
           end
         else
-          stub_processor(logger) do
+          semantic_logger_stub_processor(logger) do
             block.call
             # Still stubbed, so that what the blocks record or log otherwise is captured too.
             logger.read_observers
@@ -356,13 +356,13 @@ module SemanticLogger
         logger = SemanticLogger::Test::CaptureLogEvents.new
 
         if klass
-          stub_logger(klass, logger, &block)
+          semantic_logger_stub_logger(klass, logger, &block)
         elsif silence
           SemanticLogger.silence(silence) do
-            stub_processor(logger, &block)
+            semantic_logger_stub_processor(logger, &block)
           end
         else
-          stub_processor(logger, &block)
+          semantic_logger_stub_processor(logger, &block)
         end
 
         logger.events
@@ -397,14 +397,14 @@ module SemanticLogger
 
       # The class's logger is put back when the block returns, so that what the class logs afterwards
       # in the example is not sent to a capture that is no longer returned.
-      def stub_logger(klass, logger)
+      def semantic_logger_stub_logger(klass, logger)
         allow(klass).to receive(:logger).and_return(logger)
         yield
       ensure
         allow(klass).to receive(:logger).and_call_original
       end
 
-      def stub_processor(logger)
+      def semantic_logger_stub_processor(logger)
         allow(SemanticLogger::Logger).to receive(:processor).and_return(logger)
         yield
       ensure

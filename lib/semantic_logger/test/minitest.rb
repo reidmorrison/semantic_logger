@@ -18,11 +18,16 @@ module SemanticLogger
       end
 
       def with(value)
+        unless @object.respond_to?(@method_name, true)
+          raise(NameError, "undefined method '#{@method_name}' for #{@object.inspect}, which cannot be stubbed")
+        end
+
         original   = own_method
         visibility = own_visibility if original
-        @singleton.send(:remove_method, @method_name) if original
+        # Defined over the original, rather than after removing it, so that another thread calling the
+        # method meanwhile, such as a server thread that logs, never finds it missing.
+        redefine { |*_args, **_kwargs, &_block| value }
         begin
-          @singleton.send(:define_method, @method_name) { |*_args, **_kwargs, &_block| value }
           yield(@object)
         ensure
           restore(original, visibility)
@@ -39,6 +44,19 @@ module SemanticLogger
         @singleton.instance_method(@method_name)
       end
 
+      # Defines the method, as the block or the given method, over the one there, without Ruby's warning that it
+      # was redefined, which aliasing the method to itself first leaves out, as ActiveSupport does.
+      def redefine(method = nil, &)
+        if @singleton.method_defined?(@method_name, false) || @singleton.private_method_defined?(@method_name, false)
+          @singleton.send(:alias_method, @method_name, @method_name)
+        end
+        if method
+          @singleton.send(:define_method, @method_name, method)
+        else
+          @singleton.send(:define_method, @method_name, &)
+        end
+      end
+
       def own_visibility
         if @singleton.private_method_defined?(@method_name, false)
           :private
@@ -49,14 +67,15 @@ module SemanticLogger
         end
       end
 
+      # Puts back the original over the stub, or removes the stub when there was none, so that the
+      # inherited method is called again.
       def restore(original, visibility)
-        if @singleton.method_defined?(@method_name, false) || @singleton.private_method_defined?(@method_name, false)
+        if original
+          redefine(original)
+          @singleton.send(visibility, @method_name)
+        elsif @singleton.method_defined?(@method_name, false) || @singleton.private_method_defined?(@method_name, false)
           @singleton.send(:remove_method, @method_name)
         end
-        return unless original
-
-        @singleton.send(:define_method, @method_name, original)
-        @singleton.send(visibility, @method_name)
       end
     end
 
