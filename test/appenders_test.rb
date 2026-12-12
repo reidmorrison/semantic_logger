@@ -217,6 +217,23 @@ class AppendersTest < Minitest::Test
         assert_equal [first], appenders.writer.members
       end
 
+      it "writes to the appenders as they are when a block raises after the list changed" do
+        first  = InMemoryAppender.new
+        second = InMemoryAppender.new
+        appenders.push(first, second)
+
+        assert_raises(RuntimeError) do
+          appenders.delete_if { |appender| appender.equal?(first) || raise("boom") }
+        end
+
+        assert_equal [second], appenders.to_a
+        assert_equal [second], appenders.writer.members
+
+        assert_raises(RuntimeError) { appenders.sort_by! { raise "boom" } }
+
+        assert_equal [second], appenders.writer.members
+      end
+
       # On JRuby every method of the list holds its monitor, so a write that went through the list
       # held it while it waited on an appender, and a worker thread asking #holding_up? waited for it.
       it "never goes through the list to write or answer" do
@@ -245,6 +262,25 @@ class AppendersTest < Minitest::Test
         assert_equal [appender], appenders.writer.members
         assert_empty copy.writer.members
         refute_same appenders.writer, copy.writer
+      end
+
+      it "shows only its appenders when inspected" do
+        appender = InMemoryAppender.new
+        appenders << appender
+        appenders.writer.instance_variable_set(:@skipped, {appender => Object.new.tap { |o| def o.inspect = "secret" }})
+
+        assert_equal "#<SemanticLogger::Appenders::Writer #{[appender].inspect}>", appenders.writer.inspect
+        refute_includes appenders.writer.inspect, "secret"
+      end
+
+      it "names the processor's worker thread SL Appenders" do
+        processor = SemanticLogger::Processor.new
+        processor.log(SemanticLogger::Log.new("Test", :info))
+        processor.flush
+
+        assert_equal "SL Appenders", processor.thread.name
+      ensure
+        processor&.close
       end
 
       it "is what the processor's worker thread writes through" do

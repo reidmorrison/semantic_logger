@@ -49,6 +49,14 @@ module SemanticLogger
       log_captured(log)
     end
 
+    # Tells the appenders whether the process is exiting (see Appenders::Writer#process_exiting=),
+    # through the writer, without calling the list, which JRuby synchronizes, so that the flush at
+    # exit does not wait for another thread adding, flushing, or closing appenders. Not the
+    # processor's own queue.
+    def appenders_exiting=(exiting)
+      @writer.process_exiting = exiting
+    end
+
     # Queues an entry whose source captures already ran on the thread that logged it, such as one
     # logged in a Ractor other than the main one (see RactorReceiver).
     def log_captured(log)

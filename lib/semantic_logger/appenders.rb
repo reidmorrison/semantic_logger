@@ -82,11 +82,14 @@ module SemanticLogger
       define_method(name) do |*args, &block|
         return to_enum(name, *args) if through_block && block.nil?
 
-        result = super(*args, &block)
-        refresh_writer
-        source_captures_changed
-        InternalLogger.members_changed(self)
-        result
+        begin
+          super(*args, &block)
+        ensure
+          # Also when the block raised after Array changed the list, or an interrupt arrived meanwhile.
+          refresh_writer
+          source_captures_changed
+          InternalLogger.members_changed(self)
+        end
       end
     end
 
@@ -100,9 +103,11 @@ module SemanticLogger
       define_method(name) do |*args, **kwargs, &block|
         return to_enum(name, *args, **kwargs) if through_block && block.nil?
 
-        result = super(*args, **kwargs, &block)
-        refresh_writer
-        result
+        begin
+          super(*args, **kwargs, &block)
+        ensure
+          refresh_writer
+        end
       end
     end
 
@@ -190,10 +195,14 @@ module SemanticLogger
     def refresh_writer
       return unless @writer
 
-      loop do
-        members = to_a.freeze
-        @writer.members = members
-        return if same_appenders?(members)
+      # Not interrupted, such as by Thread#raise or Timeout, between the hand-over and its check, which
+      # would leave the writer with a copy that another thread had meanwhile replaced.
+      Thread.handle_interrupt(Object => :never) do
+        loop do
+          members = to_a.freeze
+          @writer.members = members
+          break if same_appenders?(members)
+        end
       end
     end
 

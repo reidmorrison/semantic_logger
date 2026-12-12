@@ -25,7 +25,11 @@ module SemanticLogger
 
       # Returns [String] the name of the worker thread of the processor that writes through it, as
       # "SL Appenders" (see QueueProcessor::WorkerName).
-      def self.worker_name = "Appenders"
+      def self.semantic_logger_worker_name = "Appenders"
+
+      # Shows only the appenders, each as its own #inspect shows it, never the errors of those skipped at
+      # exit, whose messages can hold what an appender keeps out of its #inspect, such as credentials.
+      def inspect = "#<#{self.class.name} #{@members.inspect}>"
 
       # Parameters
       #   appenders: [Appenders]

@@ -650,7 +650,7 @@ class SemanticLoggerTest < Minitest::Test
         calls     = []
         appenders = SemanticLogger.appenders
         collector = SemanticLogger::Metric.collector
-        appenders.stub(:process_exiting=, ->(exiting) { calls << [:appenders, exiting] }) do
+        appenders.writer.stub(:process_exiting=, ->(exiting) { calls << [:appenders, exiting] }) do
           collector.stub(:process_exiting=, ->(exiting) { calls << [:collector, exiting] }) do
             SemanticLogger::Logger.processor.stub(:flush, -> { calls << :flush }) do
               SemanticLogger.flush(exiting: true)
@@ -672,7 +672,7 @@ class SemanticLoggerTest < Minitest::Test
         def while_another_runs
           started = Queue.new
           finish  = Queue.new
-          SemanticLogger.appenders.stub(:process_exiting=, ->(exiting) { told << exiting }) do
+          SemanticLogger.appenders.writer.stub(:process_exiting=, ->(exiting) { told << exiting }) do
             other = Thread.new { SemanticLogger::ProcessExiting.during { started << true and finish.pop } }
             started.pop
             begin
@@ -724,7 +724,7 @@ class SemanticLoggerTest < Minitest::Test
               in_signal_trap { SemanticLogger::ProcessExiting.during { told << :trap } }
             end
           end
-          SemanticLogger.appenders.stub(:process_exiting=, tell) do
+          SemanticLogger.appenders.writer.stub(:process_exiting=, tell) do
             SemanticLogger::ProcessExiting.during { told << :flush }
           end
 
@@ -732,7 +732,7 @@ class SemanticLoggerTest < Minitest::Test
         end
 
         it "counts the flush no longer when telling the appenders raises" do
-          SemanticLogger.appenders.stub(:process_exiting=, ->(_exiting) { raise Interrupt }) do
+          SemanticLogger.appenders.writer.stub(:process_exiting=, ->(_exiting) { raise Interrupt }) do
             assert_raises(Interrupt) { SemanticLogger::ProcessExiting.during { flunk "should not run" } }
           end
 
@@ -743,7 +743,7 @@ class SemanticLoggerTest < Minitest::Test
           collector = SemanticLogger::Metric.collector
           collector.process_exiting = true
 
-          SemanticLogger.appenders.stub(:process_exiting=, ->(_exiting) { raise Interrupt }) do
+          SemanticLogger.appenders.writer.stub(:process_exiting=, ->(_exiting) { raise Interrupt }) do
             assert_raises(Interrupt) { SemanticLogger::ProcessExiting.during { flunk "should not run" } }
           end
 
@@ -769,7 +769,7 @@ class SemanticLoggerTest < Minitest::Test
         calls     = []
         appenders = SemanticLogger.appenders
         collector = SemanticLogger::Metric.collector
-        appenders.stub(:process_exiting=, ->(exiting) { calls << [:appenders, exiting] }) do
+        appenders.writer.stub(:process_exiting=, ->(exiting) { calls << [:appenders, exiting] }) do
           collector.stub(:process_exiting=, ->(exiting) { calls << [:collector, exiting] }) do
             # Whichever way the flush goes: through RactorReceiver's receiving thread, once a Ractor
             # has logged, which reports a failed processor flush rather than raising it, or straight

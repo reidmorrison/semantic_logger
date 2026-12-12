@@ -5,7 +5,7 @@ module SemanticLogger
   #
   # The appenders are told directly, each one, since the thread that writes to every appender can be
   # held up handing a message to the full queue of one that is backing off (see
-  # Appenders#process_exiting=). The metrics collector is told so that failing to collect the metrics
+  # Appenders::Writer#process_exiting=). The metrics collector is told so that failing to collect the metrics
   # does not keep the flush from writing the log entries (see Metric::Collector#process_exiting=).
   #
   # The appenders are told for the whole process, so it counts the blocks running in this process:
@@ -75,7 +75,7 @@ module SemanticLogger
     end
 
     def self.tell(exiting)
-      SemanticLogger.appenders.process_exiting = exiting
+      Logger.processor.appenders_exiting = exiting
       true
     end
 

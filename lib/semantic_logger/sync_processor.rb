@@ -206,6 +206,14 @@ module SemanticLogger
       @writer.logger
     end
 
+    # Tells the appenders whether the process is exiting (see Appenders::Writer#process_exiting=),
+    # through the writer, without calling the list, which JRuby synchronizes, so that the flush at
+    # exit does not wait for another thread adding, flushing, or closing appenders. Not the
+    # processor's own queue.
+    def appenders_exiting=(exiting)
+      @writer.process_exiting = exiting
+    end
+
     def initialize(appenders = nil)
       @monitor         = Monitor.new
       @appenders       = appenders || Appenders.new(source: self.class)

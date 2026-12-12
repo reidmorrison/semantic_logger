@@ -61,7 +61,7 @@ Warning.singleton_class.prepend(SemanticLogger::CoreExt::Warning) if SemanticLog
 # backing off and writing again what failed, and once its destination fails a write, discards the
 # rest of its queue. An appender without a queue of its own, such as a plain :http, would make that
 # thread wait while each message failed in turn instead, so once its destination fails a write, it is
-# given no more messages (see SemanticLogger::Appenders#process_exiting=). They are told again once
+# given no more messages (see SemanticLogger::Appenders::Writer#process_exiting=). They are told again once
 # the flush has returned, since a test framework can run its tests in a later at_exit hook.
 #
 # So is the metrics collector, so that failing to collect the metrics, such as a block of
