@@ -65,6 +65,16 @@ module Minitest
       Net::HTTP.stub_any_instance(:start, -> { @started = true }, &)
     end
 
+    # Skips the test unless error_highlight can find the failing call that raised the exception, so
+    # that it adds its source snippet. It cannot when Ruby compiled the code with a parser whose node
+    # ids differ from those of the Prism gem in the bundle, such as Ruby 3.4.13 or 4.0.10 with Prism
+    # 2.3.0, and then it leaves the snippet out of every exception.
+    def skip_unless_error_highlighted(exception)
+      return if defined?(ErrorHighlight) && ErrorHighlight.spot(exception)
+
+      skip "error_highlight cannot find the failing call, with Prism #{defined?(Prism::VERSION) && Prism::VERSION}"
+    end
+
     # Yields a logger named after the appender, whose entries are written on this thread to the
     # appender alone while the block runs, after its source captures ran, as when it is added (see
     # SemanticLogger::Subscriber#source_captures). Returns the result of the block.

@@ -74,6 +74,8 @@ module SemanticLogger
 
             assert_match(/Did you mean\?  upcase/, format(Default.new))
             refute_includes format(Default.new), "user_name.upcas"
+            skip_unless_error_highlighted(log.exception)
+
             assert_includes format(Default.new(log_exception_details: :with_source)), "user_name.upcas"
           end
         end

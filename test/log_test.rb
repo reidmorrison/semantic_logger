@@ -1104,6 +1104,7 @@ module SemanticLogger
         it "includes the source snippet when requested" do
           user_name = "jack"
           ex        = raised.call { user_name.upcas }
+          skip_unless_error_highlighted(ex)
 
           assert_includes log.exception_details(ex, source: true), "user_name.upcas"
         end
