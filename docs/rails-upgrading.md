@@ -51,8 +51,8 @@ which stops the boot. Change those as for any other appender, see
 and the appenders removed in [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6).
 You can also run the generator after you upgrade. In v6:
 
-* It removes the Rails logger settings that Rails Semantic Logger replaces: `config.logger`,
-  `config.log_formatter`, and a `RAILS_LOG_TO_STDOUT` block that only sets the Rails logger. It keeps
+* It removes the Rails logger settings that Rails Semantic Logger replaces: `config.logger` (and
+  calls on it, such as `config.logger.level = :info`), `config.log_formatter`, and a `RAILS_LOG_TO_STDOUT` block that only sets the Rails logger. It keeps
   `config.log_level` and `config.log_tags`, which are used.
 * In each environment file that declares no appenders, unless `config/application.rb` declares them,
   it writes an appenders block with today's defaults, the log file at
@@ -319,7 +319,8 @@ The deprecation warnings of those options now name the generator, and are not em
 In `config/application.rb` and each `config/environments/*.rb`, the generator:
 
 * Removes the logger settings that Rails Semantic Logger replaces or ignores, when set without a
-  condition: `config.logger`, `config.log_formatter`, the `if ENV["RAILS_LOG_TO_STDOUT"].present?`
+  condition: `config.logger` and calls on it, such as `config.logger.level = :info`,
+  `config.log_formatter`, the `if ENV["RAILS_LOG_TO_STDOUT"].present?`
   block of Rails 6 and 7.0 when it holds only logger settings, and commented-out examples of another
   logger, such as `Syslog::Logger`. One with a condition, or a `RAILS_LOG_TO_STDOUT` block that does
   more, is left for you to move.
@@ -361,7 +362,8 @@ environment and each setting it left in place:
 * An environment that already declares its appenders gets no block, nor does any environment when
   `config/application.rb` declares them. Their ignored logger settings are still removed.
 * An environment that loads another one, such as a `staging.rb` that starts with
-  `require_relative "production"`, gets no block of its own: it gets the other one's.
+  `require_relative "production"` (or loads it by any path, with `require`, `require_relative`, or
+  `load`), gets no block of its own: it gets the other one's.
 * An environment is left unchanged when a block would override a setting that has to stay where it
   is: a deprecated option or a screen appender inside a condition (`... if ENV["JSON"]`), an option
   set to a computed value, a conditional or computed `config.colorize_logging`, or

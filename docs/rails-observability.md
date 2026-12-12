@@ -83,7 +83,10 @@ The generator changes no other environment, and adds only what development is mi
 
 * When development already sends its logs or its metrics over OTLP, it adds only the other one.
 * When an OTLP appender applies only some of the time, such as one added with `add_server` or inside
-  a condition, it leaves it as it is and says so, since another would send each entry twice.
+  a condition, it leaves it as it is, adds nothing in its place, and says that development does not
+  always send to the stack yet, since another would send each entry twice. An OTLP appender inside a
+  condition of `config/application.rb`, such as `if Rails.env.production?`, is taken as another
+  environment's, not development's.
 * When it finds no appenders block to add them to, it says so, and shows the lines to add.
 
 ## Start it and look around
