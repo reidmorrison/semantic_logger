@@ -291,8 +291,8 @@ Notes:
 * A Proc in the list is left out, since it changes a value rather than naming a key. A dotted
   filter, such as `"credit_card.code"`, only matches a key with that whole name, not `code` inside
   `credit_card`.
-* Active Job `arguments` and Action Mailer `args` are logged as JSON text, which is not redacted. For
-  a job that takes a secret, leave its arguments out of the log with `self.log_arguments = false`.
+* Active Job `arguments` are logged as JSON text, which is not redacted. For a job that takes a
+  secret, leave its arguments out of the log with `self.log_arguments = false`.
 * Entries logged while the application starts, before the list is complete, may not be redacted.
 
 To set it yourself, for example without rails_semantic_logger, do the same once the application has
