@@ -152,11 +152,12 @@ Configuration goes in `config/application.rb` (for all environments) or in an en
 Use those two places, not `config/initializers/*`. Rails builds the logger **before** it loads
 initializers, so the appenders block and the `semantic`, `metrics`, `replace_sidekiq_logger`,
 `replace_solid_queue_logger`, `replace_delayed_job_logger`, `solid_queue_queue_depth`, and
-`sidekiq_queue_depth` options have no effect from an initializer; Rails Semantic Logger prints a
-warning when it detects this. The output-tuning options consumed later in boot (`started`,
-`processing`, `rendered`, `quiet_assets`, `action_message_format`, `redact_filter_parameters`,
-`slow_query_duration`, `slow_query_log_level`) do still work from an initializer, but not once
-the application has finished booting.
+`sidekiq_queue_depth` options have no effect from an initializer: Rails Semantic Logger prints a
+warning, ignores the change, and keeps the value set before, and does not run an appenders block.
+The output-tuning options consumed later in boot (`started`, `processing`, `rendered`,
+`quiet_assets`, `action_message_format`, `redact_filter_parameters`, `slow_query_duration`,
+`slow_query_log_level`) do still work from an initializer, but not once the application has finished
+booting, when a change is ignored with the same warning.
 
 ---
 
