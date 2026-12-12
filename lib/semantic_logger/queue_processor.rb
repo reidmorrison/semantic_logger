@@ -78,11 +78,10 @@ module SemanticLogger
     #     Default: 30
     #
     #   async_max_retries: [Integer]
-    #     Maximum number of consecutive times to restart the worker thread after it raises an
-    #     exception while processing messages. Each restart first sleeps for `retry_count` seconds
-    #     (1s, then 2s, ...) as a back-off, unless a flush or close is waiting (see #flush), or the
-    #     process is exiting (see #process_exiting=). Once this many consecutive retries are
-    #     exhausted the thread stops instead of restarting. The counter resets to zero whenever a
+    #     Maximum number of times in a row that the worker thread carries on after a failure,
+    #     each after a back-off of `retry_count` seconds (1s, then 2s, ...), unless a flush or close
+    #     is waiting (see #flush), or the process is exiting (see #process_exiting=). At the next
+    #     failure in a row, it stops for good instead. The counter resets to zero whenever a
     #     message is processed successfully. A message or batch that the destination failed is
     #     written again after the back-off when the appender says that the write wrote none of it
     #     (see Subscriber#wrote_nothing?), up to HeldWrite::MAX_RESENDS times after the destination

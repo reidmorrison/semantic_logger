@@ -43,7 +43,8 @@ module SemanticLogger
                  "Use appender: :splunk_http, which sends to the Splunk HTTP Event Collector, instead."
     }.freeze
 
-    # Returns [SemanticLogger::Subscriber] appender for the supplied options
+    # Returns [SemanticLogger::Subscriber | SemanticLogger::Appender::Async] the appender for the supplied
+    # options, wrapped in an Appender::Async when it is asynchronous or batched.
     #
     # Raises ArgumentError when the appender is to be batched, with `batch: true` or by default, see
     # Subscriber#batch_by_default?, and it says why it cannot be, see Subscriber#batch_refusal. When it fails

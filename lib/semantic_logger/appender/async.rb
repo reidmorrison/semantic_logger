@@ -83,9 +83,10 @@ module SemanticLogger
       #     Default: 30
       #
       #   async_max_retries: [Integer]
-      #     Maximum number of consecutive times to restart the worker thread (with a back-off)
-      #     after it raises an exception while processing messages, before giving up and stopping
-      #     the thread. The counter resets after any message is processed successfully.
+      #     Maximum number of times in a row that the worker thread carries on after a failure,
+      #     each after a back-off of `retry_count` seconds (1s, then 2s, ...). At the next failure
+      #     in a row, it stops for good instead. The counter resets after any message is processed
+      #     successfully.
       #     Once stopped, messages are dropped when the queue is full, rather than block.
       #     -1: Retry indefinitely and never stop the thread (the pre-v5 behaviour).
       #     Default: 100
