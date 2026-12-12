@@ -97,7 +97,7 @@ module Appender
         server&.close
       end
 
-      it "reports, rather than raises, a UDP host name that does not resolve as it is added, then connects at a write" do
+      it "reports, rather than raises, a UDP host name that does not resolve when added, then connects at a write" do
         server = UDPSocket.new
         server.bind("127.0.0.1", 0)
         failed          = ->(*) { raise(SocketError, "getaddrinfo: nodename nor servname provided, or not known") }

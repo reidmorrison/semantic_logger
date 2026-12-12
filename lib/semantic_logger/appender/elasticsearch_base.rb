@@ -212,7 +212,7 @@ module SemanticLogger
       def copy_client_args(value)
         case value
         when Hash
-          value.to_h { |key, item| [key, copy_client_args(item)] }
+          value.transform_values { |item| copy_client_args(item) }
         when Array
           value.map { |item| copy_client_args(item) }
         else
