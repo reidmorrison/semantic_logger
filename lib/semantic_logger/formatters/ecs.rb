@@ -14,7 +14,7 @@ module SemanticLogger
     #   # a custom top-level namespace (default "semantic_logger"):
     #   SemanticLogger.add_appender(io: $stdout, formatter: {ecs: {namespace: "my_app"}})
     #
-    #   # Or merge the payload directly into ECS `labels` instead of a namespace:
+    #   # Or write them under ECS `labels`, beside the named tags (labels.payload, labels.metric, ...):
     #   SemanticLogger.add_appender(io: $stdout, formatter: {ecs: {namespace: nil}})
     #
     # == Field mapping (SemanticLogger -> ECS 8.x)
@@ -33,9 +33,9 @@ module SemanticLogger
     #   duration              -> event.duration   (nanoseconds, as required by ECS)
     #   tags                  -> tags             (ECS top-level array)
     #   named_tags            -> labels.*         (scalar key/value pairs)
-    #   payload               -> <namespace>.*    (or labels.* when namespace is nil)
-    #   metric/metric_amount  -> <namespace>.metric / <namespace>.metric_amount
-    #   dimensions            -> <namespace>.dimensions
+    #   payload               -> <namespace>.payload.*  (or labels.payload.* when namespace is nil)
+    #   metric/metric_amount  -> <namespace>.metric / <namespace>.metric_amount  (or labels.*)
+    #   dimensions            -> <namespace>.dimensions  (or labels.dimensions)
     #
     # == Reference
     #   * https://www.elastic.co/docs/reference/ecs
@@ -48,7 +48,8 @@ module SemanticLogger
       #   Top-level field set used to hold SemanticLogger-specific data that has
       #   no native ECS home (payload, metric, metric_amount, dimensions). A proper-noun
       #   namespace is guaranteed never to collide with a current or future ECS
-      #   field. Set to nil to merge the payload into ECS `labels` instead.
+      #   field. Set to nil to write them under ECS `labels` instead (labels.payload, labels.metric,
+      #   ...), where they replace a named tag of the same name.
       #   Default: "semantic_logger"
       attr_reader :namespace
 

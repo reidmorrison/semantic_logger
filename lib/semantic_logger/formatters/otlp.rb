@@ -34,7 +34,7 @@ module SemanticLogger
       MAX_COLLISION_WARNINGS = 100
 
       # Returns [true|false] whether it flattens the Hashes of the payload and named tags: true unless
-      # `flatten: false` was given, such as for a subclass whose #initialize does not call super.
+      # `flatten: false` was given, including for a subclass whose #initialize does not call super.
       def flatten = @flatten != false
 
       # Returns [Array<#call>] the capture of the trace that each record carries.

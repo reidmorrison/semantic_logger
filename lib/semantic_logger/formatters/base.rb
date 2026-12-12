@@ -51,7 +51,10 @@ module SemanticLogger
       #   time_format: [String|Symbol|nil]
       #     See Time#strftime for the format of this string.
       #     :iso_8601 Outputs an ISO8601 Formatted timestamp.
-      #     :ms       Output in miliseconds since epoch.
+      #     :rfc_3339 RFC 3339 in UTC, e.g. "2026-12-12T15:27:20+00:00".
+      #     :ms       Output in milliseconds since epoch.
+      #     :seconds  Float seconds since epoch.
+      #     :none     The Time itself, for formatters that return a Hash.
       #     :notime   Returns an empty string for time ( no time is output ).
       #     Default: '%Y-%m-%d %H:%M:%S.%<precision>N'
       #   log_host: [Boolean]
@@ -59,6 +62,9 @@ module SemanticLogger
       #     Default: true
       #   log_application: [Boolean]
       #     Whether or not to include application name in logs
+      #     Default: true
+      #   log_environment: [Boolean]
+      #     Whether or not to include the environment name in logs
       #     Default: true
       #   precision: [Integer]
       #     How many fractional digits to log times with.

@@ -358,6 +358,7 @@ module SemanticLogger
         stream[:values][0] << (log.message ? log.cleansed_message : "")
       end
 
+      # Loki takes the time in nanoseconds since epoch, so `time_format` has no effect.
       def format_time(log)
         log.time.strftime("%s%N")
       end

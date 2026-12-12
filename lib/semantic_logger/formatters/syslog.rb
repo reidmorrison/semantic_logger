@@ -64,7 +64,7 @@ module SemanticLogger
       #
       # :fatal   => ::Syslog::LOG_CRIT    - "A critical condition has occurred"
       # :error   => ::Syslog::LOG_ERR     - "An error occurred"
-      # :warning =>::Syslog::LOG_WARNING  - "Warning of a possible problem"
+      # :warn    => ::Syslog::LOG_WARNING  - "Warning of a possible problem"
       # :info    => ::Syslog::LOG_NOTICE  - "A normal but significant condition occurred"
       # :debug   => ::Syslog::LOG_INFO    - "Informational message"
       # :trace   => ::Syslog::LOG_DEBUG   - "Debugging information"
@@ -129,7 +129,7 @@ module SemanticLogger
       #     Default: DEFAULT_MAX_SIZE (1024)
       #
       #   Example:
-      #     # Change the warn level to LOG_NOTICE level instead of a the default of LOG_WARNING.
+      #     # Change the warn level to LOG_NOTICE level instead of the default of LOG_WARNING.
       #     SemanticLogger.add_appender(appender: :syslog, level_map: {warn: ::Syslog::LOG_NOTICE})
       def initialize(facility: LOG_USER, level_map: LevelMap.new, max_size: DEFAULT_MAX_SIZE,
                      escape_control_chars: true, **args)
