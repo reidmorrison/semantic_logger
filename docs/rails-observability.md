@@ -96,8 +96,9 @@ bin/rails semantic_logger:traffic
 open http://localhost:3301
 ~~~
 
-`semantic_logger:traffic` sends 50 requests to the application, and 5 more to a page that does not
-exist, a sample metric, and a sample error.
+`semantic_logger:traffic` runs 50 requests through the application in its own process (no server is
+needed), and 5 more to a page that does not exist, then logs 50 timings of a sample metric and a
+sample error.
 Send more with `bin/rails semantic_logger:traffic COUNT=200`, or start `bin/rails server` and use the
 application: everything that it logs and records in development now goes to the stack as well.
 

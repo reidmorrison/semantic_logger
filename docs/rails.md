@@ -34,8 +34,8 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
 * **One structured line per request.** The several lines Rails logs for a request become a single
   "Completed" entry, whose fields (controller, action, status, durations, query counts, and so on)
   stay searchable.
-* **Metrics without extra instrumentation.** Requests, queries, views, jobs, mailers, and the cache
-  are measured under OpenTelemetry's names, whatever is logged, and sent once a metric appender, such
+* **Metrics without extra instrumentation.** Requests, queries, transactions, connection pools, views,
+  jobs, mailers, the cache, Active Storage, Action Cable, and Puma are measured under OpenTelemetry's names, whatever is logged, and sent once a metric appender, such
   as OTLP, is added. See [Rails Metrics](rails-metrics.html).
 * **Dashboards in development.** One generator adds a local OpenTelemetry Collector, ClickHouse, and
   Grafana, with dashboards for requests, the database, jobs, and the logs. See
@@ -43,7 +43,7 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
 * **No secrets in the logs.** The keys in `config.filter_parameters`, such as `password` and
   `token`, are redacted from every entry, not only from the request parameters. See
   [Redacting sensitive data](#redacting-sensitive-data).
-* **Background jobs too.** Active Job, Sidekiq, and Solid Queue log structured entries, with their
+* **Background jobs too.** Active Job, Sidekiq, Solid Queue, and Delayed Job log structured entries, with their
   own metrics. See [Background job loggers](#background-job-loggers).
 * **Logs anywhere.** The standard Rails log file, standard out as JSON for a container platform, a
   centralized log service, OpenTelemetry, or several of these at once. See
@@ -79,14 +79,15 @@ list of tested Ruby and Rails versions, see the
 
 ### Installation
 
-> This guide describes Rails Semantic Logger v6, which is not released yet. The lines below install
-> v5, which requires Semantic Logger v5: see
+> This guide describes Rails Semantic Logger v6, which is a pre-release and requires Semantic Logger
+> v6. For v5, which requires Semantic Logger v5, see
 > [its guide](https://github.com/reidmorrison/semantic_logger/blob/v5.4.0/docs/rails.md).
 
 Add the following lines to your `Gemfile`:
 
 ~~~ruby
-gem "rails_semantic_logger"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0.0.beta1"
 gem "amazing_print" # optional
 ~~~
 
@@ -115,7 +116,8 @@ With no configuration at all, Rails Semantic Logger:
 
 * Writes to `log/<environment>.log` (for example `log/development.log`), the same file Rails uses.
 * Colorizes that output when Rails colorized logging is enabled (the default in development).
-* Logs to **standard out** when you run `rails server`, so you see requests in your terminal.
+* Logs to **standard out** when you run `rails server` in development (or with `--log-to-stdout`),
+  so you see requests in your terminal.
 * Logs to **standard error** when you run `rails console`, so log lines do not get mixed up with
   the return values of the commands you type.
 * Replaces the multi-line Rails request log with a single structured "Completed" line.
@@ -180,9 +182,10 @@ the arguments say _where_ it writes and _how_ it is formatted.**
 
 The arguments to all three are exactly the arguments to `SemanticLogger.add_appender` (covered in
 detail in [the next section](#appender-options-and-destinations)), so anything Semantic Logger can
-log to, any of these can declare. One default of note: since `add_server` and `add_console` are
-screen appenders, their `formatter:` defaults to `:color` when not specified; `add` uses the
-Semantic Logger default of plain text.
+log to, any of these can declare. One default of note: `add_server` and `add_console` give
+`formatter: :color` to a stream or file appender (`io:`, their default, or `file_name:`) that names
+no formatter; any other destination keeps its own default. `add` uses the Semantic Logger default of
+plain text.
 
 > **Important:** As soon as you declare **any** appender in this block, Rails Semantic Logger stops
 > adding **all** of its automatic appenders: the default `log/<env>.log` file, the standard-out
@@ -295,7 +298,7 @@ The destination is chosen by the argument you pass:
 
 | Destination | Argument | Notes |
 |-------------|----------|-------|
-| Text or JSON file | `file_name:` | A path under `log/`. |
+| Text or JSON file | `file_name:` | A file path, such as `log/production.json`. Its directory is created. |
 | IO stream | `io:` | `$stdout`, `$stderr`, or any `IO`. |
 | Built-in appender | `appender: :name` | Selects a packaged appender by name (syslog, elasticsearch, http, bugsnag, and many more). |
 | Existing Ruby/Rails logger | `logger:` | Wrap another logger instance. |
@@ -351,7 +354,8 @@ config.rails_semantic_logger.appenders do |appenders|
 end
 ~~~
 
-Custom formatter. Create `app/lib/my_formatter.rb`:
+Custom formatter. Create `lib/my_formatter.rb` (not under `app/`, as Rails cannot autoload a class
+while it reads its configuration):
 
 ~~~ruby
 # A custom colorized formatter
@@ -363,9 +367,11 @@ class MyFormatter < SemanticLogger::Formatters::Color
 end
 ~~~
 
-Then use it:
+Then require it and use it, such as in `config/environments/production.rb`:
 
 ~~~ruby
+require_relative "../../lib/my_formatter"
+
 config.rails_semantic_logger.appenders do |appenders|
   appenders.add(file_name: "log/#{Rails.env}.log", formatter: MyFormatter.new)
 end
@@ -770,7 +776,7 @@ The request from [Out of the box](#out-of-the-box), at `:info`, with all three o
 
 ### Keep Rails' original wording
 
-By default Action Controller and Active Record messages are converted to structured data:
+By default Rails' log messages, such as those of Action Controller and Active Record, are converted to structured data:
 
 ~~~
 Rack -- Started -- {method: "GET", path: "/users", ip: "127.0.0.1"}
@@ -780,11 +786,11 @@ UsersController -- Completed #index -- {controller: "UsersController", action: "
 To keep Rails' original text messages (with Semantic Logger formatting) instead:
 
 ~~~ruby
-config.rails_semantic_logger.semantic   = false
-config.rails_semantic_logger.started    = true
-config.rails_semantic_logger.processing = true
-config.rails_semantic_logger.rendered   = true
+config.rails_semantic_logger.semantic = false
 ~~~
+
+Rails' own middleware and log subscribers then log their text at Rails' own levels. The `started`,
+`processing`, `rendered` and `quiet_assets` options apply only while `semantic` is true.
 
 The request from [Out of the box](#out-of-the-box), in development:
 
@@ -1342,8 +1348,8 @@ added. See [Rails Metrics](rails-metrics.html) for every metric and its dimensio
 ### Process forking
 
 If you use a forking server (Puma, Unicorn) or fork worker processes, see
-[Process Forking](operations.html#process-forking). With Semantic Logger v5 appenders are reopened automatically after
-a fork, so the manual `after_fork { SemanticLogger.reopen }` hook is usually no longer needed.
+[Process Forking](operations.html#process-forking). Semantic Logger reopens its appenders automatically after a fork,
+so the manual `after_fork { SemanticLogger.reopen }` hook is usually no longer needed.
 
 ### Drop messages instead of blocking
 
@@ -1356,7 +1362,7 @@ instead, in `config/application.rb` or `config/environments/production.rb`:
 config.semantic_logger.non_blocking = true
 ~~~
 
-This needs Semantic Logger v5.2 or later. See
+See
 [Drop messages instead of blocking](operations.html#drop-messages-instead-of-blocking) for how it
 relates to the per-appender `non_blocking:` option and how dropped messages are reported.
 

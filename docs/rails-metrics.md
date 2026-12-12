@@ -12,8 +12,8 @@ description: >-
 * TOC
 {:toc}
 
-Rails Semantic Logger records metrics for requests, database queries, jobs, views, mailers, and the
-cache, whatever is logged. They are named after the
+Rails Semantic Logger records metrics for requests, database queries and transactions, connection
+pools, jobs, views, mailers, the cache, Active Storage, Action Cable, and Puma, whatever is logged. They are named after the
 [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) where one
 exists, so dashboards built for those conventions work unchanged, and under the system that owns
 the event otherwise, such as `rails.active_job.retries` or `puma.thread_pool.thread.count`, never
@@ -97,8 +97,10 @@ config.rails_semantic_logger.metrics = false
 | `sidekiq.queue.depth` | gauge | The jobs in each Sidekiq queue, not those scheduled, waiting for a retry, or running. Only with `sidekiq_queue_depth = true`; see [Sidekiq queue depth](rails.html#sidekiq-queue-depth) | `messaging.destination.name` (the queue) |
 | `sidekiq.queue.latency` | gauge | How long, in seconds, the oldest job in each Sidekiq queue has waited. Only with `sidekiq_queue_depth = true` | `messaging.destination.name` (the queue) |
 
-Sidekiq's own metrics are described in [Sidekiq metrics](rails.html#sidekiq-metrics), and Delayed
-Job's, including `delayed_job.queue.duration`, in [Delayed Job](rails.html#delayed-job). A job that
+The table leaves out only the job metrics that the Sidekiq and Delayed Job job loggers record:
+Sidekiq's, including `sidekiq.queue.duration`, are described in
+[Sidekiq metrics](rails.html#sidekiq-metrics), and Delayed Job's, including
+`delayed_job.queue.duration`, in [Delayed Job](rails.html#delayed-job). A job that
 Active Job runs on Sidekiq or Delayed Job is recorded by both, under `messaging.system.name`
 `active_job` and `sidekiq` or `delayed_job`: sum one system or the other, never both.
 
@@ -238,6 +240,9 @@ work, or its threads too slow, such as an action that waits on a slow query: rai
 quicker. A server with no connections has no work for its pool, and it is not read, as asking for
 it would create one.
 
+Only the server built last in a process reports: an application that builds a second server beside
+`ActionCable.server` stops reporting `ActionCable.server`.
+
 ## Puma
 
 To report Puma's thread pool, enable the plugin that Rails Semantic Logger ships, in
@@ -283,6 +288,8 @@ highest since this one's.
   if it rolls back. A failed job has the class of its
   own `enqueue_error`, else of the exception raised, else `failed`. When it raises, every job not
   marked as enqueued is counted as failed, which can include jobs that the adapter had yet to try, or
-  had sent without marking them.
+  had sent without marking them. An adapter that enqueues them all at once, such as Sidekiq's, marks
+  none, so they are counted by their queue and class only when all of them share both, and otherwise
+  by `messaging.system.name` alone.
 - Some adapters, such as Sidekiq's, say only how many jobs they enqueued. When only some were, both the
   sent and the failed ones have the queue and job class only if all the jobs share them.
