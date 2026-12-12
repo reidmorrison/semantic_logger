@@ -65,6 +65,13 @@ module SemanticLogger
           it "logs single character" do
             assert_equal "#{color}D#{clear}", formatter.level
           end
+
+          it "takes a color_map: Hash" do
+            formatter = Formatters.factory(color: {color_map: {debug: SemanticLogger::AnsiColors::YELLOW}})
+            formatter.call(log, nil)
+
+            assert_equal "#{SemanticLogger::AnsiColors::YELLOW}D#{clear}", formatter.level
+          end
         end
 
         describe "tags" do

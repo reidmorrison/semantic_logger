@@ -56,7 +56,7 @@ module SemanticLogger
       #   SemanticLogger.add_appender(io: $stdout, formatter: {color: {ap: {multiline: true}}})
       #
       #   # Calling the appender added above:
-      #   SemanticLogger['Test'].info('hi', {a: 1, b: 2})
+      #   SemanticLogger['Test'].info('hi', payload: {a: 1, b: 2})
       #   => true
       #   => 2019-02-12 11:47:50.794339 I [35832:70112015269920] Test -- hi -- {
       #        :a => 1,
@@ -66,7 +66,7 @@ module SemanticLogger
       # Parameters:
       #  ap: [Hash]
       #    Any valid Amazing Print option for rendering data.
-      #    These options can also be changed be creating a `~/.aprc` file.
+      #    These options can also be changed by creating a `~/.aprc` file.
       #    See: https://github.com/amazing-print/amazing_print
       #
       #    Note: The option :multiline is set to false if not supplied.
@@ -78,7 +78,7 @@ module SemanticLogger
       #    ColorMaps each of the log levels to a color
       def initialize(ap: {multiline: false}, color_map: ColorMap.new, **args)
         @ai_options = ap
-        @color_map  = color_map.is_a?(ColorMap) ? color_map : ColorMap.new(color_map)
+        @color_map  = color_map.is_a?(ColorMap) ? color_map : ColorMap.new(**color_map)
         super(**args)
       end
 
