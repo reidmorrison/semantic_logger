@@ -200,8 +200,9 @@ plain text.
 > console. The [install generator](rails-upgrading.html#the-deprecated-appender-options-are-removed)
 > writes the block that reproduces the automatic appenders, for you to change. In an environment
 > whose `config.logger` wrote to standard out, as a new application's
-> `config/environments/production.rb` does, its block always writes plain text to standard out
-> instead, in place of the log file and the `add_server` and `add_console` lines.
+> `config/environments/production.rb` does, its block always writes to standard out instead, in
+> plain text unless the environment set the removed `format` option, in place of the log file and
+> the `add_server` and `add_console` lines.
 
 ### Step 1: a single log file
 
