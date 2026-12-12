@@ -200,15 +200,21 @@ module SemanticLogger
     # Nor does a thread that the worker thread may itself be waiting for wait for room on the full
     # queue (see #waited_on?): the message is dropped instead.
     def log(log)
-      enqueued = @inbox.push(log, wait: !(non_blocking? || stopped?)) { !stopped? && !waited_on? }
+      enqueued = @inbox.push(log, wait: !(non_blocking? || stopped?)) do
+        # A batching worker thread is woken before each wait for room, so that it makes room at
+        # once, rather than once the batch interval is up, such as when the queue holds fewer
+        # entries than a batch.
+        signal.set if batch?
+        !stopped? && !waited_on?
+      end
       # Reported at most once every dropped_message_report_seconds, with whether it was dropped
       # because the worker thread has stopped for good.
       message_dropped unless enqueued
 
       # For batches wake up the processing thread once the number of queued messages has been
-      # exceeded. Also wake it on a drop so it drains the full queue rather than waiting out the
-      # batch interval.
-      signal.set if batch? && (queue.size >= batch_size)
+      # reached. Also wake it once the queue is full, or on a drop, so it drains the full queue
+      # rather than waiting out the batch interval.
+      signal.set if batch? && (!enqueued || @inbox.full? || queue.size >= batch_size)
 
       enqueued
     end
@@ -495,7 +501,8 @@ module SemanticLogger
         return !@stack_overflow.nil? || release_requests unless write_batch_then_run(logs, commands)
         return true if @stack_overflow
 
-        signal.reset unless queue.size >= batch_size
+        # Stays set while a batch or a full queue waits, so that the next one is written at once.
+        signal.reset unless queue.size >= batch_size || @inbox.full?
       end
     end
 

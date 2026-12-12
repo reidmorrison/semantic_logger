@@ -451,6 +451,35 @@ class QueueProcessorTest < Minitest::Test
       end
     end
 
+    describe "#log with batches, on a queue that holds fewer messages than a batch" do
+      let(:appender) do
+        a        = BatchAppender.new
+        a.logger = internal_logger
+        a
+      end
+
+      it "wakes the worker thread once the queue is full, rather than wait out the batch interval" do
+        processor = start(batch: true, batch_seconds: 5, max_queue_size: 10)
+        started   = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        40.times { |i| processor.log(new_log(message: "message #{i}")) }
+        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+        assert_operator elapsed, :<, 4, "logging waited out the batch interval"
+        assert processor.flush
+        assert_equal 40, appender.batches.flatten.size
+      end
+
+      it "wakes the worker thread on a drop, so that it drains the full queue" do
+        processor = start(batch: true, batch_seconds: 60, max_queue_size: 10, non_blocking: true)
+        20.times { |i| processor.log(new_log(message: "message #{i}")) }
+        deadline = Time.now + 10
+        sleep(0.01) until processor.queue.empty? || Time.now > deadline
+
+        assert_empty processor.queue
+        assert_operator appender.batches.flatten.size, :>=, 10
+      end
+    end
+
     describe "#process_messages" do
       it "writes queued messages to the appender, then stops on close" do
         processor = build
