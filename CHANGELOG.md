@@ -447,8 +447,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   entry's own field, rather than writing the key twice.
 - `formatter: {color: {color_map: {...}}}` accepts a Hash, with Symbol or String keys, as documented,
   rather than raising `ArgumentError`. So does the `:graylog` appender's `level_map:`.
-- The formatters built on `:raw` (`:raw`, `:json`, `:logfmt`, `:ecs`, ...) no longer raise when called
-  without an appender.
+- The `:raw`, `:json`, `:logfmt`, `:ecs`, and `:fluentd` formatters no longer raise when called without
+  an appender.
 - The `:syslog` appender with a `udp://` url sends to an IPv6 address in brackets, or to a host with only
   IPv6 addresses, through a socket connected once when it is opened or reopened, rather than looking up
   the host for each entry. A host that does not resolve when the appender is added is reported, and the
@@ -463,8 +463,8 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
   writing to the closed file until its next scheduled reopen.
 - The file appender's `reopen_period:` takes a fraction in the next smaller unit, so that `"0.5h"` is 30
   minutes, rather than truncating it, which reopened the file at every write. It still takes the unit as
-  a word, such as `"24hours"`. Anything else, such as `"1week"`, raises `ArgumentError` when the appender
-  is created.
+  a word, such as `"24hours"`. Anything else, such as `"1month"`, which it read as one minute, or
+  `"1h30m"`, which it read as one hour, raises `ArgumentError` when the appender is created.
 - `SemanticLogger::Test::Minitest#semantic_logger_events` and `#semantic_logger_metrics` work with
   Minitest 6 without the `minitest-mock` gem, rather than raising `NoMethodError` for `stub`.
 - `SemanticLogger::Test::RSpec#capture_semantic_logger_events` and `#capture_semantic_logger_metrics`,
@@ -481,10 +481,10 @@ and [Metrics](https://logger.reidmorrison.com/metrics.html).
 - In synchronous mode, entries logged aside, such as the summary that a `Metric::Summary` writes during a
   flush, no longer get the call site, backtrace, or span of the thread that flushed them.
 - Logging no longer stops when the `SemanticLogger.sensitive_keys` raise an error that is not a
-  `StandardError`, such as `NotImplementedError`, and its message, which can hold the value being
+  `StandardError`: a `ScriptError` (such as `NotImplementedError`), `SecurityError`, or `NoMemoryError`, and its message, which can hold the value being
   redacted, is no longer written to the internal logger, for log entries, or for nested metric dimensions
   that `observe_metrics` blocks report. The field, or metric series, that cannot be redacted is never
-  written. When the sensitive keys raise an exception of any other class, such as `Interrupt`, the entry
+  written. When the sensitive keys raise any other exception, such as `Interrupt`, the entry
   is not written, since it may not have been redacted, and the entries after it still are. Its message
   is not reported either, other than that of a stack overflow.
 - The `:rabbitmq` appender connects to RabbitMQ over TLS, rather than raising `NoMethodError` for `add`
