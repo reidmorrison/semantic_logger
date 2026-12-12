@@ -229,9 +229,11 @@ class AppendersTest < Minitest::Test
         assert_equal [second], appenders.to_a
         assert_equal [second], appenders.writer.members
 
+        # Two appenders, since Ruby 4.0 does not call the block of sort_by! for one.
+        appenders << first
         assert_raises(RuntimeError) { appenders.sort_by! { raise "boom" } }
 
-        assert_equal [second], appenders.writer.members
+        assert_equal [second, first], appenders.writer.members
       end
 
       # On JRuby every method of the list holds its monitor, so a write that went through the list
