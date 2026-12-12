@@ -38,6 +38,18 @@ module Appender
         assert_instance_of client_class, appender.client
       end
 
+      it "leaves the nested option Hashes it is given unchanged, so that they can be frozen" do
+        headers  = {"X-A" => "1"}.freeze
+        options  = {headers: headers}.freeze
+        appender = client_class.stub_any_instance(:bulk, true) do
+          SemanticLogger::Appender::Elasticsearch.new(url: "http://localhost:9200", transport_options: options)
+        end
+        appender.reopen
+
+        assert_equal({"X-A" => "1"}, headers)
+        assert_instance_of client_class, appender.client
+      end
+
       describe "metric-only entries" do
         let :metric_only do
           log        = SemanticLogger::Log.new("Test", :info)

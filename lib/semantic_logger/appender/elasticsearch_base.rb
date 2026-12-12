@@ -160,7 +160,7 @@ module SemanticLogger
         @url                  = url
         @index                = index
         @date_pattern         = date_pattern
-        @client_args          = client_args.dup
+        @client_args          = copy_client_args(client_args)
         @client_args[:url]    = url if url && !client_args[:hosts]
         @client_args[:logger] = logger
         @data_stream          = data_stream
@@ -172,8 +172,14 @@ module SemanticLogger
 
       # The url is left to the client gem to parse, since it also takes a comma separated list of
       # urls, an Array of them, or hosts without a scheme.
+      #
+      # Each new client gets its own copy of the options, since the client gems write into them, such
+      # as into transport_options: {headers: {...}}, so that a client after a fork or rotation gets them
+      # as they were given.
       def reopen
-        @client = Utils.without_url_in_errors(option: ":url or :hosts") { client_class.new(@client_args) }
+        @client = Utils.without_url_in_errors(option: ":url or :hosts") do
+          client_class.new(copy_client_args(@client_args))
+        end
       end
 
       # Log to the index for today, or to the data stream.
@@ -199,6 +205,20 @@ module SemanticLogger
       end
 
       private
+
+      # Returns a copy of the given client options, with every Hash and Array in them, at any depth, copied too,
+      # since the client gems write into the nested Hashes they are given, which belong to the application and can
+      # be frozen, or shared with another appender. Other values, such as a logger, are not copied.
+      def copy_client_args(value)
+        case value
+        when Hash
+          value.to_h { |key, item| [key, copy_client_args(item)] }
+        when Array
+          value.map { |item| copy_client_args(item) }
+        else
+          value
+        end
+      end
 
       # The backing client class, e.g. ::Elasticsearch::Client or ::OpenSearch::Client.
       def client_class
