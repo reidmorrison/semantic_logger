@@ -43,8 +43,8 @@ with `SemanticLogger.add_appender` sends them only with `internal_metrics: true`
 Logger without Rails, and one given as an instance only when it was created with
 `internal_metrics: true`.
 
-To record none of them, Sidekiq's included, set this in `config/application.rb` or
-`config/environments/*.rb`:
+To record none of them, those of Sidekiq, Delayed Job, Puma and MongoDB included, set this in
+`config/application.rb` or `config/environments/*.rb`:
 
 ~~~ruby
 config.rails_semantic_logger.metrics = false
@@ -62,9 +62,9 @@ config.rails_semantic_logger.metrics = false
 | `rails.action_controller.rescued_exceptions` | counter | Exceptions handled by `rescue_from` (Rails 8.1+) | `error.type` |
 | `rails.action_controller.unsafe_redirects` | counter | Open and path relative redirects reported with `:notify` (Rails 8.1+) | `rails.action_controller.redirect.kind` |
 | `rails.action_controller.csrf_events` | counter | CSRF checks that failed or fell back (Rails 8.2+) | `rails.action_controller.csrf.reason` |
-| `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` | histogram | Sending files and data, and fragment caching | `rails.cache.operation.name` (fragment cache) |
+| `rails.action_controller.send_file.duration`, `send_data.duration`, `fragment_cache.duration` | histogram | Sending files and data, and fragment caching (and page caching, with the `actionpack-page_caching` gem) | For `fragment_cache.duration`, `rails.cache.operation.name`: `read_fragment`, `write_fragment`, `exist_fragment`, `expire_fragment`, and with the gem `write_page` and `expire_page` |
 | `rails.action_view.render.duration` | histogram | Each template, partial, layout, and collection rendered | `rails.action_view.render.kind`, `rails.action_view.template` (`articles/show.html.erb`) |
-| `rails.action_controller.process_action.queries` | histogram | The queries an action sent to the database before it returned: all but schema and transaction statements, and those served from the query cache. A high count points to an N+1 query | `code.function.name` |
+| `rails.action_controller.process_action.queries` | histogram | The queries an action sent to the database before it returned: every query but schema and transaction statements and those that the query cache served. A high count points to an N+1 query | `code.function.name` |
 | `db.client.operation.duration` | histogram | Each query that Active Record sends to the database (not cached, schema, or explain queries), and each command of the MongoDB driver; see [MongoDB commands](#mongodb-commands) | `db.system.name` (`sqlite`, `postgresql`, `mongodb`, ...), `db.namespace`, `db.query.summary` (`Article Load`, or `find`), `error.type`, and for MongoDB `db.operation.name` (`find`) |
 | `rails.active_record.transaction.duration` | histogram | Each transaction that Active Record sent to the database, from its `BEGIN` (or `SAVEPOINT`, when nested with `requires_new: true`) until it ended; see [Transactions](#transactions) | `rails.active_record.transaction.outcome` (`commit`, `rollback`, `restart` or `incomplete`), `db.system.name`, `db.namespace` |
 | `db.client.connection.count` | up-down counter | The open connections of each pool. A dead connection, which a thread checked out and never returned before it ended, is `used` until Rails reclaims it | `db.client.connection.pool.name` (`primary`), `db.client.connection.state` (`used` or `idle`) |
@@ -75,9 +75,11 @@ config.rails_semantic_logger.metrics = false
 | `messaging.client.operation.duration` | histogram | Enqueuing, one job or several | `messaging.system.name` (`active_job`), `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), `messaging.operation.type` (`send`), `rails.active_job.adapter.name`, `error.type`, and except for `enqueue_all`, `messaging.destination.name` and `rails.active_job.job.class` |
 | `messaging.process.duration` | histogram | Each job performed | `messaging.system.name` (`active_job`, `sidekiq` or `delayed_job`), `messaging.destination.name` (the queue), `messaging.operation.name` (`process`), `rails.active_job.job.class`, `sidekiq.job.class` or `delayed_job.job.class`, by the system, `error.type` |
 | `rails.active_job.queue.duration` | histogram | How long a job waited in its queue from when it was due | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class` |
-| `rails.active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries of a job that raised (not a continuation that Active Job enqueues again after an interruption), given-up retries, discards, and continuation interrupts and resumes | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class`, and for the first three `error.type` |
+| `sidekiq.queue.duration` | histogram | How long a Sidekiq job waited in its queue, from when it was enqueued until it started; see [Sidekiq metrics](rails.html#sidekiq-metrics) | `messaging.system.name` (`sidekiq`), `messaging.destination.name` (the queue) |
+| `delayed_job.queue.duration` | histogram | How long a Delayed Job job waited, from when it was due (its `run_at`) until a worker started it; see [Delayed Job](rails.html#delayed-job) | `messaging.system.name` (`delayed_job`), `messaging.destination.name` (the queue, when the job has one) |
+| `rails.active_job.retries`, `exhausted_retries`, `discards`, `interrupts`, `resumes` | counter | Retries of a job that raised (not a continuation that Active Job enqueues again after an interruption), given-up retries, discards, and continuation interrupts and resumes (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class`, and for the first three `error.type` |
 | `rails.active_job.step.duration` | histogram | Each continuation step (Rails 8.1+) | `messaging.system.name`, `messaging.destination.name`, `rails.active_job.job.class`, `rails.active_job.step.name`, `rails.active_job.step.interrupted`, `error.type` |
-| `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
+| `rails.action_mailer.delivery.duration`, `process.duration` | histogram | Delivering and building a mail. A delivery skipped by `perform_deliveries = false` is not recorded | `rails.action_mailer.mailer` or `code.function.name`, `error.type` |
 | `rails.action_cable.perform_action.duration` | histogram | Each action that a channel performed for a client | `code.function.name` (`ChatChannel#speak`), `error.type` |
 | `rails.action_cable.broadcasts` | counter | Messages broadcast, by `ActionCable.server.broadcast` or a channel's `broadcast_to`. Not by broadcasting, whose names, often made from a record's id, are not a fixed set | `error.type` |
 | `rails.action_cable.subscriptions` | counter | Subscriptions that a channel confirmed or rejected | `rails.action_cable.channel` (`ChatChannel`), `rails.action_cable.subscription.status` (`confirmed` or `rejected`) |
@@ -90,19 +92,18 @@ config.rails_semantic_logger.metrics = false
 | `puma.thread_pool.pending_requests` | up-down counter | The requests that Puma has read and that wait for a thread, its `backlog` | in cluster mode `puma.worker.index` |
 | `rails.active_storage.operation.duration` | histogram | Each operation of an Active Storage service, such as an upload or a download. Not previews, analysis or variant transformations. A `streaming_download`'s duration and `error.type` include the block that the caller gives each chunk to | `rails.active_storage.operation.name` (`upload`, `download`, `streaming_download`, `download_chunk`, `delete`, `delete_prefixed`, `exist`, `url`, `update_metadata`, `mirror`), `rails.active_storage.service` (the kind of service, such as `Disk`, `S3`, `GCS`, `Mirror`, or `AzureStorage` on Rails 7.2; a custom service adds its own), `error.type` |
 | `rails.cache.operation.duration` | histogram | Each cache operation | `rails.cache.operation.name`, `rails.cache.store`, `rails.cache.hit` |
-| `solid_queue.operation.duration` | histogram | Each Solid Queue operation | `solid_queue.operation.name`, `error.type` |
-| `solid_queue.failed_claimed_jobs` | counter | Jobs that Solid Queue failed because the process that claimed them died or stopped, which no Active Job metric counts, as they never finished performing | `error.type`, such as `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one |
+| `solid_queue.operation.duration` | histogram | Each Solid Queue operation. Only while `replace_solid_queue_logger` is on | `solid_queue.operation.name`, `error.type` |
+| `solid_queue.failed_claimed_jobs` | counter | Jobs that Solid Queue failed because the process that claimed them died or stopped, which no Active Job metric counts, as they never finished performing. Only while `replace_solid_queue_logger` is on | `error.type`, such as `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one |
 | `solid_queue.queue.depth` | gauge | The jobs ready to run in each queue, not those scheduled, blocked or running. Only with `solid_queue_queue_depth = true`, while `metrics` and `replace_solid_queue_logger` are on; see [Solid Queue queue depth](rails.html#solid-queue-queue-depth) | `messaging.destination.name` (the queue) |
 | `solid_queue.queue.latency` | gauge | How long, in seconds, the oldest job ready in each queue has waited. Only with `solid_queue_queue_depth = true`, while `metrics` and `replace_solid_queue_logger` are on | `messaging.destination.name` (the queue) |
-| `sidekiq.queue.depth` | gauge | The jobs in each Sidekiq queue, not those scheduled, waiting for a retry, or running. Only with `sidekiq_queue_depth = true`; see [Sidekiq queue depth](rails.html#sidekiq-queue-depth) | `messaging.destination.name` (the queue) |
-| `sidekiq.queue.latency` | gauge | How long, in seconds, the oldest job in each Sidekiq queue has waited. Only with `sidekiq_queue_depth = true` | `messaging.destination.name` (the queue) |
+| `sidekiq.queue.depth` | gauge | The jobs in each Sidekiq queue, not those scheduled, waiting for a retry, or running. Only with `sidekiq_queue_depth = true`, while `metrics` and `replace_sidekiq_logger` are on; see [Sidekiq queue depth](rails.html#sidekiq-queue-depth) | `messaging.destination.name` (the queue) |
+| `sidekiq.queue.latency` | gauge | How long, in seconds, the oldest job in each Sidekiq queue has waited. Only with `sidekiq_queue_depth = true`, while `metrics` and `replace_sidekiq_logger` are on | `messaging.destination.name` (the queue) |
 
-The table leaves out only the job metrics that the Sidekiq and Delayed Job job loggers record:
-Sidekiq's, including `sidekiq.queue.duration`, are described in
-[Sidekiq metrics](rails.html#sidekiq-metrics), and Delayed Job's, including
-`delayed_job.queue.duration`, in [Delayed Job](rails.html#delayed-job). A job that
-Active Job runs on Sidekiq or Delayed Job is recorded by both, under `messaging.system.name`
-`active_job` and `sidekiq` or `delayed_job`: sum one system or the other, never both.
+The Sidekiq and Delayed Job job loggers record `sidekiq.queue.duration`, `delayed_job.queue.duration`
+and their `messaging.process.duration` only while Rails Semantic Logger replaces those loggers
+(`replace_sidekiq_logger`, `replace_delayed_job_logger`). A job that Active Job runs on Sidekiq or
+Delayed Job is recorded by both, under `messaging.system.name` `active_job` and `sidekiq` or
+`delayed_job`: sum one system or the other, never both.
 
 `error.type` is set only when the operation did not complete as usual. It is the exception's class, or
 for a request without one, the status code of a 5xx response. These are its other values:
@@ -112,7 +113,10 @@ for a request without one, the status code of a 5xx response. These are its othe
 - `aborted`, when a callback halted a job. A job halted as it was enqueued is timed, with `aborted`,
   but not counted as sent.
 - `enqueue_error`, when Solid Queue could not enqueue a recurring task.
-- `_OTHER`, when the exception's class has no name.
+- For a MongoDB command, the name of the server's error code, such as `Unauthorized`, else its
+  number; see [MongoDB commands](#mongodb-commands).
+- `_OTHER`, when the exception's class has no name, when a MongoDB command failed before the server
+  replied, or when Solid Queue failed claimed jobs without naming an error.
 
 `http.request.method` is the request's method when OpenTelemetry knows it (CONNECT, DELETE, GET, HEAD,
 OPTIONS, PATCH, POST, PUT, QUERY and TRACE), else `_OTHER`. To record others by name, such as WebDAV's
@@ -296,8 +300,8 @@ highest since this one's.
   if it rolls back. A failed job has the class of its
   own `enqueue_error`, else of the exception raised, else `failed`. When it raises, every job not
   marked as enqueued is counted as failed, which can include jobs that the adapter had yet to try, or
-  had sent without marking them. An adapter that enqueues them all at once, such as Sidekiq's, marks
-  none, so they are counted by their queue and class only when all of them share both, and otherwise
-  by `messaging.system.name` alone.
-- Some adapters, such as Sidekiq's, say only how many jobs they enqueued. When only some were, both the
-  sent and the failed ones have the queue and job class only if all the jobs share them.
+  had sent without marking them.
+- Some adapters, such as Sidekiq's, say only how many jobs they enqueued, and mark none. When such an
+  adapter enqueued only some, without raising, both the sent and the failed ones have the queue and
+  job class only if all the jobs share them, and otherwise only `messaging.system.name` and
+  `messaging.operation.name`.
