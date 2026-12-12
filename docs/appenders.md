@@ -405,21 +405,22 @@ Semantic Logger fields map to ECS as follows:
 | `duration` | `event.duration` (nanoseconds) |
 | `tags` | `tags` |
 | `named_tags` | `labels.*` |
-| `payload`, `metric`, `metric_amount`, `dimensions` | nested under a custom namespace (see below) |
+| `payload`, `metric`, `metric_amount`, `dimensions` | `<namespace>.payload.*`, `<namespace>.metric`, `<namespace>.metric_amount`, `<namespace>.dimensions` (see below) |
 
 ECS reserves the top-level field names it defines, so Semantic Logger data with no native ECS home
 (`payload`, `metric`, `metric_amount`, and `dimensions`) is nested under a custom top-level namespace,
 `semantic_logger` by default. A proper-noun namespace is
 [the approach ECS recommends](https://www.elastic.co/docs/reference/ecs/ecs-custom-fields-in-ecs) for
-custom fields, since it never collides with a current or future ECS field. Rename it with
-`namespace:`:
+custom fields, since it never collides with a current or future ECS field. So a payload field
+`order_id` is written as `semantic_logger.payload.order_id`. Rename the namespace with `namespace:`:
 
 ~~~ruby
 formatter = SemanticLogger::Formatters::Ecs.new(namespace: "my_app")
 SemanticLogger.add_appender(io: $stdout, formatter: formatter)
 ~~~
 
-Or set `namespace: nil` to merge the payload directly into ECS `labels` alongside the named tags:
+Or set `namespace: nil` to put them in ECS `labels` instead, alongside the named tags, as
+`labels.payload.*`, `labels.metric`, `labels.metric_amount`, and `labels.dimensions`:
 
 ~~~ruby
 formatter = SemanticLogger::Formatters::Ecs.new(namespace: nil)
@@ -547,9 +548,9 @@ SemanticLogger.add_appender(
 ~~~
 
 The query is applied after the request path, so it also works for the appenders built on top of the
-HTTP appender (`:elasticsearch_http`, `:splunk_http`, `:loki`, and the `:otlp` and `:signalfx`
-metric appenders), each of which appends its own path to the url. (`:otlp` appends `/v1/metrics`
-only to `url:`; it posts to an `endpoint:` as it is.) For example:
+HTTP appender (`:elasticsearch_http`, `:splunk_http`, `:loki`, `appender: :otlp`, and the `:otlp` and
+`:signalfx` metric appenders), each of which appends its own path to the url. (The `:otlp` appenders
+append `/v1/logs` or `/v1/metrics` only to `url:`; they post to an `endpoint:` as it is.) For example:
 
 ~~~ruby
 SemanticLogger.add_appender(
@@ -982,8 +983,8 @@ Or over UDP:
 SemanticLogger.add_appender(appender: :graylog, url: "udp://localhost:12201")
 ~~~
 
-If not using Rails, the `facility` can be removed, or set to a custom string describing the
-application. Note: `:trace` level messages are mapped to `:debug`.
+The GELF `facility` is the application name; set another with `gelf_options: {facility: "my_app"}`.
+Note: `:trace` level messages are mapped to `:debug`.
 
 When the appender cannot connect over TCP as it is added, such as while the server is down or its
 name does not resolve, it reports `Could not connect` to the internal logger rather than raising, and
@@ -1369,7 +1370,8 @@ module Logentries
   class Formatter < SemanticLogger::Formatters::Json
     attr_accessor :token
 
-    def initialize(token)
+    def initialize(token, **args)
+      super(**args)
       @token = token
     end
 
@@ -1404,16 +1406,18 @@ Once entries have been sent, open the Loggly web interface, select Search, and s
 Papertrail accepts log entries over TLS TCP in syslog format:
 
 ~~~ruby
-config.semantic_logger.add_appender(
+SemanticLogger.add_appender(
   appender:   :syslog,
   url:        "tcp://something.papertrailapp.com:1234",
   tcp_client: {
     ssl: {
-      ca_file: File.join(Rails.root, "config", "papertrail-bundle.pem")
+      ca_file: "config/papertrail-bundle.pem"
     }
   }
 )
 ~~~
+
+In a Rails application, add it in an initializer.
 
 See [Papertrail's documentation](http://help.papertrailapp.com/kb/configuration/encrypting-remote-syslog-with-tls-ssl/)
 for more.
@@ -1557,14 +1561,14 @@ Each entry is stored as a document:
 > db.semantic_logger.findOne()
 {
 	"_id" : ObjectId("53a8d5b99b9eb4f282000001"),
-	"time" : ISODate("2014-06-24T01:34:49.489Z"),
-	"host_name" : "appserver1",
-	"pid" : null,
-	"thread_name" : "2160245740",
-	"name" : "Example",
+	"host" : "appserver1",
+	"application" : "my_application",
+	"time" : ISODate("2026-06-24T01:34:49.489Z"),
 	"level" : "info",
 	"level_index" : 2,
-	"application" : "my_application",
+	"pid" : 18934,
+	"thread" : "puma srv tp 001",
+	"name" : "Example",
 	"message" : "This message is written to mongo as a document"
 }
 ~~~

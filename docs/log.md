@@ -54,7 +54,7 @@ A handful of attributes are populated for **every** event:
 * `level`, `level_index`, `name`, `time`, `thread_name`, `tags`, `named_tags`.
 
 The rest are **situational**: they are set only when relevant to that particular call. For example
-`duration` is present only for `measure_*` calls, `exception` only when an exception was logged,
+`duration` is present only for `measure_*` calls and log calls given `duration:`, `exception` only when an exception was logged,
 `metric`/`metric_amount`/`dimensions` only for metrics, `backtrace` only when the log call supplied
 one or an appender that sends one captured it (see `capture_backtrace!` below), and `call_site` only
 when call site recording is enabled (`SemanticLogger.call_site_level`, `:error` by default) or the log
@@ -72,10 +72,10 @@ call supplied one. Always guard against `nil` when reading a situational field.
 |`time`|`Time`|The moment the event was created.|
 |`thread_name`|`String`|Name (or id) of the thread that made the log call.|
 |`tags`|`Array<String>`|Tags active on the thread when the call was made.|
-|`named_tags`|`Hash<String, Object>`|Named tags active on the thread when the call was made.|
+|`named_tags`|`Hash`|Named tags active on the thread when the call was made.|
 |`context`|`Hash`|Named contexts captured in-line at the point the event was created. `nil` when none.|
 |`captures`|`Hash`|Objects an appender or its formatter captured in-line for its own use, such as the current trace (see [Capturing what the logging thread knows](config.html#capturing-what-the-logging-thread-knows)). Unlike `context`, formatters do not write them, except the one that captured them, as `:new_relic_logs` writes the linking metadata it captures. `nil` when none.|
-|`duration`|`Float`|Time in milliseconds taken by a `measure_*` call. `nil` for ordinary log calls.|
+|`duration`|`Float`|Time in milliseconds: that of a `measure_*` call, or the `duration:` given to a log call. `nil` otherwise.|
 |`exception`|`Exception`|The Ruby exception that was logged. `nil` when none. Use `each_exception` to walk a `cause` chain.|
 |`backtrace`|`Array<String>`|The backtrace of the code that made the log call: the one it supplied with `backtrace:`, or one captured on the logging thread by an appender that sends it, such as `:sentry_ruby`, or by an `on_log` subscriber (see `capture_backtrace!`), or, while the deprecated `SemanticLogger.backtrace_level` is set, for each entry at that level and above. `nil` otherwise.|
 |`call_site`|`SemanticLogger::CallSite`|Where the entry was logged: the one the log call supplied with `call_site:`, at any level, or else present only when the level is at or above `SemanticLogger.call_site_level`. `nil` for `call_site: false`. See [The call site](#the-call-site).|
@@ -117,11 +117,11 @@ These read-only helpers derive convenient values from the attributes above:
 |`dimensions?`|`true`/`false`|Whether the event has a metric with dimensions, a `Hash` that is not empty. The formatters write the dimensions only then.|
 |`payload_to_s`|`String` or `nil`|The payload rendered with `inspect`, or `nil` when absent.|
 |`metric_only?`|`true`/`false`|`true` when the event has a metric but no message and no exception. Its metric is recorded for the metric appenders, which take no log entries; log appenders leave the entry out unless their `metrics` option is true. See [Metrics in log appenders](metrics.html#metrics-in-log-appenders).|
-|`duration_to_s`|`String` or `nil`|The duration in milliseconds as a short string, for example `"12ms"`. `nil` when there is no duration.|
+|`duration_to_s`|`String` or `nil`|The duration in milliseconds as a short string, for example `"12.0ms"`. `nil` when there is no duration.|
 |`duration_human`|`String` or `nil`|The duration in human readable form, scaling up to seconds, minutes, hours, or days as needed.|
 |`level_to_s`|`String`|The level as a single upper-case character, for example `"I"` for `:info`.|
 |`cleansed_message`|`String`|The message with Rails/ANSI color escape codes stripped. Used to keep terminal codes out of structured output.|
-|`each_exception`|Enumerator|Iterates the exception and its nested `cause` chain, yielding `(exception, depth)`.|
+|`each_exception { \|exception, depth\| ... }`|`nil`|Yields the exception and each exception that caused it, up to 5, with its depth (0 for the logged exception). A block is required.|
 |`backtrace_to_s(cleaner: nil)`|`String`|The exception backtrace as a string, including every exception in the `cause` chain. Lines are separated by a line break, with none before the first or after the last, so put your own line break before it. With a block, each cause's message and each backtrace line is replaced by the value the block returns, for example to escape it. With a `cleaner`, each backtrace is first cleaned as `backtrace_of` cleans it. Each cause is written as `Cause: Class: message`, with the class named as Ruby names it in `Exception#inspect`: the constant it was assigned to, even when the class overrides `self.name`, or for an anonymous class the class as Ruby writes it, such as `#<Class:0x000...>`. A cause's message, as written and as passed to the block, is always a `String`: when its `#message` raises, the message it was raised with is used instead, and a `nil` message is empty. Text in encodings that cannot be joined, such as a binary message and a UTF-8 backtrace line, is joined as UTF-8, and so are binary or US-ASCII backtrace lines that hold bytes outside ASCII, such as Ruby's own where no locale is set in a directory such as `café`, which would otherwise make the whole text binary or invalid US-ASCII.|
 |`backtrace_of(exception, cleaner: nil)`|`Array<String>` or `nil`|The backtrace of `exception` (this event's exception or one of its causes). With a [backtrace cleaner](config.html#cleaning-backtraces) object, such as `Rails.backtrace_cleaner` (not `true`, as the formatter option accepts), the lines it keeps, or the full backtrace when it keeps none; the exception is not changed. A cleaned backtrace, and each of its lines, is frozen and cached on the event.|
 |`exception_details(exception, source: false)`|`String` or `nil`|The detail Ruby's `Exception#detailed_message` adds to the message of `exception` (this event's exception or one of its causes), such as did_you_mean suggestions, without the class name. `source: true` also includes error_highlight's source snippet. `nil` when there is none. Always valid UTF-8, whatever the encoding of the exception's message, so convert a message that is not UTF-8 before joining them. Cached on the event.|

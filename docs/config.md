@@ -1052,7 +1052,7 @@ on the entry from `#source_captures`: Semantic Logger calls each with the entry 
 logged it, after the `on_log` subscribers, while the appender is added. A capture keeps an object for
 the appender with `log.capture(key, value)`, which formatters do not write, and the appender reads it
 with `log.captured(key)`. A capture can also take a backtrace with `log.capture_backtrace!`, which
-keeps one that the entry already has:
+does nothing when the entry already has one:
 
 ~~~ruby
 class SimpleAppender < SemanticLogger::Subscriber
