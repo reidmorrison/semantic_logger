@@ -144,6 +144,12 @@ that includes `SemanticLogger::Metric::Snapshots` does.
   `code.line.number`, and `code.function.name`. Update any query or alert that reads `source`. They
   record it at any level, even with `call_site_level = nil`.
 * A strict loading violation is logged at `:warn` instead of `:debug`.
+* Action View and Active Record payload fields are named as Rails 8.1's structured events name them:
+  the `Rendering`, `Rendered`, `Rendering layout` and `Rendered layout` entries log the template or
+  partial as `identifier` (was `template` or `partial`) and the layout as `layout` (was `within`), a
+  partial's cache hit is `cache_hit` (was `cache`), and a strict loading violation names the
+  association as `name` (was `association`). A collection's `Rendered` entry now logs its `layout`
+  too.
 * A query no longer carries a backtrace of its own while the deprecated `backtrace_level` is set:
   its call site says where it ran. An entry without a call site, as outside development while
   `verbose_query_logs` is off, or for a query that no application code ran, as in a migration, gets
@@ -205,14 +211,17 @@ payload instead, or in the entry's own fields. Update a log search or alert that
   (was `wait`), `step` (was `step_name`), `cursor` (was `step_cursor`), and `job_count` (was
   `total_count`), and `perform_all_later` adds `enqueued_classes`, the count of each class of the jobs
   that were enqueued. `aborted`, `resumed`, `interrupted`, and the `description` of an interrupt or a
-  resume record what only the message said. A job that does not log its arguments has no
-  `arguments` field, rather than an empty one.
+  resume record what only the message said. A job's `arguments` are logged only on the enqueue and
+  `Performing` entries, as Rails logs them, and only when the job has arguments: `Performed`,
+  `Error performing`, retries, discards, interrupts, resumes and steps no longer log them.
 * Action Mailer: `Delivered mail <abc@mail> (4.2ms)` is now `Delivered mail`,
   `Error delivering mail <abc@mail> (4.2ms)` is now `Error delivering mail`, and
   `Skipped delivery of mail <abc@mail> as ...` is now `Skipped delivery of mail as ...`, with the message
   id in the payload's `message_id`, and `UserMailer#welcome: processed outbound mail in 4.2ms` is now
   `UserMailer#welcome: processed outbound mail`. The time either took is the entry's own duration,
-  rather than a payload `duration`.
+  rather than a payload `duration`. The mailer's `args` are no longer logged, as Rails never logs
+  them, and a failed delivery, `Error delivering mail`, is logged at `:error` whatever the level of
+  Action Mailer's logger, rather than only while it logs `:debug`.
 * Action Controller: `Read fragment views/pages/home:5f66/home-orders` is now `Read fragment`, with the
   key in the payload's `key` (a cached page's path in `path`). `Filter chain halted as :authenticate
   rendered or redirected` is now `Filter chain halted as a callback rendered or redirected`, with the
@@ -289,7 +298,7 @@ initializer: `Sidetiq.logger = SemanticLogger[Sidetiq]`.
 Each of these makes the text log match Rails' own. Update a log search or alert that matches the old
 text.
 
-* Active Job's `arguments` and Action Mailer's `args` are JSON on one line, such as `[7]`, rather than
+* Active Job's `arguments` are JSON on one line, such as `[7]`, rather than
   pretty-printed across several lines. Active Job's `scheduled_at` is to the nanosecond, as Active Job
   serializes it.
 * Action Mailer: a field that the event does not have, such as the `subject` of the

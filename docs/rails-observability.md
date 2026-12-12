@@ -178,8 +178,9 @@ behind that number, in the same time range and process.
   and an unsafe redirect to the entries `Open redirect detected` and `Path relative URL redirect
   detected`, each with the stack of the redirect.
 * **Mail**: deliveries link to the entries `Delivered mail`, and a failed delivery to the entries
-  logged with its exception. Rails Semantic Logger logs mail only while Action Mailer's logger logs
-  `:debug`, as Rails does, so in production they find only the failures that the job logs.
+  logged with its exception. Rails Semantic Logger logs a delivery only while Action Mailer's logger
+  logs `:debug`, as Rails does, but it logs a failed delivery, `Error delivering mail`, at `:error`
+  whatever the level, so in production the failures are found too.
 * **Transactions** link to the entries of their `BEGIN`, `COMMIT` and `ROLLBACK` statements, whose
   message is `TRANSACTION`. Rails logs them at `:debug`, so they are found in development only.
 * **Action Cable**: the connections link to the log entries of the `ActionCable` logger, and a

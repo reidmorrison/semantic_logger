@@ -1025,7 +1025,7 @@ Rails.application.config.filter_parameters += %i[authorization cookie]
 
 What is not redacted:
 
-* Active Job `arguments` and Action Mailer `args`, which are logged as JSON text. For a job that takes
+* Active Job `arguments`, which are logged as JSON text. For a job that takes
   a secret, leave its arguments out of the log with `self.log_arguments = false`.
 * A key that only a Proc filter matches: a Proc changes a value rather than naming a key, so it is
   left out.
