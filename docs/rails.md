@@ -56,8 +56,8 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
 > came from at any level. `bin/rails generate rails_semantic_logger:observability` adds a local
 > OpenTelemetry Collector, ClickHouse, and Grafana with dashboards (see
 > [Rails Observability](rails-observability.html)). Upgrading? See [Upgrading to v6](rails-upgrading.html#upgrading-to-v6), and run
-> `bin/rails generate rails_semantic_logger:install` on Rails Semantic Logger 5.4 first, to convert
-> the application off the options removed in v6.
+> `bin/rails generate rails_semantic_logger:install`, on Rails Semantic Logger 5.4 before you upgrade
+> or on v6 after, to convert the application off the options removed in v6.
 
 This page is a step-by-step guide that assumes no prior knowledge of either gem. Work through it
 top to bottom: each section builds on the previous one. For the underlying logging API (logging
@@ -92,7 +92,7 @@ gem "amazing_print" # optional
 ~~~
 
 `amazing_print` is optional but recommended: it produces colorized, readable output of the
-structured data (the Hash payload) in development.
+structured data (the Hash payload) wherever the color formatter is used, such as the default log file.
 
 Install with bundler:
 
@@ -115,9 +115,12 @@ already does:
 With no configuration at all, Rails Semantic Logger:
 
 * Writes to `log/<environment>.log` (for example `log/development.log`), the same file Rails uses.
-* Colorizes that output when Rails colorized logging is enabled (the default in development).
-* Logs to **standard out** when you run `rails server` in development (or with `--log-to-stdout`),
-  so you see requests in your terminal.
+* Colorizes that output unless `config.colorize_logging` is false (Rails' default is true in every
+  environment, production included).
+* Logs to **standard out** when you run `rails server` in development (unless daemonized) or with
+  `--log-to-stdout`, so you see requests in your terminal. It does so too under Sidekiq in server
+  mode and in a Delayed Job worker that prints to stdout, such as `rake jobs:work`, in every
+  environment.
 * Logs to **standard error** when you run `rails console`, so log lines do not get mixed up with
   the return values of the commands you type.
 * Replaces the multi-line Rails request log with a single structured "Completed" line.
@@ -190,12 +193,15 @@ plain text.
 
 > **Important:** As soon as you declare **any** appender in this block, Rails Semantic Logger stops
 > adding **all** of its automatic appenders: the default `log/<env>.log` file, the standard-out
-> logger it normally adds under `rails server`, and the standard-error logger it normally adds in
-> `rails console`. The block becomes the single source of truth for every destination. So declare
-> what you want: `add` for an always-on destination (such as the file log), `add_server` for screen
-> output while serving, and `add_console` for the Rails console. The
-> [install generator](rails-upgrading.html#the-deprecated-appender-options-are-removed) writes the block that
-> reproduces the automatic appenders, for you to change.
+> logger it normally adds under `rails server`, Sidekiq and a Delayed Job worker, and the
+> standard-error logger it normally adds in `rails console`. The block becomes the single source of
+> truth for every destination. So declare what you want: `add` for an always-on destination (such as
+> the file log), `add_server` for screen output while serving, and `add_console` for the Rails
+> console. The [install generator](rails-upgrading.html#the-deprecated-appender-options-are-removed)
+> writes the block that reproduces the automatic appenders, for you to change. In an environment
+> whose `config.logger` wrote to standard out, as a new application's
+> `config/environments/production.rb` does, its block always writes plain text to standard out
+> instead, in place of the log file and the `add_server` and `add_console` lines.
 
 ### Step 1: a single log file
 
@@ -236,7 +242,7 @@ end
 > **Note:** Under `rails server`, the appender is created when Rails itself would log to standard
 > out: in development, when not daemonized. To get it in another environment, pass
 > `--log-to-stdout` to `rails server`. App servers started directly (bare `puma`, `rackup`, and so
-> on) need a one-line boot hook; see
+> on) need one line in `config.ru`; see
 > [Other app servers](#other-app-servers-puma-rackup-passenger-unicorn).
 
 ### Step 4: a dedicated console logger
@@ -279,7 +285,7 @@ In addition to a destination, most appenders accept these options:
 
 | Option | Description |
 |--------|-------------|
-| `level` | Only write entries at this level or higher to this appender; for what it defaults to, and how it works with each logger's own level, which Rails Semantic Logger sets from `config.log_level`, see [Per-appender settings](config.html#per-appender-settings). |
+| `level` | Only write entries at this level or higher to this appender; for what it defaults to, and how it works with the loggers' level (`SemanticLogger.default_level`, which Rails Semantic Logger sets from `config.log_level`, unless a logger has a level of its own), see [Per-appender settings](config.html#per-appender-settings). |
 | `formatter` | How to format the output: `:default`, `:color`, `:json`, `:logfmt`, `:one_line`, or a custom formatter (see [Output formats](#output-formats)). |
 | `filter` | A `Regexp` or `Proc` selecting which entries this appender accepts. See [Filtering](config.html#filtering). |
 | `application`, `environment`, `host` | Override the global values for this appender only. |
@@ -383,19 +389,20 @@ for the methods you can override, and [Custom formatters](config.html#custom-for
 
 #### Amazing Print options for the color formatter
 
-The color formatter renders the payload Hash with Amazing Print. To pass options to it, give the
-`:color` formatter a Hash:
+The color formatter renders the payload Hash with Amazing Print, on one line (`multiline: false`).
+To pass other options to it, give the `:color` formatter a Hash:
 
 ~~~ruby
 config.rails_semantic_logger.appenders do |appenders|
   appenders.add(
     file_name: "log/#{Rails.env}.log",
-    formatter: {color: {ap: {multiline: false}}}
+    formatter: {color: {ap: {multiline: true}}} # each payload over several lines
   )
 end
 ~~~
 
-See the [Amazing Print documentation](https://github.com/amazing-print/amazing_print) for the
+The options given replace that default, so add `multiline: false` to them to keep each payload on
+one line. See the [Amazing Print documentation](https://github.com/amazing-print/amazing_print) for the
 available options (or set defaults in a `~/.aprc` file). This has no effect if Amazing Print is not
 installed.
 
@@ -411,6 +418,8 @@ Color to both the log file and the screen:
 # config/environments/development.rb
 config.rails_semantic_logger.appenders do |appenders|
   appenders.add(file_name: "log/development.log", formatter: :color)
+  appenders.add_server(formatter: :color)  # $stdout while serving
+  appenders.add_console(formatter: :color) # $stderr inside rails console
 end
 ~~~
 
@@ -441,7 +450,6 @@ when running inside Kubernetes:
 # config/application.rb
 config.semantic_logger.application = "my_application"
 config.semantic_logger.environment = ENV["STACK_NAME"] || Rails.env
-config.log_level = ENV["LOG_LEVEL"] || :info
 
 if ENV["LOG_TO_CONSOLE"] || ENV["KUBERNETES_SERVICE_HOST"]
   config.rails_semantic_logger.appenders do |appenders|
@@ -453,13 +461,15 @@ end
 Outside the cluster the block is skipped, so the default `log/<env>.log` file and the usual screen
 loggers apply; inside the cluster JSON to stdout becomes the only destination.
 
-On Heroku, also allow the log level to be set from the environment:
+On Heroku, set the log level from the environment, in `config/environments/production.rb`, which
+Rails reads after `config/application.rb`. The one that Rails generates already reads it from
+`RAILS_LOG_LEVEL`:
 
 ~~~ruby
-config.log_level = ENV["LOG_LEVEL"].presence&.downcase&.to_sym || :info
+config.log_level = ENV.fetch("RAILS_LOG_LEVEL", "info")
 ~~~
 
-`heroku config:set LOG_LEVEL=debug`
+`heroku config:set RAILS_LOG_LEVEL=debug`
 
 ### Production writing to files plus an error service
 
@@ -573,16 +583,19 @@ To log them at another level, `:info`, `:error`, or `:fatal`:
 config.rails_semantic_logger.slow_query_log_level = :info
 ~~~
 
-Only a slow query looks for where it ran. Its entry carries the query's SQL, as at `:debug`. Bind
+Outside development, by default, only a slow query looks for where it ran (see
+[Source file name, line number, and method](#source-file-name-line-number-and-method) for when
+every query does). Its entry carries the query's SQL, as at `:debug`. Bind
 values are filtered by `config.filter_parameters`, as Active Record filters them, but values written
 into the SQL itself, such as `where("email = 'user@example.com'")`, are not: pass values as binds,
 such as `where(email: email)`, in code whose queries may be slow.
 
 To log every query in production for a while, give Active Record's logger its own level, which
-leaves the rest of the application at its level:
+leaves the rest of the application at its level, such as in `config/initializers/logging.rb`:
 
 ~~~ruby
-ActiveRecord::Base.logger.level = :debug
+# Set as Active Record loads, rather than loading it early.
+ActiveSupport.on_load(:active_record) { logger.level = :debug }
 ~~~
 
 ### Strict loading violations
@@ -711,17 +724,18 @@ worker thread or in the event loop that confirms a subscription once its streams
 On Rails 8.2, which moved the WebSocket to `ActionCable::Server::Socket` and changed how it handles
 commands and streams, the `Started`, `Finished`, upgrade, WebSocket error, `Removing connection`,
 channel and broadcast entries are structured, while a message that the socket could not handle, a
-refused origin, `Registered connection`, what the subscriptions log, and a stream that
-`stop_stream_from` stops are still Rails' text (the streams that a channel stops when it unsubscribes
-are structured).
+refused origin, `Registered connection`, what the subscriptions log, and the streams that
+`stream_from` starts and `stop_stream_from` stops are still Rails' text (the streams that a channel
+stops when it unsubscribes are structured).
 
 To log less from Action Cable, raise the level of its logger, such as with
 `ActionCable.server.config.logger.level = :warn` (see
 [Loggers that are replaced automatically](#loggers-that-are-replaced-automatically)).
 
 Action Cable's metrics, the actions that channels perform, the subscriptions they confirm and
-reject, the messages broadcast, and the state of each process's server and worker pool, are
-described in [Rails Metrics](rails-metrics.html#action-cable-server).
+reject, the messages broadcast, and the state of each process's server and worker pool, are listed
+in [Rails Metrics](rails-metrics.html#every-metric), and how each process reports its server in
+[Action Cable server](rails-metrics.html#action-cable-server).
 
 ### MongoDB commands
 
@@ -768,6 +782,10 @@ To log no commands, raise the level of the driver's logger, such as in
 Mongo::Logger.logger.level = :info
 ~~~
 
+With Mongoid 8 or 9, which gives the driver `Mongoid.logger` only after the files in
+`config/initializers` have run, set the level of that logger instead:
+`Mongoid.logger.level = :info`.
+
 Every client that logs through `Mongo::Logger.logger` is logged in this way, one created before Rails
 initialized included. A client given a logger of its own, with
 `Mongo::Client.new(..., logger: my_logger)`, chose where its commands are logged: it keeps the
@@ -806,7 +824,8 @@ config.rails_semantic_logger.semantic = false
 ~~~
 
 Rails' own middleware and log subscribers then log their text at Rails' own levels. The `started`,
-`processing`, `rendered` and `quiet_assets` options apply only while `semantic` is true.
+`processing`, `rendered`, `quiet_assets`, `action_message_format`, `slow_query_duration` and
+`slow_query_log_level` options apply only while `semantic` is true.
 
 The request from [Out of the box](#out-of-the-box), in development:
 
@@ -825,6 +844,9 @@ To silence them:
 ~~~ruby
 config.rails_semantic_logger.quiet_assets = true
 ~~~
+
+`config.assets.quiet = true` turns it on too, and `rails new` sets that in
+`config/environments/development.rb` (on every supported Rails version but 8.0).
 
 ### Color output
 
@@ -905,7 +927,7 @@ Hash, so prefer flat keys such as `user_id:`.
 
 In development, Rails Semantic Logger records the file, line number, and method of the code behind
 each entry, at every level. In the Rails console it records them for each entry at the console's log
-level, in every environment.
+level, in every environment, unless the application sets `call_site_level` itself.
 
 ~~~
 2026-11-15 13:58:05.906754 I [8462:puma srv tp 001 orders_controller.rb:12 OrdersController#create] OrdersController -- Creating order
@@ -945,11 +967,11 @@ one instead:
 | SQL query, strict loading violation | The code that ran the query |
 | `Redirected to`, `Sent data`, `Sent file`, unpermitted parameters, fragment caching | The line in the action |
 | `Redirected to` of a redirect declared in the routes, such as `get "/old", to: redirect("/new")` | Where the routes declare it, on Rails 8.1+ with `verbose_redirect_logs` |
-| `Processing`, `Completed`, CSRF warnings | The controller's action |
+| `Processing`, `Completed`, and on Rails 8.2 the CSRF warnings | The controller's action |
 | `rescue_from` | Where the exception was raised |
 | `Rendering`, `Rendered` | The code that called `render`, or the template that rendered a partial |
 | Active Job | The code that enqueued or performed the job, or else the job's `#perform`, as for a job that a worker, or the inline or test adapter, performs from its queue |
-| Action Mailer | The code that delivered the mail, or else the mailer's action |
+| Action Mailer | The code that sent the mail, such as with `deliver_now`, or else, for `processed outbound mail`, the mailer's action (`Delivered mail` and `Error delivering mail` then record none, as for a mail that a job delivers) |
 | An exception that a request raised | Where your code raised it |
 | Action Cable `Performed`, `Failed to perform` | The channel's action |
 | Action Cable `transmitted`, a subscription confirmed or rejected, `Broadcast`, `is streaming`, `stopped streaming` | The code that transmitted, broadcast or streamed, if any |
@@ -957,8 +979,8 @@ one instead:
 
 Entries with no application code behind them record no call site: `Started`, a halted filter chain,
 a redirect declared in the routes without `verbose_redirect_logs` (or before Rails 8.1),
-a template that Rails renders once the action has returned, the entries of Sidekiq's and Solid
-Queue's own processes, and Action Cable's entries about its connections, such as `Started`,
+a template that Rails renders once the action has returned, the entries of Sidekiq's, Solid Queue's
+and Delayed Job's own processes, and Action Cable's entries about its connections, such as `Started`,
 `Registered connection` and `Unsubscribing from channel`. Code that only wraps what Rails runs, such as
 an `around_action`, an Action Cable connection's `around_command`, or a worker's middleware, is not
 taken for the code behind an entry that Rails logs once it has taken over from your code, as it does
@@ -1003,7 +1025,7 @@ none of its frames is your application's (those in `ActionDispatch::ExceptionWra
 is logged on one line, after the response's status, as in Rails' own log:
 
 ~~~
-Rails -- 404 Not Found -- Exception: ActionController::RoutingError: No route matches [GET] "/apple-touch-icon.png"
+ActionController::Base -- 404 Not Found -- Exception: ActionController::RoutingError: No route matches [GET] "/apple-touch-icon.png"
 ~~~
 
 That entry has the exception's class and message, and names the exceptions that caused it, which
@@ -1090,9 +1112,10 @@ class ThingController < ApplicationController
 end
 ~~~
 
-### Customize the Completed message text
+### Customize the Processing and Completed message text
 
-Provide a Proc to build the Action Controller message from the message and payload:
+Provide a Proc to build the Action Controller `Processing` and `Completed` messages from the message
+and payload:
 
 ~~~ruby
 config.rails_semantic_logger.action_message_format = ->(message, payload) do
@@ -1167,7 +1190,7 @@ RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = false
 This defaults to `true`, so the messages are emitted unless you opt out. It turns off only the log
 entries: the job's metrics do not depend on it.
 
-On Sidekiq 8, the standard Sidekiq setting has the same effect and is also honored:
+From Sidekiq 7.3, the standard Sidekiq setting has the same effect and is also honored:
 
 ~~~ruby
 Sidekiq.configure_server do |config|
@@ -1177,8 +1200,9 @@ end
 
 #### Sidekiq metrics
 
-Once a [metric appender](metrics.html) is added, each Sidekiq job records two histograms, in
-seconds, named after the OpenTelemetry conventions:
+Once a [metric appender](metrics.html) is added, while Rails Semantic Logger replaces Sidekiq's
+logger, each Sidekiq job records two histograms, in seconds, named after the OpenTelemetry
+conventions:
 
 | Metric | What it measures | Dimensions |
 |--------|------------------|------------|
@@ -1203,9 +1227,9 @@ config.rails_semantic_logger.sidekiq_queue_depth = true
 They are off by default, as they read Redis each time the metrics are collected, with two commands
 for each queue, through Sidekiq's API. Every Sidekiq server process reads them, as Sidekiq has no
 supervisor to read them once for all, but no web process does, and only while a metric appender
-collects the metrics and Rails Semantic Logger replaces Sidekiq's logger. Every process reads the
-same queues, so take the highest of the readings of several processes, never their sum. Each queue
-that Sidekiq lists reports, 0 when it is empty.
+collects the metrics, `metrics` is on, and Rails Semantic Logger replaces Sidekiq's logger. Every
+process reads the same queues, so take the highest of the readings of several processes, never their
+sum. Each queue that Sidekiq lists reports, 0 when it is empty.
 
 #### Sidekiq job logging context
 
@@ -1316,9 +1340,10 @@ The worker's other messages, such as `Starting job worker`, keep their text, wit
 and the worker's name that Delayed Job writes into it: the name is in the payload, as `worker`. They
 go to the worker's logger only. A worker that prints to stdout, as `rake jobs:work` does unless
 `QUIET` is set, adds the [server appenders](#step-3-log-to-the-screen-only-while-serving) as it
-starts, in place of printing each message, so its entries go to the screen unless the application
-declares its own appenders. A worker that runs jobs without starting, such as one that calls
-`work_off` from a script, no longer prints its messages to stdout, even when it is not quiet.
+starts, in place of printing each message, so its entries go to the screen, or, when the application
+declares its own appenders, to its `add_server` appenders. A worker that runs jobs without starting,
+such as one that calls `work_off` from a script, no longer prints its messages to stdout, even when it
+is not quiet.
 
 Only a job that a worker runs is logged: one that Delayed Job runs at once, while
 `Delayed::Worker.delay_jobs` is false, is not, as Delayed Job does not log it either.
@@ -1334,7 +1359,8 @@ A job due later than now, by a clock that is ahead, records a wait of zero.
 `config.rails_semantic_logger.metrics = false` turns them off, with the other
 [Rails metrics](rails-metrics.html).
 
-To leave Delayed Job's logger, its text and its metrics as they were:
+To leave Delayed Job's logger and its text as Delayed Job has them, without these entries and job
+metrics:
 
 ~~~ruby
 config.rails_semantic_logger.replace_delayed_job_logger = false
@@ -1416,8 +1442,7 @@ and the loggers of Active Record, Action Controller, Action View, Action Mailer,
 Active Storage, and Active Support's cache store, each named after its component, such as
 `ActiveRecord::Base`, or `ActiveStorage` for Active Storage. An application that sets
 `config.active_storage.logger` must give it a Semantic Logger logger, such as
-`SemanticLogger["Storage"]`. After they initialize, it also replaces the loggers of these libraries
-when present:
+`SemanticLogger["Storage"]`. It also replaces the loggers of these libraries when present:
 
 - Action Cable
 - Bugsnag
@@ -1437,7 +1462,8 @@ driver (`Mongo`, or `Mongoid` with Mongoid 8 or 9) are recorded through it too. 
 Controller logs each controller's entries through that controller's own logger, named after it, such
 as `ArticlesController`, and only its metrics through `ActionController::Base`'s. A redirect declared
 in the routes, which no controller serves, is logged through `ActionController::Base`'s logger, as
-Rails 8.2 logs it, so setting its level silences those entries too.
+Rails 8.2 logs it, and so is an exception that a request raised, which Rails logs from its
+middleware, so that logger's level applies to those entries too.
 
 Do not replace one of these loggers yourself, with a Ruby `Logger`, another logger that is not a
 Semantic Logger one, or `nil`, such as with `config.solid_queue.logger = Logger.new($stdout)`: that
@@ -1453,13 +1479,16 @@ ActiveSupport.on_load(:active_record) { logger.level = :info }
 SolidQueue.logger.level = :warn
 ~~~
 
-Active Storage assigns its logger once the application's initializers have run (in a file under
-`config/initializers`, `ActiveStorage.logger` is still `nil`), so set its level from an
-`after_initialize` block, such as in `config/application.rb`:
+Active Storage assigns `ActiveStorage.logger` from `config.active_storage.logger` in an
+`after_initialize` block of its own, which runs after those of `config/application.rb` and the
+environment files: in a file under `config/initializers`, or in one of those blocks,
+`ActiveStorage.logger` is still `nil`. Rails Semantic Logger sets `config.active_storage.logger`
+before the files in `config/initializers` run, so set the level of that logger, such as in
+`config/initializers/logging.rb`:
 
 ~~~ruby
 # No uploads, downloads or deletes of Active Storage files, which are logged at :info.
-config.after_initialize { ActiveStorage.logger.level = :warn }
+Rails.application.config.active_storage.logger.level = :warn
 ~~~
 
 For a controller, set the level of its own logger, in the controller:
