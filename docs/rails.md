@@ -641,19 +641,20 @@ with `logger.add_tags`, as Rails gives them.
 | `Finished` | `:info` | `method`, `path`, `ip`, `websocket`, and how long the connection was open as its `duration` |
 | `Request origin not allowed` | `:error` | `origin` |
 | `WebSocket error occurred` | `:error` | `error` |
-| `Ignoring message processed after the WebSocket was closed` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`) |
+| `Couldn't handle non-string message` | `:error` | `message_class` |
+| `Ignoring message processed after the WebSocket was closed` | `:error` | `command` (or `command_text`, `command_length`), `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
 | `Registered connection` | `:info` | `connection_identifier` |
 | `Removing connection` | `:info` | `connection_identifier` |
-| `Received unrecognized command` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`) |
-| `Could not execute command` | `:error` | `command` (or `command_text`, `command_length`), `identifier` (or `identifier_text`, `identifier_length`), and the exception |
+| `Received unrecognized command` | `:error` | `command` (or `command_text`, `command_length`), `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
+| `Could not execute command` | `:error` | `command` (or `command_text`, `command_length`), `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`), and the exception |
 | `Subscription class not found` | `:error` | `channel_class` (or `channel_class_text`, `channel_class_length`) |
-| `Unsubscribing from channel` | `:info` | `identifier` (or `identifier_text`, `identifier_length`) |
+| `Unsubscribing from channel` | `:info` | `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
 | `Unable to process action` | `:error` | `channel_class`, `action` (or `action_text`, `action_length`), `data` (or `data_text`, `data_length`) |
 | `Performed ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `gc_time` |
 | `Failed to perform ChatChannel#speak` | `:debug` | `channel_class`, `action`, `data` (or `data_text`, `data_length`), `exception_class`, `gc_time` |
 | `ChatChannel transmitted` | `:debug` | `channel_class`, `via`, `data` (or `data_text`, `data_length`) |
-| `ChatChannel transmitted the subscription confirmation` | `:debug` | `channel_class`, `identifier` (or `identifier_text`, `identifier_length`) |
-| `ChatChannel transmitted the subscription rejection` | `:debug` | `channel_class`, `identifier` (or `identifier_text`, `identifier_length`) |
+| `ChatChannel transmitted the subscription confirmation` | `:debug` | `channel_class`, `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
+| `ChatChannel transmitted the subscription rejection` | `:debug` | `channel_class`, `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
 | `ChatChannel is streaming` | `:info` | `channel_class`, `broadcasting` |
 | `ChatChannel stopped streaming` | `:info` | `channel_class`, `broadcasting` |
 | `Broadcast` | `:debug` | `broadcasting`, `message` (or `message_text`, `message_length`) |
@@ -686,12 +687,13 @@ as Rails filters the arguments of an action, each Hash in it however deep in Arr
 - a String alone, such as the HTML of a Turbo Stream, is text already, and cannot be filtered, so
   it is logged cut at 300 characters with `...`, under `data_text` or `message_text`, with its length.
 
-`identifier` is the subscription's identifier, the channel and its parameters, decoded from its JSON
-as a Hash, filtered, and bounded in the same way: only a small Hash is logged under `identifier`;
-a large one as `identifier_text`, its `inspect` cut at 300 characters with `...`, with
-`identifier_length`. An identifier that is not the JSON of a Hash cannot be filtered, so it is
-logged only as `identifier_text` `[FILTERED]`, without a length, which would tell how long a secret
-is.
+`subscription_identifier` is the subscription's identifier, the channel and its parameters, decoded
+from its JSON as a Hash, filtered, and bounded in the same way: only a small Hash is logged under
+`subscription_identifier`; a large one as `subscription_identifier_text`, its `inspect` cut at 300
+characters with `...`, with `subscription_identifier_length`. An identifier that is not the JSON of a
+Hash cannot be filtered, so it is logged only as `subscription_identifier_text` `[FILTERED]`, without
+a length, which would tell how long a secret is. It is not named `identifier`, which Action View's
+entries log as a String, the template's path.
 
 A command or a message that a client sent is never logged in an error entry, as it may hold a
 secret: only its command and the subscription that it names. The command is logged under `command`
@@ -948,13 +950,19 @@ one instead:
 | Active Job | The code that enqueued or performed the job, or else the job's `#perform`, as for a job that a worker, or the inline or test adapter, performs from its queue |
 | Action Mailer | The code that delivered the mail, or else the mailer's action |
 | An exception that a request raised | Where your code raised it |
+| Action Cable `Performed`, `Failed to perform` | The channel's action |
+| Action Cable `transmitted`, a subscription confirmed or rejected, `Broadcast`, `is streaming`, `stopped streaming` | The code that transmitted, broadcast or streamed, if any |
+| Action Cable `Could not execute command`, `Could not process internal message`, `Error performing work` | Where your code raised the exception |
 
 Entries with no application code behind them record no call site: `Started`, a halted filter chain,
 a redirect declared in the routes without `verbose_redirect_logs` (or before Rails 8.1),
-a template that Rails renders once the action has returned, and the entries of Sidekiq's and Solid
-Queue's own processes. Code that only wraps what Rails runs, such as an `around_action` or a
-worker's middleware, is not taken for the code behind an entry that Rails logs once it has taken over
-from your code, as it does to render an action's template, or to perform a job from its queue. The
+a template that Rails renders once the action has returned, the entries of Sidekiq's and Solid
+Queue's own processes, and Action Cable's entries about its connections, such as `Started`,
+`Registered connection` and `Unsubscribing from channel`. Code that only wraps what Rails runs, such as
+an `around_action`, an Action Cable connection's `around_command`, or a worker's middleware, is not
+taken for the code behind an entry that Rails logs once it has taken over from your code, as it does
+to render an action's template, to perform a job from its queue, or to run a command that an Action
+Cable client sent. The
 application code is the first frame that the subscriber's `backtrace_cleaner` keeps,
 `Rails.backtrace_cleaner` unless you assign another, such as
 `RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner`. Finding it walks the stack and
