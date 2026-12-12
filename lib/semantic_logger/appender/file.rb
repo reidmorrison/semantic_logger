@@ -79,10 +79,10 @@ module SemanticLogger
       #     Default: none (:trace), so it writes every entry that a logger emits; each logger
       #     filters by its own level.
       #
-      #   :formatter: [Object|Proc]
+      #   :formatter [Object|Proc]
       #     An instance of a class that implements #call, or a Proc to be used to format
       #     the output from this appender
-      #     Default: Use the built-in formatter (See: #call)
+      #     Default: SemanticLogger::Formatters::Default
       #
       #   :filter [Regexp|Proc]
       #     RegExp: Only include log messages where the class name matches the supplied
@@ -123,15 +123,17 @@ module SemanticLogger
       #
       #   :reopen_period [String]
       #     Specify a period after which to re-open the log file, specified in minutes, hours, or days.
-      #     The format of the duration must start with an Integer or Float number,
-      #     followed by the duration specified as:
+      #     The duration is a positive number, which can have a fraction, followed by its unit:
       #       "m" : minutes
       #       "h" : hours
       #       "d" : days
-      #     The time is rounded down to the specified time interval, so that:
-      #     - "1h" will re-open every hour at the beginning of the hour.
-      #     - "30m" will re-open every 30 minutes at the beginning of the 30th minute.
-      #     - "1d" will re-open every day at midnight.
+      #     A fraction is taken in the next smaller unit, so that "1.5h" is 90 minutes and "0.5d" is
+      #     12 hours; the period must be a whole number of minutes. Anything else raises ArgumentError.
+      #     The current time is rounded down to the start of its minute, hour, or day, and the duration
+      #     added, so that:
+      #     - "1h" re-opens at the start of each hour.
+      #     - "30m" re-opens 30 minutes after the start of the current minute, then every 30 minutes.
+      #     - "1d" re-opens at midnight.
       #     Examples:
       #       "60m" : Every 60 minutes at the beginning of the minute: 10:24:00, 11:24:00, 12:24:00, ...
       #       "1h"  : Every hour at the beginning of the hour: 10:00:00, 11:00:00, 12:00:00, ...
@@ -183,6 +185,8 @@ module SemanticLogger
         @log_count      = 0
         @log_size       = 0
         @reopen_at      = nil
+        # An invalid reopen_period raises ArgumentError here, before anything is opened.
+        parse_period(reopen_period) if reopen_period
 
         super(**args, &)
 
@@ -193,10 +197,14 @@ module SemanticLogger
         raise(IOError, refusal_message, cause: @refusal_cause) unless reopen
       end
 
-      # After forking an active process call #reopen to re-open
-      # open the file handles etc to resources.
+      # Reopens the log file, such as after a fork (which SemanticLogger.reopen does automatically) or a log rotation.
+      #
+      # The file it replaces is closed and forgotten first, so that when opening it again raises, the next write
+      # opens it again, rather than writing to the closed one.
       def reopen
-        close_quietly(@file)
+        file  = @file
+        @file = nil
+        close_quietly(file)
 
         self.current_file_name = apply_format_directives(file_name)
         # With permissions, a directory is refused when it fails to open, like any other file. Either way it is a
@@ -255,8 +263,7 @@ module SemanticLogger
         true
       end
 
-      # Flush all pending logs to disk.
-      #  Waits for all sent documents to be written to disk
+      # Flushes the IO's Ruby buffer, if any, to the operating system. Does not fsync.
       def flush
         @file&.flush
       end
@@ -468,23 +475,38 @@ module SemanticLogger
         calculate_reopen_at(duration, period)
       end
 
+      # Returns [Array(Integer, String)] the whole number of units of the period, and its unit: "m", "h", or "d". A
+      # fraction is given in the next smaller unit, so that "1.5h" is 90 minutes and "0.5d" is 12 hours. Raises
+      # ArgumentError for anything else, including a period that is not a positive whole number of minutes.
       def parse_period(period_string)
-        match = period_string.to_s.downcase.gsub(/\s+/, "").match(/([\d.]+)([mhd])/)
+        match = PERIOD.match(period_string.to_s.downcase.gsub(/\s+/, ""))
         unless match
           raise(ArgumentError,
-                "Invalid period definition: #{period_string}, must begin with an integer, followed by m,h, or d.")
+                "Invalid period definition: #{period_string.inspect}, it must be a positive number followed by m, h, " \
+                "or d, such as \"30m\", \"1.5h\", or \"1d\".")
         end
 
-        duration = match[1]
-        period   = match[2]
-        unless duration
+        duration = match[:duration].to_r
+        unit     = match[:unit]
+        while duration.denominator != 1 && SMALLER_UNITS.key?(unit)
+          unit, factor = SMALLER_UNITS[unit]
+          duration    *= factor
+        end
+        if duration.zero? || duration.denominator != 1
           raise(ArgumentError,
-                "Invalid or missing duration in: #{period_string}, must begin with an integer.")
+                "Invalid period definition: #{period_string.inspect}, it must be a positive whole number of minutes.")
         end
-        raise(ArgumentError, "Invalid or missing period in: #{period_string}, must end with m,h, or d.") unless period
 
-        [duration.to_i, period]
+        [duration.to_i, unit]
       end
+
+      # A period, once whitespace is removed: a positive number, with or without a fraction, then its unit.
+      PERIOD = /\A(?<duration>\d+(?:\.\d+)?|\.\d+)(?<unit>[mhd])\z/
+      private_constant :PERIOD
+
+      # For each unit of a period, the next smaller unit and how many of it make one.
+      SMALLER_UNITS = {"d" => ["h", 24], "h" => ["m", 60]}.freeze
+      private_constant :SMALLER_UNITS
 
       # Round down the current time based on the period, then add on the duration for that period
       def calculate_reopen_at(duration, period, time = Time.now)
