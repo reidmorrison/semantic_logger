@@ -625,6 +625,15 @@ umask can restrict further. If you relied on a missing directory raising, for ex
 mistyped path, check that the directory exists before adding the appender. A directory that cannot
 be created, such as one whose name a file already has, raises as a file that cannot be opened does.
 
+#### The file appender checks `reopen_period:` when it is added
+
+`reopen_period:` takes a number followed by `m`, `h`, or `d`, or by a word for the unit, such as
+`"30min"`, `"24hours"`, or `"1day"`. A fraction is taken in the next smaller unit, so that `"1.5h"` is
+now 90 minutes and `"0.5h"` 30 minutes, where v5 dropped the fraction: `"1.5h"` was one hour, and
+`"0.5h"` reopened the file at every write. Anything else, such as `"1week"`, now raises
+`ArgumentError` when the appender is added, rather than being read as whatever number and unit it
+held.
+
 #### Rails Semantic Logger
 
 In a Rails application, upgrade `rails_semantic_logger` to v6 together with Semantic Logger. The two

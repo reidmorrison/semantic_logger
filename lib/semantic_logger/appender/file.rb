@@ -199,39 +199,19 @@ module SemanticLogger
 
       # Reopens the log file, such as after a fork (which SemanticLogger.reopen does automatically) or a log rotation.
       #
-      # The file it replaces is closed and forgotten first, so that when opening it again raises, the next write
-      # opens it again, rather than writing to the closed one.
+      # The file it replaces is closed first. When opening it again raises, the file is forgotten, so that the next
+      # write opens it again, rather than writing to the closed one.
       def reopen
-        file  = @file
+        close_quietly(@file)
+        open_again
+      rescue StandardError
+        # Forgets the file, closing it in case it was opened and then failed to be set up, such as locked, so that
+        # the next write opens the file again rather than writing to it. Only once opening failed, so that a write
+        # meanwhile, such as from a signal trap in synchronous mode, finds the closed file, which raises, so that
+        # it is written again, as before.
+        close_quietly(@file)
         @file = nil
-        close_quietly(file)
-
-        self.current_file_name = apply_format_directives(file_name)
-        # With permissions, a directory is refused when it fails to open, like any other file. Either way it is a
-        # problem of the file system rather than of the configuration, such as a volume mounted in its place, so it
-        # raises IOError, as a refused file does.
-        if !permissions && ::File.directory?(current_file_name)
-          raise(IOError, "Not writing to the log file #{current_file_name}: #{DIRECTORY_REFUSAL}")
-        end
-
-        self.log_count = 0
-        # File.size? rather than File.size, since the file can be removed at any time.
-        size = ::File.size?(current_file_name) if append && reopen_size
-        self.log_size = size && size < reopen_size ? size : 0
-
-        self.reopen_at = reopen_period ? next_reopen_period(reopen_period) : nil
-
-        options = ::File::WRONLY | ::File::CREAT
-        options |= ::File::APPEND if append
-        @file = permissions ? open_with_permissions(options) : open_file(options)
-        return unless @file
-
-        # Force all log entries to write immediately without buffering
-        # Allows multiple processes to write to the same log file simultaneously
-        @file.sync = true
-        @file.set_encoding(encoding) if @file.respond_to?(:set_encoding)
-        @file.flock(::File::LOCK_EX) if exclusive_lock
-        @file
+        raise
       end
 
       # Since only one appender thread will be writing to the file at a time
@@ -287,6 +267,36 @@ module SemanticLogger
       end
 
       private
+
+      # Opens the log file, as #reopen does once it closed the one it had.
+      def open_again
+        self.current_file_name = apply_format_directives(file_name)
+        # With permissions, a directory is refused when it fails to open, like any other file. Either way it is a
+        # problem of the file system rather than of the configuration, such as a volume mounted in its place, so it
+        # raises IOError, as a refused file does.
+        if !permissions && ::File.directory?(current_file_name)
+          raise(IOError, "Not writing to the log file #{current_file_name}: #{DIRECTORY_REFUSAL}")
+        end
+
+        self.log_count = 0
+        # File.size? rather than File.size, since the file can be removed at any time.
+        size = ::File.size?(current_file_name) if append && reopen_size
+        self.log_size = size && size < reopen_size ? size : 0
+
+        self.reopen_at = reopen_period ? next_reopen_period(reopen_period) : nil
+
+        options = ::File::WRONLY | ::File::CREAT
+        options |= ::File::APPEND if append
+        @file = permissions ? open_with_permissions(options) : open_file(options)
+        return unless @file
+
+        # Force all log entries to write immediately without buffering
+        # Allows multiple processes to write to the same log file simultaneously
+        @file.sync = true
+        @file.set_encoding(encoding) if @file.respond_to?(:set_encoding)
+        @file.flock(::File::LOCK_EX) if exclusive_lock
+        @file
+      end
 
       attr_writer :log_count, :log_size, :current_file_name, :reopen_at
 
@@ -483,11 +493,11 @@ module SemanticLogger
         unless match
           raise(ArgumentError,
                 "Invalid period definition: #{period_string.inspect}, it must be a positive number followed by m, h, " \
-                "or d, such as \"30m\", \"1.5h\", or \"1d\".")
+                "or d, or a word for the unit, such as \"30m\", \"1.5h\", \"1d\", or \"24hours\".")
         end
 
         duration = match[:duration].to_r
-        unit     = match[:unit]
+        unit     = match[:unit][0]
         while duration.denominator != 1 && SMALLER_UNITS.key?(unit)
           unit, factor = SMALLER_UNITS[unit]
           duration    *= factor
@@ -501,7 +511,9 @@ module SemanticLogger
       end
 
       # A period, once whitespace is removed: a positive number, with or without a fraction, then its unit.
-      PERIOD = /\A(?<duration>\d+(?:\.\d+)?|\.\d+)(?<unit>[mhd])\z/
+      # The unit may also be written as a word, such as "30min", "24hours", or "1day", as before the period was
+      # checked.
+      PERIOD = /\A(?<duration>\d+(?:\.\d+)?|\.\d+)(?<unit>m(?:ins?|inutes?)?|h(?:rs?|ours?)?|d(?:ays?)?)\z/
       private_constant :PERIOD
 
       # For each unit of a period, the next smaller unit and how many of it make one.

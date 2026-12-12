@@ -106,7 +106,7 @@ module SemanticLogger
         @url          = url
         @max_size     = max_size
         @gelf_options = gelf_options
-        @level_map    = level_map.is_a?(LevelMap) ? level_map : LevelMap.new(**level_map)
+        @level_map    = level_map.is_a?(LevelMap) ? level_map : LevelMap.new(**level_map.to_h.transform_keys(&:to_sym))
 
         super(**args, &)
         begin

@@ -231,11 +231,34 @@ module SemanticLogger
         when :tcp
           @remote_syslog.write("#{format_log(log)}\r\n")
         when :udp
-          (@remote_syslog ||= @udp_endpoint.connect).send(format_log(log), 0)
+          send_udp(format_log(log))
         else
           raise "Unsupported protocol: #{protocol}"
         end
         true
+      end
+
+      # The errors with which a connected UDP socket reports that an earlier datagram could not be delivered, such
+      # as for want of a server listening, or of a route to its host.
+      UNDELIVERED = [Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH, Errno::EHOSTDOWN].freeze
+      private_constant :UNDELIVERED
+
+      # Sends the datagram on the connected socket. Such a socket reports that an earlier datagram could not be
+      # delivered by raising from the next send, which it then does not send: so that one is sent once more, as
+      # the server may be reachable again. UDP does not wait for a server, so a datagram refused again, for want
+      # of a server listening, is lost, as one that the server never reads is. Without a route to the host, the
+      # resend raises, as the destination cannot be reached now.
+      def send_udp(message)
+        socket = (@remote_syslog ||= @udp_endpoint.connect)
+        begin
+          socket.send(message, 0)
+        rescue *UNDELIVERED
+          begin
+            socket.send(message, 0)
+          rescue Errno::ECONNREFUSED
+            nil
+          end
+        end
       end
 
       # Flush is called by the semantic_logger during shutdown.

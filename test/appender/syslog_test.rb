@@ -75,6 +75,78 @@ module Appender
         server&.close
       end
 
+      it "loses an entry over UDP while no server listens, rather than raising, as UDP does" do
+        server = UDPSocket.new
+        server.bind("127.0.0.1", 0)
+        port = server.addr[1]
+        server.close
+        formatter = ->(log, _logger) { log.message }
+        appender  = SemanticLogger::Appender::Syslog.new(url: "udp://127.0.0.1:#{port}", formatter: formatter)
+        log       = SemanticLogger::Log.new("Test", :info).tap { |entry| entry.message = "nobody listens" }
+
+        # Gives the port unreachable reply to each datagram time to arrive before the next one is sent.
+        4.times do
+          assert appender.log(log)
+          sleep 0.05
+        end
+      ensure
+        appender&.close
+      end
+
+      it "sends over UDP the entry after a refusal, once the server listens again" do
+        server = UDPSocket.new
+        server.bind("127.0.0.1", 0)
+        port = server.addr[1]
+        server.close
+        formatter = ->(log, _logger) { log.message }
+        appender  = SemanticLogger::Appender::Syslog.new(url: "udp://127.0.0.1:#{port}", formatter: formatter)
+        log       = ->(message) { SemanticLogger::Log.new("Test", :info).tap { |entry| entry.message = message } }
+
+        appender.log(log.call("while down"))
+        # Gives the port unreachable reply time to arrive.
+        sleep 0.05
+        server = UDPSocket.new
+        begin
+          server.bind("127.0.0.1", port)
+        rescue Errno::EADDRINUSE
+          skip("Another process took port #{port} meanwhile")
+        end
+        appender.log(log.call("back up"))
+
+        assert server.wait_readable(2), "The server did not receive the message"
+        assert_equal "back up", server.recv(65_536)
+      ensure
+        appender&.close
+        server&.close
+      end
+
+      it "raises over UDP when the resend finds no route to the host, rather than losing the entry quietly" do
+        appender = SemanticLogger::Appender::Syslog.new(url: "udp://127.0.0.1:514")
+        sends    = 0
+        socket   = Object.new
+        socket.define_singleton_method(:send) do |*|
+          sends += 1
+          raise Errno::ENETUNREACH
+        end
+        socket.define_singleton_method(:close) { nil }
+        appender.instance_variable_set(:@remote_syslog, socket)
+
+        assert_raises(Errno::ENETUNREACH) { appender.log(SemanticLogger::Log.new("Test", :info)) }
+        assert_equal 2, sends
+      end
+
+      it "sends over UDP once more after a send reports an earlier datagram without a route" do
+        appender = SemanticLogger::Appender::Syslog.new(url: "udp://127.0.0.1:514")
+        sends    = 0
+        socket   = Object.new
+        socket.define_singleton_method(:send) { |*| (sends += 1) == 1 ? raise(Errno::EHOSTUNREACH) : 1 }
+        socket.define_singleton_method(:close) { nil }
+        appender.instance_variable_set(:@remote_syslog, socket)
+
+        assert appender.log(SemanticLogger::Log.new("Test", :info))
+        assert_equal 2, sends
+      end
+
       it "sends over UDP to a socket connected once, rather than looking up the host for each entry" do
         server = UDPSocket.new
         server.bind("127.0.0.1", 0)

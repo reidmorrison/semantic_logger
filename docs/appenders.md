@@ -157,7 +157,9 @@ immediately from `add_appender` instead of failing later on the logging thread.
 A missing directory is created, along with any missing above it, each time the file is opened, once
 the directives in the file name, such as `%Y` for the year or `%p` for the process id, are replaced.
 So `file_name: "log/%Y/app.log"` writes to `log/2026/app.log`, and to `log/2027/app.log` once the
-file is reopened in 2027, for example with `reopen_period: "1d"`. New directories get the
+file is reopened in 2027, for example with `reopen_period: "1d"`. (`reopen_period:` takes a number
+followed by `m`, `h`, or `d`, or a word for the unit, such as `"30m"`, `"1.5h"`, which is 90 minutes,
+`"1d"`, or `"24hours"`.) New directories get the
 permissions of the process umask, unless `permissions:` is given: then only the owner may write to
 them, and those whom `permissions:` lets read the log file may read and search them, so `0o640`
 creates them with `0o750`. The umask can restrict new directories further, though not the log file
@@ -853,6 +855,10 @@ Or over UDP (the `syslog_protocol` gem is required):
 ~~~ruby
 SemanticLogger.add_appender(appender: :syslog, url: "udp://myloghost:514")
 ~~~
+
+An IPv6 address is written in brackets, such as `udp://[::1]:514`. The host is looked up when the
+appender is added or reopened, rather than for each entry. As UDP does not wait for the server, an
+entry sent while no server listens is lost, without an error.
 
 Set the facility with one of Ruby's `::Syslog::LOG_*` facility constants (the default is
 `::Syslog::LOG_USER`). For remote syslog without the `syslog` gem, the same constants are available
