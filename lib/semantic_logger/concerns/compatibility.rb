@@ -38,7 +38,8 @@ module SemanticLogger
 
       # :nodoc:
       def add(severity, message = nil, progname = nil, &)
-        index = Levels.index(severity)
+        # As Ruby's Logger#add does, a nil severity is UNKNOWN.
+        index = Levels.index(severity.nil? ? ::Logger::UNKNOWN : severity)
         if level_index <= index
           level = Levels.level(index)
           log_internal(level, index, message, progname, &)

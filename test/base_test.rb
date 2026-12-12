@@ -436,6 +436,18 @@ module SemanticLogger
           assert_equal :warn, last_log.level
           assert_equal "Dynamic", last_log.message
         end
+
+        it "logs a String or Ruby Logger level as its Symbol" do
+          logger.measure(::Logger::WARN, "Logger level") { 1 }
+
+          assert_equal :warn, last_log.level
+          assert_equal 3, last_log.level_index
+
+          logger.measure("ERROR", "String level") { 1 }
+
+          # last_log is memoized by the first assertion.
+          assert_equal :error, logger.logs.last.level
+        end
       end
 
       describe "#backtrace" do
@@ -444,6 +456,13 @@ module SemanticLogger
 
           assert_equal :error, last_log.level
           assert_match(/\ATrace:/, last_log.message)
+        end
+
+        it "logs a String or Ruby Logger level as its Symbol" do
+          logger.backtrace(level: ::Logger::ERROR, message: "Trace:")
+
+          assert_equal :error, last_log.level
+          assert_equal 4, last_log.level_index
         end
 
         it "names the other thread whose backtrace it logs" do

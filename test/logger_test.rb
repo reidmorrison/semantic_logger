@@ -284,6 +284,14 @@ class LoggerTest < Minitest::Test
           assert_same logger, yielded_logger
         end
       end
+
+      it "yields self for a nil or empty tag too" do
+        [nil, ""].each do |tag|
+          logger.tagged(tag) do |yielded_logger|
+            assert_same logger, yielded_logger
+          end
+        end
+      end
     end
 
     describe "#tagged without a block (child logger)" do
