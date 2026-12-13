@@ -138,9 +138,10 @@ prepends a module to Ruby's `Warning` when it is loaded. The module drops this o
 comes from Semantic Logger serializing log data. Every other warning is passed on, and so is this
 one from the application's own JSON, including JSON that an exception's `#message` builds. A
 module that the application prepends to `Warning` after loading Semantic Logger, such as a test
-helper that raises on warnings, sees the warning first. The module is not installed with json 3.1
-and later, which raise on such a String instead (Semantic Logger then writes a converted copy),
-or on JRuby.
+helper that raises on warnings, sees the warning first. Wrapping `Warning.warn` afterwards in other
+ways works too, such as with `alias_method` or Minitest's `stub`: each warning is still passed on
+once. The module is not installed with json 3.1 and later, which raise on such a String instead
+(Semantic Logger then writes a converted copy), or on JRuby.
 
 ## Payload text where no locale is set
 

@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- With json 2.8.0 through 3.0.x on CRuby, wrapping `Warning.warn` after loading Semantic Logger, with
+  `alias_method`, Minitest's `stub`, or a `Warning.method(:warn)` that a new `Warning.warn` calls, no
+  longer makes every later warning raise `SystemStackError`. Since 5.3.0, Semantic Logger prepends a
+  module to `Warning` that drops json's warning about binary Strings in log data. Ruby resolves
+  `super` in a copy of that module's `#warn` back to the copy, so the module now passes a warning that
+  reaches it again to the `#warn` below `Warning`'s own.
+
 ## [6.0.0.beta1] 2026-12-12
 
 See [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6)
