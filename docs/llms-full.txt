@@ -5093,17 +5093,38 @@ points, is reported on the internal logger, and not sent again.
 
 Counters and histograms are sent with delta temporality: each request holds only what was recorded in
 its interval. Many receivers accept that, and some, such as New Relic and Datadog, prefer it.
-Prometheus expects cumulative totals, and by default drops delta metrics sent to its OTLP receiver.
-There is no option to send cumulative totals, so have Prometheus, or an OpenTelemetry Collector in
-front of it, convert the metrics:
+Prometheus expects cumulative totals, and by default drops delta metrics sent to its OTLP receiver
+(from 3.7 until 3.17, it dropped the whole request, gauges included). There is no option to send
+cumulative totals, so have Prometheus store the deltas as they are, or an OpenTelemetry Collector in
+front of it convert them:
 
-* **In Prometheus** 3.8 or later, start it with its OTLP receiver and
-  [delta conversion](https://prometheus.io/docs/prometheus/latest/feature_flags/) enabled. Earlier
-  versions, from 3.2, also need `native-histograms` among the features, to store the histograms:
+* **In Prometheus** 3.17 or later, start it with its OTLP receiver and
+  [native delta ingestion](https://prometheus.io/docs/prometheus/latest/feature_flags/) enabled,
+  together with the storage and use of start timestamps:
 
   ~~~
-  prometheus --web.enable-otlp-receiver --enable-feature=otlp-deltatocumulative
+  prometheus --web.enable-otlp-receiver \
+    --enable-feature=otlp-native-delta-ingestion,st-storage,use-start-timestamps
   ~~~
+
+  Each data point carries the start of its interval, so `rate` and `increase` then work as they do on
+  a cumulative counter. Without `st-storage` and `use-start-timestamps`, they return 0 for a counter,
+  and `histogram_quantile` of a `rate` returns NaN, without any error: use `sum_over_time` instead,
+  such as `sum_over_time(users_signup_total[5m]) / 300`, over a range that is a multiple of the
+  `interval:`.
+
+  These features are experimental, so Prometheus may still change how it stores and queries deltas.
+  Today, each sample holds the amount of its interval, not a running total, so a query of the metric
+  alone shows that amount. Nothing in the name, labels, or `unknown` metadata type of a metric says
+  that it holds deltas, and `rate` of a histogram warns that it "is not a counter". Only Prometheus
+  3.11 or later can replay what `st-storage` writes, and `use-start-timestamps` does not work with
+  extended range selectors. For a setup with no experimental features, convert the deltas in a
+  Collector instead (see below).
+
+  Earlier versions, from 3.8 (from 3.2 with `native-histograms` among the features too), can instead
+  convert the deltas to cumulative totals, with `otlp-deltatocumulative`, and keep them in memory as
+  the Collector's processor does (see below). Prometheus 3.17 deprecated that feature in favour of
+  native delta ingestion, and warns when it is enabled; it is to be removed in Prometheus 4.
 
   Keep the metrics of each logger apart, in `prometheus.yml` (Prometheus 3.6 or later). Otherwise two
   loggers that record the same name and dimensions send the same series, with different totals:
@@ -5126,10 +5147,6 @@ front of it, convert the metrics:
   ~~~ruby
   SemanticLogger.add_appender(metric: :otlp, url: "http://prometheus:9090/api/v1/otlp")
   ~~~
-
-  Prometheus can instead store deltas as they are, with `otlp-native-delta-ingestion`, which is
-  experimental and cannot be combined with `otlp-deltatocumulative`. See its page of feature flags,
-  above, for the state of both.
 * **In a Collector**, add its `delta_to_cumulative` processor (`deltatocumulative` in earlier
   versions) to the metrics pipeline that exports to Prometheus, and check that the exporter keeps the
   name of the scope as a label. With several Collectors, all the metrics of a process must reach the
@@ -5141,7 +5158,9 @@ front of it, convert the metrics:
 Histograms are stored as Prometheus native histograms, so query the metric itself, such as with
 `histogram_quantile(0.95, sum(rate(supplier_add_user_seconds[5m])))`, rather than `_bucket` series.
 
-The conversion keeps the total of each series in memory, so some increases can be missed:
+Converting the deltas to cumulative totals, in a Collector or with `otlp-deltatocumulative`, keeps
+the total of each series in memory, so some increases can be missed (native delta ingestion keeps no
+totals, so neither applies to it):
 
 * **A series with no metrics for 5 minutes** (the processor's `max_stale`) is forgotten, and starts
   again from zero. Semantic Logger sends a counter or histogram only for the intervals in which it was
