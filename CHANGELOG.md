@@ -12,7 +12,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   longer makes every later warning raise `SystemStackError`. Since 5.3.0, Semantic Logger prepends a
   module to `Warning` that drops json's warning about binary Strings in log data. Ruby resolves
   `super` in a copy of that module's `#warn` back to the copy, so the module now passes a warning that
-  reaches it again to the `#warn` below `Warning`'s own.
+  reaches it again, or that is raised while it passes one on, to the `#warn` below `Warning`'s own.
 
 ## [6.0.0.beta1] 2026-12-12
 

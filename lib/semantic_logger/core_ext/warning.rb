@@ -32,6 +32,11 @@ module SemanticLogger
     # `alias_method`, not for a captured Method). So once #warn is reached again on the same fiber
     # while it passes a warning on, it passes the warning to the #warn below `Warning`'s own (see
     # .pass_below_own), which is where `super` leads when nothing wraps it.
+    #
+    # So does a new warning raised meanwhile on the same fiber, such as by a #warn that warns while
+    # it handles one, which #warn cannot tell from a copy reached again: it skips a `Warning.warn`
+    # defined on `Warning`, and the modules prepended to it before Semantic Logger was loaded. The
+    # modules extended into `Warning` still see it.
     module Warning
       # Part of the warning, which json 2.8.0 through 3.0.x prefix with "JSON.generate: ".
       BINARY_STRING = "UTF-8 string passed as BINARY".freeze
@@ -67,9 +72,8 @@ module SemanticLogger
       # Passes the warning to the first #warn below the class that this module is prepended to,
       # and below the modules prepended to it before this one: where `super` leads when that class
       # has no #warn of its own. #warn calls it when it is reached again while it passes a warning
-      # on: through a copy of itself or a Method that calls it (see Warning), or from a warning that
-      # a #warn further on raises. A #warn of `Warning`'s own has then run already, or is the one
-      # raising.
+      # on: through a copy of itself or a Method that calls it, or for a new warning raised
+      # meanwhile, which the #warn it skips then do not see (see Warning).
       #
       # The category is passed only to a #warn that accepts it, as #warn does.
       def self.pass_below_own(warning, message, *, **)

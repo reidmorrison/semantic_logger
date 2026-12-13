@@ -8925,9 +8925,11 @@ comes from Semantic Logger serializing log data. Every other warning is passed o
 one from the application's own JSON, including JSON that an exception's `#message` builds. A
 module that the application prepends to `Warning` after loading Semantic Logger, such as a test
 helper that raises on warnings, sees the warning first. Wrapping `Warning.warn` afterwards in other
-ways works too, such as with `alias_method` or Minitest's `stub`: each warning is still passed on
-once. The module is not installed with json 3.1 and later, which raise on such a String instead
-(Semantic Logger then writes a converted copy), or on JRuby.
+ways works too, such as with `alias_method` or Minitest's `stub`. A warning raised while another one
+is being passed on, such as by a `Warning.warn` that warns while it handles one, skips any
+`Warning.warn` defined on `Warning` or prepended to it before Semantic Logger was loaded. The module
+is not installed with json 3.1 and later, which raise on such a String instead (Semantic Logger then
+writes a converted copy), or on JRuby.
 
 ## Payload text where no locale is set
 
