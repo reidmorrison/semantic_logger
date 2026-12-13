@@ -35,8 +35,9 @@ Semantic Logger, and it reports what Rails' own logs leave out in production:
   "Completed" entry, whose fields (controller, action, status, durations, query counts, and so on)
   stay searchable.
 * **Metrics without extra instrumentation.** Requests, queries, transactions, connection pools, views,
-  jobs, mailers, the cache, Active Storage, Action Cable, and Puma are measured under OpenTelemetry's names, whatever is logged, and sent once a metric appender, such
-  as OTLP, is added. See [Rails Metrics](rails-metrics.html).
+  jobs, mailers, the cache, Active Storage, Action Cable, and Puma (with its plugin) are measured
+  whatever is logged, under OpenTelemetry's names where a convention exists, and sent once a metric
+  appender, such as OTLP, is added. See [Rails Metrics](rails-metrics.html).
 * **Dashboards in development.** One generator adds a local OpenTelemetry Collector, ClickHouse, and
   Grafana, with dashboards for requests, the database, jobs, and the logs. See
   [Rails Observability](rails-observability.html).
@@ -200,9 +201,10 @@ plain text.
 > console. The [install generator](rails-upgrading.html#the-deprecated-appender-options-are-removed)
 > writes the block that reproduces the automatic appenders, for you to change. In an environment
 > whose `config.logger` wrote to standard out, as a new application's
-> `config/environments/production.rb` does, its block always writes to standard out instead, in
-> plain text unless the environment set the removed `format` option, in place of the log file and
-> the `add_server` and `add_console` lines.
+> `config/environments/production.rb` does, and where no appender that the application added already
+> writes to the screen, its block always writes to standard out instead, in plain text unless the
+> environment set the removed `format` option, in place of the log file and the `add_server` and
+> `add_console` lines.
 
 ### Step 1: a single log file
 
@@ -657,11 +659,11 @@ with `logger.add_tags`, as Rails gives them.
 | `Request origin not allowed` | `:error` | `origin` |
 | `WebSocket error occurred` | `:error` | `error` |
 | `Couldn't handle non-string message` | `:error` | `message_class` |
-| `Ignoring message processed after the WebSocket was closed` | `:error` | `command` (or `command_text`, `command_length`), `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
+| `Ignoring message processed after the WebSocket was closed` | `:error` | `command_name` (or `command_name_text`, `command_name_length`), `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
 | `Registered connection` | `:info` | `connection_identifier` |
 | `Removing connection` | `:info` | `connection_identifier` |
-| `Received unrecognized command` | `:error` | `command` (or `command_text`, `command_length`), `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
-| `Could not execute command` | `:error` | `command` (or `command_text`, `command_length`), `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`), and the exception |
+| `Received unrecognized command` | `:error` | `command_name` (or `command_name_text`, `command_name_length`), `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
+| `Could not execute command` | `:error` | `command_name` (or `command_name_text`, `command_name_length`), `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`), and the exception |
 | `Subscription class not found` | `:error` | `channel_class` (or `channel_class_text`, `channel_class_length`) |
 | `Unsubscribing from channel` | `:info` | `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
 | `Unable to process action` | `:error` | `channel_class`, `action` (or `action_text`, `action_length`), `data` (or `data_text`, `data_length`) |
@@ -672,7 +674,7 @@ with `logger.add_tags`, as Rails gives them.
 | `ChatChannel transmitted the subscription rejection` | `:debug` | `channel_class`, `subscription_identifier` (or `subscription_identifier_text`, `subscription_identifier_length`) |
 | `ChatChannel is streaming` | `:info` | `channel_class`, `broadcasting` |
 | `ChatChannel stopped streaming` | `:info` | `channel_class`, `broadcasting` |
-| `Broadcast` | `:debug` | `broadcasting`, `message` (or `message_text`, `message_length`) |
+| `Broadcast` | `:debug` | `broadcasting`, `data` (or `data_text`, `data_length`) |
 | `Error performing work` | `:error` | `receiver`, `method`, and the exception |
 | `Could not process internal message` | `:error` | `connection_identifier`, and the exception |
 
@@ -684,23 +686,25 @@ itself is in the `Could not execute command` entry that follows it, or on Rails 
 line about the message (or is handled by the channel's `rescue_from`, after which the action is
 logged as performed).
 
-`data` (the arguments of an action, without its name, or a message that a channel transmits) and
-`message` (a message broadcast) are logged at `:debug`, where Rails logs them as text cut short at 300
-characters. Each field always holds values of one type, whatever the data, so that a store that
-maps its fields as it first sees them (such as Elasticsearch) accepts every entry: only a Hash is
-logged under `data` or `message`, only a String under `data_text` or `message_text`, and only an
-Integer under `data_length` or `message_length`, the whole length, in characters, of the text that
-`data_text` or `message_text` was cut from. The data is first filtered by `config.filter_parameters`,
-as Rails filters the arguments of an action, each Hash in it however deep in Arrays, then:
+`data` (the arguments of an action, without its name, a message that a channel transmits, or a
+message broadcast) is logged at `:debug`, where Rails logs it as text cut short at 300 characters.
+Each field holds one type, whatever the data, so that a store that maps its fields as it first sees
+them (such as Elasticsearch) does not reject an entry because one of them changed type: only a Hash
+is logged under `data` (its values keep the types that they were given), only a String under
+`data_text`, and only an Integer under `data_length`, the whole length, in characters, of the text
+that `data_text` was cut from. A message broadcast is logged under `data` too, not `message`, which
+the CSRF entries of Action Controller log as a String. The data is first filtered by
+`config.filter_parameters`, as Rails filters the arguments of an action, each Hash in it however
+deep in Arrays, then:
 
 - a small Hash, holding only Hashes, Arrays, Strings, Symbols, numbers, `true`, `false` and `nil`,
-  with an `inspect` of at most 300 characters, is logged as it is, under `data` or `message`;
+  with an `inspect` of at most 300 characters, is logged as it is, under `data`;
 - any other data, an Array (however small), a number, a Symbol, `true` or `false` alone, or a Hash
   that is large or holds another object (such as an Active Record model), is logged as text: its
-  `inspect`, after filtering, cut at 300 characters with `...`, as Rails logs it, under `data_text` or
-  `message_text`, with the whole length of its `inspect` under `data_length` or `message_length`;
+  `inspect`, after filtering, cut at 300 characters with `...`, as Rails logs it, under `data_text`,
+  with the whole length of its `inspect` under `data_length`;
 - a String alone, such as the HTML of a Turbo Stream, is text already, and cannot be filtered, so
-  it is logged cut at 300 characters with `...`, under `data_text` or `message_text`, with its length.
+  it is logged cut at 300 characters with `...`, under `data_text`, with its length.
 
 `subscription_identifier` is the subscription's identifier, the channel and its parameters, decoded
 from its JSON as a Hash, filtered, and bounded in the same way: only a small Hash is logged under
@@ -710,11 +714,13 @@ Hash cannot be filtered, so it is logged only as `subscription_identifier_text` 
 a length, which would tell how long a secret is. It is not named `identifier`, which Action View's
 entries log as a String, the template's path.
 
-A command or a message that a client sent is never logged in an error entry, as it may hold a
-secret: only its command and the subscription that it names. The command is logged under `command`
-only while it is a String of at most 300 characters; otherwise, such as a long String or a Hash, it
-(or its filtered `inspect`, when it is not a String) is logged cut at 300 characters with `...` as
-`command_text`, with the whole length as `command_length`.
+A command that a client sent is never logged whole in an error entry, as its data may hold a
+secret: only the command's name, such as `subscribe` or `message`, and the subscription that it
+names. The name is logged under `command_name` only while it is a String of at most 300 characters;
+otherwise, such as a long String or a Hash, it (or its filtered `inspect`, when it is not a String)
+is logged cut at 300 characters with `...` as `command_name_text`, with the whole length as
+`command_name_length`. The entries of [MongoDB commands](#mongodb-commands) name a command's name
+the same way, and log the whole command as a Hash under `command`.
 
 The entries at `:debug` are logged from the events that Action Cable instruments, so below `:debug`,
 as in production, the events are not built at all, unless a metric appender records them (see
@@ -724,8 +730,8 @@ worker thread or in the event loop that confirms a subscription once its streams
 
 On Rails 8.2, which moved the WebSocket to `ActionCable::Server::Socket` and changed how it handles
 commands and streams, the `Started`, `Finished`, upgrade, WebSocket error, `Removing connection`,
-channel and broadcast entries are structured, while a message that the socket could not handle, a
-refused origin, `Registered connection`, what the subscriptions log, and the streams that
+channel and broadcast entries are structured, while a message that arrives after the WebSocket
+closes, a refused origin, `Registered connection`, what the subscriptions log, and the streams that
 `stream_from` starts and `stop_stream_from` stops are still Rails' text (the streams that a channel
 stops when it unsubscribes are structured).
 
@@ -745,7 +751,7 @@ as one entry at `:debug` through the driver's logger, `Mongo::Logger.logger`, on
 place of the driver's `MONGODB | ... | STARTED` and `SUCCEEDED` or `FAILED` text lines:
 
 ~~~text
-D [12345:puma 1] (12.5ms) Mongo -- find -- { database: "blog", collection: "articles", command_name: "find", command: { "find" => "articles", "filter" => { "title" => "Hello" }, "limit" => 1 }, server: "db.example.com:27017", request_id: 7, operation_id: 11, connection_generation: 1, connection_id: 3, server_connection_id: 42 }
+D [12345:puma 1] (12.5ms) Mongo -- find -- { database: "blog", collection: "articles", command_name: "find", command: { "find" => "articles", "filter" => { "title" => "Hello" }, "limit" => 1 }, server: "db.example.com:27017", command_request_id: 7, operation_id: 11, connection_generation: 1, connection_id: 3, server_connection_id: 42 }
 ~~~
 
 The entries are named `Mongo`, or `Mongoid` with Mongoid 8 or 9, which gives the driver
@@ -754,7 +760,9 @@ The entries are named `Mongo`, or `Mongoid` with Mongoid 8 or 9, which gives the
 The message is the command's name, or `find failed` when the command failed, with the failure's
 message in the payload as `failure`. `collection` is in the payload only for a command about a
 collection, such as `find`, `insert`, `aggregate` or `getMore`, not for one about the database or a
-user, such as `listCollections` or `dropUser`.
+user, such as `listCollections` or `dropUser`. `command_request_id` is the driver's id of the
+command's message, which its text names `req`: not `request_id`, which the entries of a request have
+as a named tag.
 
 The command keeps its shape, its filter, sort, pipeline, projection and options, without the `$db`,
 `lsid`, `$clusterTime`, `txnNumber` and `signature` that the driver adds to commands, and with each BSON
@@ -1059,7 +1067,8 @@ Keys are matched by name, both as written and in snake_case, so `:_key` also mat
 header, as `x_api_key`. A filter matches any key that contains it, so the default list of a new Rails
 application (`:passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :cvv,
 :cvc`) also redacts keys that are not secret, such as `max_tokens`, `token_count`, `cache_key`, and
-`api_key_id`, the `concurrency_key` of Solid Queue's entries, and every `email`.
+`api_key_id`, the `concurrency_key` of Solid Queue's entries, the `unpermitted_keys` of
+`Unpermitted parameters`, and every `email`.
 
 That list does not match the `Authorization` or `Cookie` header. Add them:
 
@@ -1321,7 +1330,7 @@ plugin to `Delayed::Worker.plugins`, and replaces the text that the worker logs,
 | `Failed permanently` | `:error` | `FAILED permanently because of <n> consecutive failures`, `FAILED permanently with <class>: <message>` | `attempts` |
 | `Error when running failure callback` | `:error` | `Error when running failure callback: <message>`, then the backtrace | `worker`, and the exception |
 | `Error while reserving job` | the worker's `default_log_level` | `Error while reserving job: <message>` | `worker`, and the exception |
-| `Jobs processed` | the worker's `default_log_level` | `<n> jobs processed at <rate> j/s, <m> failed` | `worker`, `processed`, `failed` |
+| `Jobs processed` | the worker's `default_log_level` | `<n> jobs processed at <rate> j/s, <m> failed` | `worker`, `processed_jobs`, `failed_jobs` |
 
 `Completed #perform` has the time the job ran as its `duration`, which includes rescheduling or
 failing the job when it failed, and as its `gc_time` the milliseconds that the process spent in
@@ -1335,7 +1344,8 @@ job id filters find them. `job_class` is the job's class, or for a method run wi
 and method, such as `User#send_welcome` or `UserMailer.welcome`. For a job that Active Job runs on
 Delayed Job, `job_class` and `job_id` are those of the Active Job job, which Active Job's own entries
 inside it have too, and the named tag `provider_job_id` is the Delayed Job id, so either id finds
-every entry of the job.
+every entry of the job. A Delayed Job id is tagged as a String, as Active Job's and Sidekiq's ids
+are, so that `job_id` and `provider_job_id` hold one type in every entry.
 
 The worker's other messages, such as `Starting job worker`, keep their text, without the timestamp
 and the worker's name that Delayed Job writes into it: the name is in the payload, as `worker`. They

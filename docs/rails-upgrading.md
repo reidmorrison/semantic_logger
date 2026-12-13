@@ -90,7 +90,8 @@ You can also run the generator after you upgrade. In v6:
   `bin/rails generate rails_semantic_logger:observability`. Since declarations from every file add
   up, it writes no environment blocks at all when `config/application.rb` declares appenders.
 * Where the environment's `config.logger` wrote to standard output, as Rails 7.1 and later write in
-  production, the block logs to standard output in place of the log file: it makes
+  production, and no appender that the application added already writes to the screen, the block
+  logs to standard output in place of the log file: it makes
   `appenders.add(io: $stdout, formatter: :default)` active, with any `format` and `filter` that you
   set, and comments out the lines of the log file and the screen. Production then logs to standard
   output, for a platform such as Kamal or Docker to read, rather than to `log/production.log`, where
@@ -117,11 +118,11 @@ You can also run the generator after you upgrade. In v6:
   override it: move the option into an appenders block by hand, then run the generator again.
 * An environment that loads another one, such as a `staging.rb` that starts with
   `require_relative "production"`, gets no block of its own, as it gets the other one's. An
-  environment loads another when its file names the other's file with `require`, `require_relative`
-  or `load`, by any path, or evaluates it with `eval` or `instance_eval`; 5.4 recognized only
-  `require` and `require_relative` given the file's name without a directory. A file of
-  `config/environments` that has no `.configure do` block and loads no environment, such as a module
-  that the environments share, is left alone.
+  environment loads another when its file names the other's file, beside it or in a directory named
+  `environments`, with `require`, `require_relative` or `load`, or evaluates it with `eval` or
+  `instance_eval`; 5.4 recognized only `require` and `require_relative` given the file's name
+  without a directory. A file of `config/environments` that has no `.configure do` block and loads
+  no environment, such as a module that the environments share, is left alone.
 * It reports each setting that it leaves in place as
   `warn <file>: left in place, <what to do>: <setting>`. Do what each says: a removed option that
   stays raises `NoMethodError` at boot.
@@ -245,6 +246,17 @@ that includes `SemanticLogger::Metric::Snapshots` does.
   `cache_hit` (was `cache`), and a strict loading violation names the association as `name` (was
   `association`). A template's `Rendering` entry and a collection's `Rendered` entry, which had no
   layout, now log the `layout` too.
+* Active Job's `provider_job_id`, the id that the queue adapter gives a job, is a String whatever the
+  adapter, as Sidekiq gives it. It was an Integer under Solid Queue and Delayed Job, so a store that
+  maps its fields as it first sees them (such as Elasticsearch) could reject the entries of another
+  adapter.
+* Solid Queue's entries log each field with the type that the other entries give it, as a store
+  that maps its fields as it first sees them (such as Elasticsearch) rejects the entries whose field
+  has another. Solid Queue's own `job_id` is a String, as Active Job's is, and `Discard job` and
+  `Discard jobs` log the status of the jobs as `job_status` (was `status`). The entries about a
+  terminated fork, such as `Replaced terminated Worker`, log its exit status as `exit_status` (was
+  `status`), an Integer, and leave it out when the process has none, where `status` held the text
+  `no exit status set`; they leave out `stopsig` and `termsig` too when it has none.
 * The `Rendering` entries are logged at the level of the `Rendered` ones, so that
   `config.rails_semantic_logger.rendered = true` logs both at `:info`. They were always logged at
   `:debug`.
@@ -263,11 +275,11 @@ that includes `SemanticLogger::Metric::Snapshots` does.
   process's, so under Puma or a job worker it included what the other threads allocated, which is why
   Rails took it out of its own log in 7.2 ([rails/rails#51770](https://github.com/rails/rails/pull/51770)).
   Read `gc_time` instead, the milliseconds spent in garbage collection, which `Completed` and Action
-  View's `Rendered` and `Rendered layout` entries keep (an Active Record query has none). Active
-  Job's `Performed`, `Error performing` and step entries, Action Cable's `Performed` and
-  `Failed to perform`, Action Mailer's `processed outbound mail`, Sidekiq's `Completed #perform`,
-  `Interrupted #perform` and `Skipped #perform`, and Delayed Job's `Completed #perform` now log it
-  too.
+  View's `Rendered` and `Rendered layout` entries keep (an Active Record query has none). Action
+  Cable's `Performed` and `Failed to perform`, Action Mailer's `processed outbound mail`, Sidekiq's
+  `Completed #perform`, `Interrupted #perform` and `Skipped #perform`, Delayed Job's
+  `Completed #perform`, and Active Job's `Performed` and `Error performing` now log it too, as does
+  the entry of an Active Job Continuation step that completed, was interrupted or raised.
 
 ### `add_server` and `add_console` give only a stream or a file the color formatter
 
@@ -384,9 +396,10 @@ Update a log search or alert that matches these entries or their levels.
   poller, in a lifecycle event, or from a `sidekiq_retries_exhausted` block, are logged at `:error`,
   with the exception, rather than at `:info` without it, and so is a job's failure while the
   `Start #perform` and `Completed #perform` entries are turned off, as no other entry then logs it.
-  One that Sidekiq reports with no context, which was not logged, is logged as
-  `Sidekiq raised exception`. The error handler's entries are named after the job's class, or the
-  class that Active Job wraps, even when the job sets a `display_class`.
+  One that Sidekiq reports without a context message is logged as `Sidekiq raised exception`: 5.4
+  skipped it when Sidekiq gave no context at all, and otherwise logged it at `:info` with no
+  message. The error handler's entries are named after the job's class, or the class that Active
+  Job wraps, even when the job sets a `display_class`.
 * Sidekiq's `Job raised exception` entry has the job's named tags, such as its `jid`, and no longer
   repeats its message in a `context` payload field. It, and every other entry of the error handler,
   no longer logs the job's arguments, which held an Active Job job's arguments even when it sets
