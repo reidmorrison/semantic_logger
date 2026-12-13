@@ -125,6 +125,9 @@ With no configuration at all, Rails Semantic Logger:
 * Logs to **standard error** when you run `rails console`, so log lines do not get mixed up with
   the return values of the commands you type.
 * Replaces the multi-line Rails request log with a single structured "Completed" line.
+* Gives each payload field and named tag that it logs one type in every entry, such as a String for
+  every job id, so that a store that maps its fields as it first sees them, such as Elasticsearch,
+  accepts every entry. Give the fields that your application logs one type each too.
 * Redacts the keys in `config.filter_parameters`, such as `password` and `token`, from every log
   entry, not only from the request parameters. See [Redacting sensitive data](#redacting-sensitive-data).
 * In development, records the file, line number, and method of the code behind each entry, such as
