@@ -5108,8 +5108,10 @@ front of it convert them:
   ~~~
 
   Each data point carries the start of its interval, so `rate` and `increase` then work as they do on
-  a cumulative counter. Without `st-storage` and `use-start-timestamps`, they return 0 for a counter,
-  and `histogram_quantile` of a `rate` returns NaN, without any error: use `sum_over_time` instead,
+  a cumulative counter. Without `st-storage` and `use-start-timestamps`, `rate`, `increase`, and
+  `histogram_quantile` of a `rate` are wrong, without any error: they read each delta that is lower
+  than the one before as a counter that started again. So they return 0, or NaN, when every interval
+  holds the same amount, and a wrong, usually lower, value otherwise. Use `sum_over_time` instead,
   such as `sum_over_time(users_signup_total[5m]) / 300`, over a range that is a multiple of the
   `interval:`.
 
@@ -5124,10 +5126,13 @@ front of it convert them:
   Earlier versions, from 3.8 (from 3.2 with `native-histograms` among the features too), can instead
   convert the deltas to cumulative totals, with `otlp-deltatocumulative`, and keep them in memory as
   the Collector's processor does (see below). Prometheus 3.17 deprecated that feature in favour of
-  native delta ingestion, and warns when it is enabled; it is to be removed in Prometheus 4.
+  native delta ingestion, and warns when it is enabled; it is to be removed in Prometheus 4. The two
+  cannot be enabled together, so remove `otlp-deltatocumulative` when moving to native delta
+  ingestion.
 
   Keep the metrics of each logger apart, in `prometheus.yml` (Prometheus 3.6 or later). Otherwise two
-  loggers that record the same name and dimensions send the same series, with different totals:
+  loggers that record the same name and dimensions send the same series, and Prometheus keeps only one
+  of their samples (with native delta ingestion) or mixes their totals (when converting):
 
   ~~~yaml
   otlp:
