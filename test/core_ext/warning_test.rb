@@ -1,4 +1,5 @@
 require_relative "../test_helper"
+require "open3"
 
 module CoreExt
   class WarningTest < Minitest::Test
@@ -37,6 +38,28 @@ module CoreExt
       end
 
       prepend SemanticLogger::CoreExt::Warning
+    end
+
+    # The #warn of a stand-in shaped like `Warning`, which has its #warn from itself, extended into
+    # its singleton class, below that class. Wrapping the stand-in's #warn changes nothing outside
+    # the test, unlike wrapping `Warning.warn`.
+    module RecordsWarnings
+      def warnings = @warnings ||= []
+
+      def warn(message, category: nil)
+        warnings << [message, category]
+        nil
+      end
+    end
+
+    # The same, taking only the message.
+    module RecordsMessages
+      def warnings = @warnings ||= []
+
+      def warn(message)
+        warnings << message
+        nil
+      end
     end
 
     describe SemanticLogger::CoreExt::Warning do
@@ -83,6 +106,84 @@ module CoreExt
           assert_equal ["lib/order.rb:12: warning: method redefined",
                         "lib/order.rb:13: warning: assigned but unused variable"],
                        warning.warnings
+        end
+      end
+
+      # Each of these wraps #warn without prepending, as an application can wrap `Warning.warn`
+      # after loading Semantic Logger, so that #warn is reached again while it passes a warning on.
+      describe "#warn wrapped afterwards" do
+        let(:recorder) { RecordsWarnings }
+        let(:warning) { Object.new.extend(recorder).tap { |warning| warning.singleton_class.prepend(extension) } }
+        let(:text) { "lib/order.rb:12: warning: method redefined" }
+
+        # Wraps #warn with an alias chain that adds "[app] " to each warning.
+        def alias_chain(warning)
+          warning.singleton_class.class_eval do
+            alias_method :warn_before_app, :warn
+            define_method(:warn) { |message, *args, **kwargs| warn_before_app("[app] #{message}", *args, **kwargs) }
+          end
+        end
+
+        it "passes a warning on once after Minitest's stub of #warn is restored" do
+          warning.stub(:warn, nil) { warning.warn("while stubbed") }
+          warning.warn(text)
+
+          assert_equal [[text, nil]], warning.warnings
+        end
+
+        it "passes a warning on once through an alias chain, with its category" do
+          alias_chain(warning)
+          warning.warn(text, category: :deprecated)
+
+          assert_equal [["[app] #{text}", :deprecated]], warning.warnings
+        end
+
+        it "passes a warning on once through a Method captured and then called by a #warn of its own" do
+          original = warning.method(:warn)
+          warning.define_singleton_method(:warn) { |message, **kwargs| original.call("[app] #{message}", **kwargs) }
+          warning.warn(text)
+
+          assert_equal [["[app] #{text}", nil]], warning.warnings
+        end
+
+        it "passes a warning on once through an alias chain added after Minitest's stub is restored" do
+          warning.stub(:warn, nil) { warning.warn("while stubbed") }
+          alias_chain(warning)
+          warning.warn(text)
+
+          assert_equal [["[app] #{text}", nil]], warning.warnings
+        end
+
+        it "drops json's warning about a binary String from serializing log data" do
+          alias_chain(warning)
+          SemanticLogger::Utils.stub(:serializing_log_data?, true) { warning.warn(BINARY_WARNING) }
+
+          assert_empty warning.warnings
+        end
+
+        it "passes a warning that a #warn of its own raises to the #warn below it" do
+          warning.define_singleton_method(:warn) { |message, **| warn("noted: #{message}") }
+          warning.warn(text)
+
+          assert_equal [["noted: #{text}", nil]], warning.warnings
+        end
+
+        describe "with a #warn below that takes only the message" do
+          let(:recorder) { RecordsMessages }
+
+          it "passes a warning on without its category" do
+            alias_chain(warning)
+            warning.warn(text, category: :deprecated)
+
+            assert_equal ["[app] #{text}"], warning.warnings
+          end
+        end
+
+        it "is no longer passing a warning on once it has passed one on" do
+          alias_chain(warning)
+          warning.warn(text)
+
+          assert_nil Thread.current[extension::PASSING]
         end
       end
 
@@ -187,6 +288,20 @@ module CoreExt
           _, err = capture_io { SemanticLogger::Utils.exception_message(error) }
 
           assert_includes err, "UTF-8 string passed as BINARY"
+        end
+
+        # In another Ruby, since the stub leaves a copy of #warn on Warning for the whole process.
+        it "passes on a warning after Minitest's stub of Warning.warn is restored" do
+          script = <<~RUBY
+            require "minitest/mock"
+            require "semantic_logger"
+            Warning.stub(:warn, nil) { warn "while stubbed" }
+            warn "after the stub"
+          RUBY
+          output, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script)
+
+          assert_predicate status, :success?, output
+          assert_equal "after the stub\n", output
         end
       end
     end
