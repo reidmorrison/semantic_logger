@@ -462,6 +462,33 @@ class MeasureTest < Minitest::Test
         assert log = appender.events.last
         assert_equal "hello world", log.message
       end
+
+      it "silences the block below the level of the call" do
+        SemanticLogger.silence(:info) do
+          appender.measure_debug("hello world", silence: :error) { appender.warn "don't log me" }
+          appender.measure(:debug, "hello world", silence: :error) { appender.warn "don't log me" }
+          appender.measure_debug(message: "hello world", silence: :error) { appender.warn "don't log me" }
+        end
+
+        assert_empty appender.events
+      end
+    end
+
+    describe "below the level" do
+      let(:appender) { SemanticLogger::Test::CaptureLogEvents.new(level: :info) }
+      let(:options) { {message: "hello world", payload: {session_id: "HSSKLEU@JDK767"}} }
+
+      it "calls the block with the single Hash of options, as at the level" do
+        assert_equal options, appender.measure_debug(options) { |given| given }
+        assert_equal options, appender.measure(:debug, options) { |given| given }
+        assert_equal options, appender.measure_info(options) { |given| given }
+        assert_equal [:info], appender.events.map(&:level)
+      end
+
+      it "calls the block with its options" do
+        assert_equal({payload: {id: 1}}, appender.measure_debug("hello world", payload: {id: 1}) { |given| given })
+        assert_equal({}, appender.measure_debug("hello world") { |given| given })
+      end
     end
 
     describe "untrusted options" do
