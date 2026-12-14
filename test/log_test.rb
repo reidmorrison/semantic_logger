@@ -87,7 +87,7 @@ module SemanticLogger
         it "returns the index of the on_exception_level of a Hash with an exception" do
           assert_equal 4, SemanticLogger::Log.exception_level_index({exception: exception, on_exception_level: :error})
           assert_equal 4, SemanticLogger::Log.exception_level_index({exception: exception, on_exception_level: "Error"})
-          assert_equal 5, SemanticLogger::Log.exception_level_index({exception: "x", on_exception_level: ::Logger::FATAL})
+          assert_equal 5, SemanticLogger::Log.exception_level_index({exception: exception, on_exception_level: ::Logger::FATAL})
         end
 
         it "returns nil without an exception, or a valid on_exception_level" do
@@ -95,6 +95,7 @@ module SemanticLogger
             {on_exception_level: :error},
             {exception: nil, on_exception_level: :error},
             {exception: false, on_exception_level: :error},
+            {exception: "x", on_exception_level: :error},
             {exception: exception},
             {exception: exception, on_exception_level: nil},
             {exception: exception, on_exception_level: "bogus"},
@@ -114,10 +115,10 @@ module SemanticLogger
           assert_nil SemanticLogger::Log.exception_level_index(subclass[on_exception_level: :error])
         end
 
-        it "returns the level index that #assign gives the entry of a log call with the Hash" do
+        it "returns the level index that #assign gives the entry of a log call with the Hash and an Exception" do
           [
             {exception: exception, on_exception_level: :warn},
-            {exception: "x", on_exception_level: "fatal"},
+            {exception: exception, on_exception_level: "fatal"},
             {exception: exception, on_exception_level: :bogus, message: "Failed"},
             {exception: false, on_exception_level: :error}
           ].each do |hash|

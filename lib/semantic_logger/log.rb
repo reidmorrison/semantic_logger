@@ -263,17 +263,20 @@ module SemanticLogger
       def metric?(hash) = hash.instance_of?(Hash) ? hash.key?(:metric) : HASH_KEY.bind_call(hash, :metric)
 
       # Returns [Integer|nil] the index of the level that #assign raises the entry of a log call with
-      # this Hash to: that of its :on_exception_level, when the Hash also has an :exception, both read
-      # as #extract_arguments reads them. Otherwise nil.
+      # this Hash to: that of its :on_exception_level, when the Hash also has an Exception as its
+      # :exception, both read as #extract_arguments reads them. Otherwise nil.
       #
       # For a log call below the log level, which builds no entry unless this level passes (see
-      # Base#log_below_level). Never raises, so it can read untrusted data. As in .metric?, a plain
-      # Hash is asked directly for its key, which is faster than through HASH_KEY.
+      # Base#log_below_level). Never raises, so it can read untrusted data. #assign also raises the
+      # level for an :exception that is not an Exception, which it logs as an ArgumentError, but such
+      # a value does not make a call below the level log: untrusted data, such as a parsed request
+      # body, can hold one, but never an Exception. As in .metric?, a plain Hash is asked directly for
+      # its key, which is faster than through HASH_KEY.
       def exception_level_index(hash)
         plain = hash.instance_of?(Hash)
         return unless plain ? hash.key?(:on_exception_level) : HASH_KEY.bind_call(hash, :on_exception_level)
-        # #assign raises the level for any exception but nil and false.
-        return unless (plain ? hash.key?(:exception) : HASH_KEY.bind_call(hash, :exception)) && hash[:exception]
+        return unless plain ? hash.key?(:exception) : HASH_KEY.bind_call(hash, :exception)
+        return unless hash[:exception].is_a?(Exception)
 
         level = hash[:on_exception_level]
         Levels.index(level) if argument?(:on_exception_level, level)

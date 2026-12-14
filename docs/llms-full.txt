@@ -580,7 +580,8 @@ A measure call takes these keyword options after the message:
   ```
 - `:on_exception_level` [Symbol]: if an exception is raised, raise the log level to this level. The
   failure is then logged when this level is enabled, even when the level of the call is not, such as
-  inside [silence](#silence-noisy-code) or below the logger's level.
+  inside [silence](#silence-noisy-code) or below the logger's level. Below the level of the call, it
+  is read before the block runs, so a value that the block sets is ignored there.
 - `:silence` [Symbol]: the level to silence other log messages to within the block (current fiber
   only).
 - `:call_site` [Thread::Backtrace::Location|SemanticLogger::CallSite|false]: where the entry was
@@ -4839,9 +4840,10 @@ Once a metric appender is present, the metric is recorded:
   `min_duration:` is met, or a filter rejects the entry. The log entry itself still follows the log
   level and filters, and is written as before.
 
-Below the log level, a `measure_*` call times its block only when its options have a `metric:`
-before the call, so a `metric:` that the block adds to the options (or a logging block returns) is
-recorded only when the level passes:
+Below the log level, a `measure_*` call times its block only when its options have a `metric:`, or
+an `on_exception_level:` that is enabled, before the call. So a `metric:` that the block adds to the
+options (or a logging block returns) is recorded only when the level passes, or when such an
+`on_exception_level:` had the block timed:
 
 ~~~ruby
 # Timed and recorded at every level:
@@ -9553,6 +9555,8 @@ valid level. Any other value stays in the payload as data, and a `nil` value is 
 untrusted hash passed to a level method such as `info` can never make the logging call raise.
 `message`, `exception`, and `metric` take any value, so untrusted data can still set them: an
 `exception` passed with the call that is not an Exception is logged as an `ArgumentError` naming it.
+Below the log level, a call logs nothing unless it has an `exception` that is an Exception, which
+parsed data cannot hold, with an `on_exception_level` that is enabled.
 A valid `backtrace` also sets where the entry is recorded as logged: its file name, line number, and,
 with [`call_site_level`](config.html#recording-where-each-entry-was-logged), its method. A
 `call_site` key can only leave out the recorded call site, and with it the file name and line number,
@@ -10997,16 +11001,18 @@ held.
 
 #### A failure is logged at its `on_exception_level` below the level of its call
 
-A `measure_*` call whose block raises, or a log call with an `exception:`, is now logged when its
-`on_exception_level:` passes the log level, even when the level of the call does not: inside `silence`,
-or below the logger's own level. In v5 such a call logged nothing, so with an `:info` level the
-failure of this call was lost:
+A `measure_*` call whose block raises, or a log call with an Exception as its `exception:`, is now
+logged when its `on_exception_level:` passes the log level, even when the level of the call does not:
+inside `silence`, or below the logger's own level. In v5 such a call logged nothing, so with an
+`:info` level the failure of this call was lost:
 
 ~~~ruby
 logger.measure_debug("Queried prices", on_exception_level: :error) { prices.load }
 ~~~
 
-Expect these failures in your logs now. A call that succeeds still logs nothing below the level.
+Expect these failures in your logs now. A call that succeeds still logs nothing below the level. A
+`measure_*` call given an `exception:` with such an `on_exception_level:` now also raises it, as at
+the level of the call, where in v5 it returned.
 
 #### Rails Semantic Logger
 

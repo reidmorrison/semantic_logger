@@ -121,7 +121,8 @@ module SemanticLogger
         # Below the level, the metric is recorded only when the options have a metric: value before
         # the call; one that the block adds to them is not, so that a call without one never times
         # its block. Unless its on_exception_level passes the level, which times the block anyway
-        # (see #measure_below_level).
+        # (see #measure_below_level). That on_exception_level is also read before the call, since it
+        # decides whether the block is timed; one that the block sets is not.
         def measure_#{level}(message, params = (no_params = true; {}), &block)
           if level_index <= #{index}
             measure_internal(:#{level}, #{index}, message, params, &block)
@@ -167,9 +168,10 @@ module SemanticLogger
     # histogram of its `duration:` in seconds when it has one, as a measure call does, otherwise as a
     # counter of its `metric_amount:`, 1 by default, with its `dimensions:`. Its log entry still follows
     # the log level. Below the level, a measure call times its block only when its options have a
-    # `metric:` before the call, so a metric that the block adds to them is recorded only when the level
-    # passes; likewise a logging block is not called, so the metric of a Hash it returns is recorded
-    # only when the level passes.
+    # `metric:`, or an `on_exception_level:` that passes the level, before the call, so a metric that
+    # the block adds to them is recorded only then or when the level passes; likewise a logging block
+    # is not called, unless an exception raises its entry to a level that passes, so the metric of a
+    # Hash it returns is recorded only then or when the level passes.
 
     # Adds `amount` to the counter `name`.
     #
@@ -646,7 +648,7 @@ module SemanticLogger
     # Compatibility#add: only the Hash that #log_internal would extract the arguments from can make it
     # do more than return. A call without one costs a few type checks.
     #
-    # When the Hash has an exception and an on_exception_level that passes the level, #assign would
+    # When the Hash has an Exception and an on_exception_level that passes the level, #assign would
     # raise the entry to it (see Log.exception_level_index), so #log_internal logs the entry, as at
     # the level, logging block included. Otherwise, while metrics are collected, it records the metric
     # of a Hash that has a :metric key (see Log.metric?), read as #log_internal would (see

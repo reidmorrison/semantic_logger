@@ -493,9 +493,10 @@ Once a metric appender is present, the metric is recorded:
   `min_duration:` is met, or a filter rejects the entry. The log entry itself still follows the log
   level and filters, and is written as before.
 
-Below the log level, a `measure_*` call times its block only when its options have a `metric:`
-before the call, so a `metric:` that the block adds to the options (or a logging block returns) is
-recorded only when the level passes:
+Below the log level, a `measure_*` call times its block only when its options have a `metric:`, or
+an `on_exception_level:` that is enabled, before the call. So a `metric:` that the block adds to the
+options (or a logging block returns) is recorded only when the level passes, or when such an
+`on_exception_level:` had the block timed:
 
 ~~~ruby
 # Timed and recorded at every level:
