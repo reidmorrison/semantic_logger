@@ -723,9 +723,14 @@ module SemanticLogger
       end
     end
 
-    # Calls the block of a measure call below the log level as #measure_internal calls it at the level:
-    # with its options, those of the single Hash form included, within the level that their :silence
-    # option gives, if any (see #measure_silence_level). Returns the result of the block.
+    # Calls the block of a measure call with its options, those of the single Hash form included,
+    # within the level that their :silence option gives, if any (see #measure_silence_level). Returns
+    # the result of the block.
+    #
+    # Every measure call whose options can give a silence level calls its block through here, at the
+    # level (see #measure_internal) and below it (see #measure_below_level), so that the block runs
+    # alike whatever the level. Below the level, a call whose options cannot, since they are not a
+    # Hash or have no :silence key, calls its block with them directly, as here.
     def call_measure_block(options)
       silence_level = measure_silence_level(options)
       silence_level ? silence(silence_level) { yield(options) } : yield(options)
@@ -938,7 +943,7 @@ module SemanticLogger
     # #measure_below_level). Then only a failure is logged: when the block raises, or an exception is
     # given. Otherwise no entry is built, and only the metric is recorded, as #measure_below_level
     # records it.
-    def measure_internal(level, index, message, params, below_level: false)
+    def measure_internal(level, index, message, params, below_level: false, &block)
       exception = nil
       raised    = nil
       # Single parameter is a hash
@@ -948,25 +953,19 @@ module SemanticLogger
       end
       start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       begin
-        if block_given?
-          if (silence_level = measure_silence_level(params))
-            silence(silence_level) { yield(params) }
-          else
-            yield(params)
-          end
-        end
+        call_measure_block(params, &block) if block
       rescue Exception => e
         exception = e
         raised    = e
       ensure
-        # Must use ensure block otherwise a `return` in the yield above will skip the log entry.
+        # Must use ensure block otherwise a `return` in the block above will skip the log entry.
         # Never `return` from it either, which would discard the block's result, or the `throw` or
         # `break` that ends the block.
         #
         # Only an Exception, since it is re-raised below
         exception ||= params[:exception] if params[:exception].is_a?(Exception)
         duration    =
-          if block_given?
+          if block
             1_000.0 * (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start)
           else
             measure_option(params, :duration) ||
