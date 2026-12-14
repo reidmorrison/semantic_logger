@@ -225,38 +225,61 @@ module SemanticLogger
       self
     end
 
-    # Returns [true|false] whether the value can be used as the log argument named by the key.
-    #
-    # Never raises, so it can check values from untrusted data before they are passed to #assign.
-    # A nil value is never an argument, since it means the argument was not supplied. Arguments
-    # without a validator in ARGUMENT_VALIDATORS (such as :message, :metric, or :exception, which
-    # #assign logs as an ArgumentError when it is not an Exception) accept any other value.
-    def self.argument?(key, value)
-      return false if value.nil? || !NON_PAYLOAD_KEYS.include?(key)
+    # Checks the values of a log call against the log arguments, and reads what the Hash of a log call
+    # supplies without building an entry, as #extract_arguments would read it. Log extends it, so
+    # that its methods are called on Log, such as Log.argument?.
+    module Arguments
+      # Returns [true|false] whether the value can be used as the log argument named by the key.
+      #
+      # Never raises, so it can check values from untrusted data before they are passed to #assign.
+      # A nil value is never an argument, since it means the argument was not supplied. Arguments
+      # without a validator in ARGUMENT_VALIDATORS (such as :message, :metric, or :exception, which
+      # #assign logs as an ArgumentError when it is not an Exception) accept any other value.
+      def argument?(key, value)
+        return false if value.nil? || !NON_PAYLOAD_KEYS.include?(key)
 
-      validator = ARGUMENT_VALIDATORS[key]
-      validator.nil? || validator.call(value)
+        validator = ARGUMENT_VALIDATORS[key]
+        validator.nil? || validator.call(value)
+      end
+
+      # Returns [Array(Object, Numeric, Numeric, Hash)|nil] the metric, metric_amount, duration, and
+      # dimensions that the Hash of a log call supplies, each nil when it does not supply it, just as
+      # #extract_arguments would extract them, or nil when it supplies no metric.
+      #
+      # For a log call below the log level, which builds no entry, but whose metric is recorded (see
+      # Base#record_log_metric). Never raises, so it can read untrusted data.
+      def metric_arguments(hash)
+        return unless metric?(hash)
+
+        arguments = METRIC_KEYS.map { |key| hash[key] if HASH_KEY.bind_call(hash, key) && argument?(key, hash[key]) }
+        arguments if arguments.first
+      end
+
+      # Returns [true|false] whether the Hash of a log call has a :metric key, as .metric_arguments
+      # and #extract_arguments read it: the exact Symbol key, by Hash#key? itself, never a subclass's
+      # own #key?, so that a HashWithIndifferentAccess with only the String "metric" has none. The
+      # cheap check made below the log level before the metric is read (see Base#log_below_level).
+      # A plain Hash is asked directly, which is faster than through HASH_KEY.
+      def metric?(hash) = hash.instance_of?(Hash) ? hash.key?(:metric) : HASH_KEY.bind_call(hash, :metric)
+
+      # Returns [Integer|nil] the index of the level that #assign raises the entry of a log call with
+      # this Hash to: that of its :on_exception_level, when the Hash also has an :exception, both read
+      # as #extract_arguments reads them. Otherwise nil.
+      #
+      # For a log call below the log level, which builds no entry unless this level passes (see
+      # Base#log_below_level). Never raises, so it can read untrusted data. As in .metric?, a plain
+      # Hash is asked directly for its key, which is faster than through HASH_KEY.
+      def exception_level_index(hash)
+        plain = hash.instance_of?(Hash)
+        return unless plain ? hash.key?(:on_exception_level) : HASH_KEY.bind_call(hash, :on_exception_level)
+        # #assign raises the level for any exception but nil and false.
+        return unless (plain ? hash.key?(:exception) : HASH_KEY.bind_call(hash, :exception)) && hash[:exception]
+
+        level = hash[:on_exception_level]
+        Levels.index(level) if argument?(:on_exception_level, level)
+      end
     end
-
-    # Returns [Array(Object, Numeric, Numeric, Hash)|nil] the metric, metric_amount, duration, and
-    # dimensions that the Hash of a log call supplies, each nil when it does not supply it, just as
-    # #extract_arguments would extract them, or nil when it supplies no metric.
-    #
-    # For a log call below the log level, which builds no entry, but whose metric is recorded (see
-    # Base#record_log_metric). Never raises, so it can read untrusted data.
-    def self.metric_arguments(hash)
-      return unless metric?(hash)
-
-      arguments = METRIC_KEYS.map { |key| hash[key] if HASH_KEY.bind_call(hash, key) && argument?(key, hash[key]) }
-      arguments if arguments.first
-    end
-
-    # Returns [true|false] whether the Hash of a log call has a :metric key, as .metric_arguments and
-    # #extract_arguments read it: the exact Symbol key, by Hash#key? itself, never a subclass's own
-    # #key?, so that a HashWithIndifferentAccess with only the String "metric" has none. The cheap
-    # check made below the log level before the metric is read (see Base#record_metric_below_level).
-    # A plain Hash is asked directly, which is faster than through HASH_KEY.
-    def self.metric?(hash) = hash.instance_of?(Hash) ? hash.key?(:metric) : HASH_KEY.bind_call(hash, :metric)
+    extend Arguments
 
     # Returns [Array(Symbol, Object, String|nil)] the kind, value, and unit of the metric that a log
     # entry with this duration and metric amount records (see Base#record_log_metric): with a duration,

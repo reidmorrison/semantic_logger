@@ -660,6 +660,19 @@ now 90 minutes and `"0.5h"` 30 minutes, where v5 dropped the fraction: `"1.5h"` 
 `ArgumentError` when the appender is added, rather than being read as whatever number and unit it
 held.
 
+#### A failure is logged at its `on_exception_level` below the level of its call
+
+A `measure_*` call whose block raises, or a log call with an `exception:`, is now logged when its
+`on_exception_level:` passes the log level, even when the level of the call does not: inside `silence`,
+or below the logger's own level. In v5 such a call logged nothing, so with an `:info` level the
+failure of this call was lost:
+
+~~~ruby
+logger.measure_debug("Queried prices", on_exception_level: :error) { prices.load }
+~~~
+
+Expect these failures in your logs now. A call that succeeds still logs nothing below the level.
+
 #### Rails Semantic Logger
 
 In a Rails application, upgrade `rails_semantic_logger` to v6 together with Semantic Logger. The two

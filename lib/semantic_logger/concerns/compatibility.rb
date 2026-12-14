@@ -45,9 +45,9 @@ module SemanticLogger
           log_internal(level, index, message, progname, &)
           true
         else
-          # Below the level, its metric is recorded as by the level methods (see Base#info).
-          record_metric_below_level(message, progname, nil)
-          false
+          # Below the level, it is logged when an exception raises it to a level that passes, or its
+          # metric is recorded, as by the level methods (see Base#info).
+          log_below_level(Levels.level(index), index, message, progname, nil, &)
         end
       end
     end
