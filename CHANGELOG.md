@@ -7,6 +7,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- A `measure_*` call whose block raises, or a log call with an `exception:`, is logged at its
+  `on_exception_level:` when that level is enabled, even when the level of the call is not, such as
+  inside `SemanticLogger.silence` or below the logger's level. Before, the level of the call was
+  checked first, so such a failure was not logged at all.
 - With json 2.8.0 through 3.0.x on CRuby, wrapping `Warning.warn` after loading Semantic Logger, with
   `alias_method`, Minitest's `stub`, or a `Warning.method(:warn)` that a new `Warning.warn` calls, no
   longer makes every later warning raise `SystemStackError`. Since 5.3.0, Semantic Logger prepends a

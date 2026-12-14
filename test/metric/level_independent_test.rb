@@ -153,6 +153,14 @@ module Metric
           assert_includes warnings.first, 'Dropped counter "level_independent.negative"'
         end
 
+        it "records the metric of a log call below the level once when its exception raises it to the level" do
+          assert logger.debug("Failed", exception: RuntimeError.new("Oh no"), on_exception_level: :warn,
+                                        metric: "charges.failed")
+
+          assert_equal [:warn], logs.map(&:level)
+          assert_equal [1], points.map(&:value)
+        end
+
         it "records the metric of Logger#add below the level, as the level methods do" do
           refute logger.add(:debug, "Signed up", {metric: "users.signup", metric_amount: 2})
           refute logger.add(:debug, {metric: "users.signup"})
@@ -235,6 +243,32 @@ module Metric
             assert_empty logs
             assert_equal 1, points.first.value.count
             assert_equal({"error.type" => "ArgumentError"}, points.first.dimensions)
+          end
+
+          it "logs a failure below the level whose on_exception_level passes, and records its metric once" do
+            assert_raises(ArgumentError) do
+              logger.measure_debug("Called supplier", metric: "supplier.call", on_exception_level: :warn) do
+                raise ArgumentError, "boom"
+              end
+            end
+
+            assert_equal [:warn], logs.map(&:level)
+            assert_equal "supplier.call", logs.first.metric
+            assert_equal 1, points.size
+            assert_equal 1, points.first.value.count
+            assert_equal({"error.type" => "ArgumentError"}, points.first.dimensions)
+          end
+
+          it "records the metric once below the level when the block succeeds, whatever its on_exception_level" do
+            result = logger.measure_debug("Called supplier", metric: "supplier.call", on_exception_level: :warn) do
+              :added
+            end
+
+            assert_equal :added, result
+            assert_empty logs
+            assert_equal 1, points.size
+            assert_equal 1, points.first.value.count
+            assert_equal({}, points.first.dimensions)
           end
 
           it "adds error.type to the metric, not the log entry, when the block raises at the level" do

@@ -351,7 +351,9 @@ A measure call takes these keyword options after the message:
   ```
   Rendering -- Exception: ActionDispatch::Http::MimeNegotiation::InvalidType: "foo/bar" is not a valid MIME type -- Cause: Mime::Type::InvalidMimeType
   ```
-- `:on_exception_level` [Symbol]: if an exception is raised, raise the log level to this level.
+- `:on_exception_level` [Symbol]: if an exception is raised, raise the log level to this level. The
+  failure is then logged when this level is enabled, even when the level of the call is not, such as
+  inside [silence](#silence-noisy-code) or below the logger's level.
 - `:silence` [Symbol]: the level to silence other log messages to within the block (current fiber
   only).
 - `:call_site` [Thread::Backtrace::Location|SemanticLogger::CallSite|false]: where the entry was
@@ -614,6 +616,16 @@ logger.silence do
   logger.info "not logged"
   logger.warn "not logged"
   logger.error "but errors are logged"
+end
+~~~
+
+A `measure_*` call whose block raises inside it is logged too, when its `on_exception_level:` is one
+that `silence` lets through:
+
+~~~ruby
+logger.silence do
+  # Logs nothing, unless the block raises: then it logs the failure as an :error
+  logger.measure_info("Synced inventory", on_exception_level: :error) { inventory.sync }
 end
 ~~~
 

@@ -81,6 +81,56 @@ module SemanticLogger
         end
       end
 
+      describe ".exception_level_index" do
+        let(:exception) { RuntimeError.new("Oh no") }
+
+        it "returns the index of the on_exception_level of a Hash with an exception" do
+          assert_equal 4, SemanticLogger::Log.exception_level_index({exception: exception, on_exception_level: :error})
+          assert_equal 4, SemanticLogger::Log.exception_level_index({exception: exception, on_exception_level: "Error"})
+          assert_equal 5, SemanticLogger::Log.exception_level_index({exception: "x", on_exception_level: ::Logger::FATAL})
+        end
+
+        it "returns nil without an exception, or a valid on_exception_level" do
+          [
+            {on_exception_level: :error},
+            {exception: nil, on_exception_level: :error},
+            {exception: false, on_exception_level: :error},
+            {exception: exception},
+            {exception: exception, on_exception_level: nil},
+            {exception: exception, on_exception_level: "bogus"},
+            {exception: exception, on_exception_level: 2**70},
+            {"exception" => exception, "on_exception_level" => :error}
+          ].each do |hash|
+            assert_nil SemanticLogger::Log.exception_level_index(hash), -> { hash.inspect }
+          end
+        end
+
+        it "reads a Hash subclass by Hash#key?, never by its own #key?" do
+          subclass = Class.new(Hash) { def key?(*) = raise("key?") }
+
+          arguments = subclass[exception: exception, on_exception_level: :error]
+
+          assert_equal 4, SemanticLogger::Log.exception_level_index(arguments)
+          assert_nil SemanticLogger::Log.exception_level_index(subclass[on_exception_level: :error])
+        end
+
+        it "returns the level index that #assign gives the entry of a log call with the Hash" do
+          [
+            {exception: exception, on_exception_level: :warn},
+            {exception: "x", on_exception_level: "fatal"},
+            {exception: exception, on_exception_level: :bogus, message: "Failed"},
+            {exception: false, on_exception_level: :error}
+          ].each do |hash|
+            entry = SemanticLogger::Log.new("LogTest", :debug)
+            entry.assign(**entry.extract_arguments(hash))
+            raised = SemanticLogger::Log.exception_level_index(hash)
+
+            assert_equal entry.level_index, raised || entry.level_index, -> { hash.inspect }
+            assert_equal entry.level_index != 1, !raised.nil?, -> { hash.inspect }
+          end
+        end
+      end
+
       describe "#assign" do
         it "returns true for a normal log entry" do
           assert log.assign(message: "Hello")

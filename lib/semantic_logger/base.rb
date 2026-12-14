@@ -104,9 +104,9 @@ module SemanticLogger
             log_internal(:#{level}, #{index}, message, payload, exception, &block)
             true
           else
-            # Records its metric, when it has one (see #record_metric_below_level).
-            record_metric_below_level(message, payload, exception)
-            false
+            # Logs it when an exception raises it to a level that passes, otherwise records its
+            # metric, when it has one (see #log_below_level).
+            log_below_level(:#{level}, #{index}, message, payload, exception, &block)
           end
         end
 
@@ -115,16 +115,18 @@ module SemanticLogger
         end
 
         # no_params: whether params was left out, so that below the level, a call without params
-        # checks only whether its message is a Hash of options that could carry a metric.
+        # checks only whether its message is a Hash of options that could carry a metric or an
+        # on_exception_level.
         #
         # Below the level, the metric is recorded only when the options have a metric: value before
         # the call; one that the block adds to them is not, so that a call without one never times
-        # its block.
+        # its block. Unless its on_exception_level passes the level, which times the block anyway
+        # (see #measure_below_level).
         def measure_#{level}(message, params = (no_params = true; {}), &block)
           if level_index <= #{index}
             measure_internal(:#{level}, #{index}, message, params, &block)
-          elsif no_params ? message.is_a?(Hash) : params.is_a?(Hash) && (params.key?(:metric) || message.is_a?(Hash))
-            measure_below_level(message, params, &block)
+          elsif no_params ? message.is_a?(Hash) : params.is_a?(Hash) && (message.is_a?(Hash) || below_level_options?(params))
+            measure_below_level(:#{level}, #{index}, message, params, &block)
           elsif block
             block.call(params)
           end
@@ -137,8 +139,8 @@ module SemanticLogger
       index = Levels.index!(level)
       if level_index <= index
         measure_internal(Levels.level(index), index, message, params, &block)
-      elsif message.is_a?(Hash) || (params.is_a?(Hash) && params.key?(:metric))
-        measure_below_level(message, params, &block)
+      elsif message.is_a?(Hash) || (params.is_a?(Hash) && below_level_options?(params))
+        measure_below_level(Levels.level(index), index, message, params, &block)
       elsif block
         yield(params)
       end
@@ -640,32 +642,62 @@ module SemanticLogger
       record_metric(kind, metric, value, unit: unit, dimensions: dimensions)
     end
 
-    # Records the metric of a log call below the log level, which logs nothing, while metrics are
-    # collected. The one check made below the level, by the level methods and Compatibility#add: only
-    # the Hash that #log_internal would extract the arguments from can carry a metric, when it has a
-    # :metric key (see Log.metric?), read as #log_internal would (see Log.metric_arguments). A call
-    # without one costs a few type checks. A logging block is not called, so a metric it returns is
-    # not recorded.
-    def record_metric_below_level(message, payload, exception)
-      return unless exception.nil?
+    # A log call below the log level, the one check made below the level, by the level methods and
+    # Compatibility#add: only the Hash that #log_internal would extract the arguments from can make it
+    # do more than return. A call without one costs a few type checks.
+    #
+    # When the Hash has an exception and an on_exception_level that passes the level, #assign would
+    # raise the entry to it (see Log.exception_level_index), so #log_internal logs the entry, as at
+    # the level, logging block included. Otherwise, while metrics are collected, it records the metric
+    # of a Hash that has a :metric key (see Log.metric?), read as #log_internal would (see
+    # Log.metric_arguments). A logging block is not called then, so a metric it returns is not
+    # recorded.
+    #
+    # Returns [true|false] whether it logged the entry.
+    def log_below_level(level, index, message, payload, exception, &)
+      return false unless exception.nil?
 
       arguments = payload.nil? ? message : (payload if message)
-      return unless arguments.is_a?(Hash) && Log.metric?(arguments) && collecting_metrics?
+      return false unless arguments.is_a?(Hash)
 
-      metric, metric_amount, duration, dimensions = Log.metric_arguments(arguments)
-      record_log_metric(metric, metric_amount, duration, dimensions) if metric
+      raised_index = Log.exception_level_index(arguments)
+      if raised_index && level_index <= raised_index
+        log_internal(level, index, message, payload, &)
+        return true
+      end
+
+      if Log.metric?(arguments) && collecting_metrics?
+        metric, metric_amount, duration, dimensions = Log.metric_arguments(arguments)
+        record_log_metric(metric, metric_amount, duration, dimensions) if metric
+      end
+      false
     end
 
-    # A measure call below the log level, given a Hash that can carry a metric: returns the result of
-    # the block, as when no metric is given. While metrics are collected, and when a metric is
-    # given, it times the block, or takes the duration given without one, and records the metric,
-    # as #measure_internal would. The time is recorded however the block ends, and what it raises is
-    # raised again.
-    def measure_below_level(message, params, &block)
-      return block&.call(params) unless collecting_metrics?
+    # Whether the options of a measure call below the log level can ask for more than calling its
+    # block: a metric to record, or an on_exception_level that can log a failure. The cheap check made
+    # before #measure_below_level reads them.
+    def below_level_options?(params) = params.key?(:metric) || params.key?(:on_exception_level)
 
+    # A measure call below the log level, given a Hash that can carry a metric or an
+    # on_exception_level: returns the result of the block, as when neither is given.
+    #
+    # When its on_exception_level passes the level, #assign would raise the entry of a failure to it,
+    # so #measure_internal times the block, and logs the entry only when the block raises, or an
+    # exception is given, as at the level (see #logs_failure?). Without a block, that needs a duration
+    # too, so that a call that could not be logged at the level, which raises there, still returns.
+    #
+    # Otherwise, while metrics are collected, and when a metric is given, it times the block, or takes
+    # the duration given without one, and records the metric, as #measure_internal would. The time is
+    # recorded however the block ends, and what it raises is raised again.
+    def measure_below_level(level, index, message, params, &block)
       options = message.is_a?(Hash) && params.respond_to?(:empty?) && params.empty? ? message : params
-      return block&.call(params) unless options.is_a?(Hash) && measure_option(options, :metric)
+      return block&.call(params) unless options.is_a?(Hash)
+
+      if (block || (options[:exception].is_a?(Exception) && measure_option(options, :duration))) &&
+         logs_failure?(options)
+        return measure_internal(level, index, message, params, below_level: true, &block)
+      end
+      return block&.call(params) unless collecting_metrics? && measure_option(options, :metric)
 
       unless block
         duration = measure_option(options, :duration)
@@ -683,6 +715,13 @@ module SemanticLogger
       ensure
         record_measure_metric(options, 1_000.0 * (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start), raised)
       end
+    end
+
+    # Whether the failure of a measure call below the log level is logged: when its on_exception_level
+    # passes the level, since #assign raises the entry of a failure to it.
+    def logs_failure?(options)
+      exception_level = measure_option(options, :on_exception_level)
+      !exception_level.nil? && level_index <= Levels.index(exception_level)
     end
 
     # Records the metric of a measure call that took the duration, in milliseconds, whose block raised
@@ -880,7 +919,12 @@ module SemanticLogger
     #
     # The options can hold untrusted data, so an option with a value that is not valid for it is
     # ignored (see Log.argument?) and its default is used instead.
-    def measure_internal(level, index, message, params)
+    #
+    # below_level: whether the level of the call does not pass, but its on_exception_level does (see
+    # #measure_below_level). Then only a failure is logged: when the block raises, or an exception is
+    # given. Otherwise no entry is built, and only the metric is recorded, as #measure_below_level
+    # records it.
+    def measure_internal(level, index, message, params, below_level: false)
       exception = nil
       raised    = nil
       # Single parameter is a hash
@@ -901,11 +945,12 @@ module SemanticLogger
         exception = e
         raised    = e
       ensure
-        # Must use ensure block otherwise a `return` in the yield above will skip the log entry
-        log = new_log(level, index)
+        # Must use ensure block otherwise a `return` in the yield above will skip the log entry.
+        # Never `return` from it either, which would discard the block's result, or the `throw` or
+        # `break` that ends the block.
+        #
         # Only an Exception, since it is re-raised below
         exception ||= params[:exception] if params[:exception].is_a?(Exception)
-        message     = measure_option(params, :message) || message
         duration    =
           if block_given?
             1_000.0 * (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start)
@@ -914,29 +959,40 @@ module SemanticLogger
               raise("Mandatory block missing when :duration option is not supplied")
           end
 
-        # Extract options after block completes so that block can modify any of the options
-        payload = params[:payload]
-
-        # May return false due to elastic logging
-        should_log = log.assign(
-          message:            message,
-          payload:            payload,
-          min_duration:       measure_option(params, :min_duration) || 0.0,
-          exception:          exception,
-          metric:             measure_option(params, :metric),
-          metric_amount:      measure_option(params, :metric_amount),
-          dimensions:         measure_option(params, :dimensions),
-          duration:           duration,
-          log_exception:      measure_option(params, :log_exception) || :partial,
-          on_exception_level: measure_option(params, :on_exception_level),
-          call_site:          measure_option(params, :call_site)
-        )
-        record_metric_of(log, raised)
-
-        # Log level may change during assign due to :on_exception_level
-        self.log(log) if should_log && should_log?(log)
+        if below_level && exception.nil?
+          record_measure_metric(params, duration) if collecting_metrics?
+        else
+          log_measure(level, index, message, params, duration: duration, exception: exception, raised: raised)
+        end
         raise exception if exception
       end
+    end
+
+    # Logs the entry of a measure call that took the duration, in milliseconds, and records its metric
+    # (see #record_metric_of). `exception` is the one that the block raised, or the one given, and
+    # `raised` only one that the block raised (see #measure_dimensions). Its options are read once the
+    # block has returned, so that the block can modify any of them.
+    def log_measure(level, index, message, params, duration:, exception:, raised:)
+      log = new_log(level, index)
+
+      # May return false due to elastic logging
+      should_log = log.assign(
+        message:            measure_option(params, :message) || message,
+        payload:            params[:payload],
+        min_duration:       measure_option(params, :min_duration) || 0.0,
+        exception:          exception,
+        metric:             measure_option(params, :metric),
+        metric_amount:      measure_option(params, :metric_amount),
+        dimensions:         measure_option(params, :dimensions),
+        duration:           duration,
+        log_exception:      measure_option(params, :log_exception) || :partial,
+        on_exception_level: measure_option(params, :on_exception_level),
+        call_site:          measure_option(params, :call_site)
+      )
+      record_metric_of(log, raised)
+
+      # Log level may change during assign due to :on_exception_level
+      self.log(log) if should_log && should_log?(log)
     end
 
     # Returns the value of the measure option that is also a log argument, or nil when it is not
