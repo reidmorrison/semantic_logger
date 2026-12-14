@@ -583,7 +583,7 @@ A measure call takes these keyword options after the message:
   inside [silence](#silence-noisy-code) or below the logger's level. Below the level of the call, it
   is read before the block runs, so a value that the block sets is ignored there.
 - `:silence` [Symbol]: the level to silence other log messages to within the block (current fiber
-  only).
+  only), whether or not the measure call's own level is enabled.
 - `:call_site` [Thread::Backtrace::Location|SemanticLogger::CallSite|false]: where the entry was
   logged, or `false` for none. See
   [Recording where each entry was logged](config.html#recording-where-each-entry-was-logged).

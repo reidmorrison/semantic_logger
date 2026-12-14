@@ -219,6 +219,20 @@ module Metric
             assert_in_delta logs.first.duration / 1000.0, point.value.sum
           end
 
+          it "calls the block below the level with its single Hash of options, within their silence level" do
+            noisy   = SemanticLogger["Metric::LevelIndependentTest::Noisy"]
+            options = {message: "Called supplier", metric: "supplier.call", silence: :error}
+            result  = logger.measure_debug(options) do |given|
+              noisy.warn("Noisy")
+              given[:metric]
+            end
+            SemanticLogger.flush
+
+            assert_equal "supplier.call", result
+            assert_empty(log_appender.events.select { |log| log.name == noisy.name })
+            assert_equal 1, points.size
+          end
+
           it "times the block below the level, logging nothing, and returns its result" do
             result = logger.measure_debug("Called supplier", metric: "supplier.call", dimensions: {name: "acme"}) do
               sleep 0.01

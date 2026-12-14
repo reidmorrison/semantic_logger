@@ -115,8 +115,8 @@ module SemanticLogger
         end
 
         # no_params: whether params was left out, so that below the level, a call without params
-        # checks only whether its message is a Hash of options that could carry a metric or an
-        # on_exception_level.
+        # checks only whether its message is a Hash of options that could carry a metric, an
+        # on_exception_level, or a silence level.
         #
         # Below the level, the metric is recorded only when the options have a metric: value before
         # the call; one that the block adds to them is not, so that a call without one never times
@@ -676,12 +676,16 @@ module SemanticLogger
     end
 
     # Whether the options of a measure call below the log level can ask for more than calling its
-    # block: a metric to record, or an on_exception_level that can log a failure. The cheap check made
-    # before #measure_below_level reads them.
-    def below_level_options?(params) = params.key?(:metric) || params.key?(:on_exception_level)
+    # block with them: a metric to record, an on_exception_level that can log a failure, or a level
+    # to silence the block to. The cheap check made before #measure_below_level reads them.
+    def below_level_options?(params)
+      params.key?(:metric) || params.key?(:on_exception_level) || params.key?(:silence)
+    end
 
-    # A measure call below the log level, given a Hash that can carry a metric or an
-    # on_exception_level: returns the result of the block, as when neither is given.
+    # A measure call below the log level, given a Hash that can carry a metric, an
+    # on_exception_level, or a silence level: returns the result of the block, which it calls as at
+    # the level, with its options, within the silence level that they give, if any (see
+    # #call_measure_block).
     #
     # When its on_exception_level passes the level, #assign would raise the entry of a failure to it,
     # so #measure_internal times the block, and logs the entry only when the block raises, or an
@@ -699,7 +703,7 @@ module SemanticLogger
          logs_failure?(options)
         return measure_internal(level, index, message, params, below_level: true, &block)
       end
-      return block&.call(params) unless collecting_metrics? && measure_option(options, :metric)
+      return block && call_measure_block(options, &block) unless collecting_metrics? && measure_option(options, :metric)
 
       unless block
         duration = measure_option(options, :duration)
@@ -710,13 +714,21 @@ module SemanticLogger
       start  = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       raised = nil
       begin
-        block.call(params)
+        call_measure_block(options, &block)
       rescue Exception => e
         raised = e
         raise
       ensure
         record_measure_metric(options, 1_000.0 * (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start), raised)
       end
+    end
+
+    # Calls the block of a measure call below the log level as #measure_internal calls it at the level:
+    # with its options, those of the single Hash form included, within the level that their :silence
+    # option gives, if any (see #measure_silence_level). Returns the result of the block.
+    def call_measure_block(options)
+      silence_level = measure_silence_level(options)
+      silence_level ? silence(silence_level) { yield(options) } : yield(options)
     end
 
     # Whether the failure of a measure call below the log level is logged: when its on_exception_level
