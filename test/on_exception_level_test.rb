@@ -141,6 +141,11 @@ class OnExceptionLevelTest < Minitest::Test
         assert_empty appender.events
       end
 
+      it "logs nothing for an exception that is not an Exception, as untrusted data can hold" do
+        refute appender.debug("Webhook received", {exception: "x", on_exception_level: "fatal"})
+        assert_empty appender.events
+      end
+
       it "logs nothing when the Hash is the payload of an exception given apart, as at the level" do
         refute appender.info("Failed", {on_exception_level: :error}, exception)
         assert_empty appender.events

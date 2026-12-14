@@ -79,6 +79,8 @@ valid level. Any other value stays in the payload as data, and a `nil` value is 
 untrusted hash passed to a level method such as `info` can never make the logging call raise.
 `message`, `exception`, and `metric` take any value, so untrusted data can still set them: an
 `exception` passed with the call that is not an Exception is logged as an `ArgumentError` naming it.
+Below the log level, a call logs nothing unless it has an `exception` that is an Exception, which
+parsed data cannot hold, with an `on_exception_level` that is enabled.
 A valid `backtrace` also sets where the entry is recorded as logged: its file name, line number, and,
 with [`call_site_level`](config.html#recording-where-each-entry-was-logged), its method. A
 `call_site` key can only leave out the recorded call site, and with it the file name and line number,

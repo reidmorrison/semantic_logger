@@ -353,7 +353,8 @@ A measure call takes these keyword options after the message:
   ```
 - `:on_exception_level` [Symbol]: if an exception is raised, raise the log level to this level. The
   failure is then logged when this level is enabled, even when the level of the call is not, such as
-  inside [silence](#silence-noisy-code) or below the logger's level.
+  inside [silence](#silence-noisy-code) or below the logger's level. Below the level of the call, it
+  is read before the block runs, so a value that the block sets is ignored there.
 - `:silence` [Symbol]: the level to silence other log messages to within the block (current fiber
   only).
 - `:call_site` [Thread::Backtrace::Location|SemanticLogger::CallSite|false]: where the entry was
