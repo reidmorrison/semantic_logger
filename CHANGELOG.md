@@ -21,6 +21,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   module to `Warning` that drops json's warning about binary Strings in log data. Ruby resolves
   `super` in a copy of that module's `#warn` back to the copy, so the module now passes a warning that
   reaches it again, or that is raised while it passes one on, to the `#warn` below `Warning`'s own.
+- Wrapping `Process._fork` or `Process.daemon` after loading Semantic Logger, with `alias_method`,
+  Minitest's `stub`, or a `Process.method(:_fork)` that a new `Process._fork` calls, no longer makes
+  every later fork, or `Process.daemon`, raise `SystemStackError`. Since 5.0, Semantic Logger
+  prepends a module to `Process` that reopens the appenders in the child. Ruby resolves `super` in a
+  copy of that module's method back to the application's method, so the module now keeps Ruby's own
+  `_fork` and `daemon` as it is installed, and calls them when its method is reached again.
 
 ## [6.0.0.beta1] 2026-12-12
 
