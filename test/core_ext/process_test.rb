@@ -399,7 +399,8 @@ module CoreExt
       end
 
       # In another Ruby, since a wrapper stays on Process for the rest of the process. Returns the
-      # output of forking after `wrap`, and the status of that Ruby.
+      # standard output of forking after `wrap`, its standard error, which can hold Ruby's warnings
+      # about the wrapper, and the status of that Ruby.
       def fork_after(wrap)
         script = <<~RUBY
           require "minitest/mock"
@@ -413,30 +414,30 @@ module CoreExt
           Process.wait(fork { SemanticLogger.flush; exit!(0) })
           puts "child exited \#{$?.exitstatus}"
         RUBY
-        Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script)
+        Open3.capture3(RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script)
       end
 
       it "forks and reopens once after an alias chain wraps Process._fork" do
         skip "fork not supported on this platform" unless Process.respond_to?(:_fork)
 
-        output, status = fork_after(<<~RUBY)
+        output, errors, status = fork_after(<<~RUBY)
           class << Process
             alias_method :_fork_before_app, :_fork
             def _fork = _fork_before_app
           end
         RUBY
 
-        assert_predicate status, :success?, output
-        assert_equal "reopened\nchild exited 0\n", output
+        assert_predicate status, :success?, errors
+        assert_equal "reopened\nchild exited 0\n", output, errors
       end
 
       it "forks and reopens once after Minitest's stub of Process._fork is restored" do
         skip "fork not supported on this platform" unless Process.respond_to?(:_fork)
 
-        output, status = fork_after("Process.stub(:_fork, nil) {}")
+        output, errors, status = fork_after("Process.stub(:_fork, nil) {}")
 
-        assert_predicate status, :success?, output
-        assert_equal "reopened\nchild exited 0\n", output
+        assert_predicate status, :success?, errors
+        assert_equal "reopened\nchild exited 0\n", output, errors
       end
     end
   end

@@ -33,9 +33,9 @@ module SemanticLogger
     # after the one on `Process` was replaced (see .pass_on). The method reached again also reopens in
     # the child, which the first one then does not repeat (see SemanticLogger.reopen).
     #
-    # Once the method on `Process` is replaced, so does a fork made on the same fiber in the parent
-    # while one is passed on, such as in a signal trap: it skips the application's method and the
-    # modules prepended to `Process` before Semantic Logger was loaded.
+    # Once the method on `Process` is replaced, a fork made on the same fiber in the parent while
+    # another is passed on, such as in a signal trap, also calls the kept method: it skips the
+    # application's method and the modules prepended to `Process` before Semantic Logger was loaded.
     module Process
       # Key of the fiber-local Hash that holds, for each of #_fork and #daemon that is passing a call on,
       # the pid of the process it was called in (see .pass_on).
