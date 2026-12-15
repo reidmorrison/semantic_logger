@@ -22,6 +22,41 @@ module SemanticLogger
     # (https://bugs.ruby-lang.org/issues/18911). Do not collapse this down to only
     # `_fork`.
     module Process
+      # Keys of the fiber-local flags set while #_fork and #daemon dispatch, so that a copy of
+      # either method reached again meanwhile, such as through an alias chain, a restored Minitest
+      # stub, or a captured Method, calls the original method instead of recursing through `super`.
+      FORK_DISPATCHING   = :semantic_logger_process_fork_dispatching
+      DAEMON_DISPATCHING = :semantic_logger_process_daemon_dispatching
+
+      # The methods that `super` reaches below this module for each class it is prepended to, kept
+      # before any wrapper replaces them in the class's own method table.
+      @originals = {}.compare_by_identity
+
+      def self.prepended(base)
+        %i[_fork daemon].each { |name| capture_original(base, name) }
+      end
+
+      # Captures the method below the modules prepended to base, including the module itself when
+      # this is called from .prepended.
+      def self.capture_original(base, name)
+        return unless base.method_defined?(name) || base.private_method_defined?(name)
+
+        method = base.instance_method(name)
+        method = method.super_method while method && !method.owner.is_a?(Class)
+        (@originals[base] ||= {})[name] = method
+      end
+
+      # Returns the method captured below this module for the object it is prepended to.
+      def self.original_for(object, name)
+        ancestors = object.singleton_class.ancestors
+        base      = ancestors[(ancestors.index(self) + 1)..].find { |mod| mod.is_a?(Class) }
+        @originals[base]&.[](name)
+      end
+
+      %i[_fork daemon].each { |name| capture_original(::Process.singleton_class, name) }
+
+      private_class_method :capture_original
+
       # Runs the block, which forks, with Semantic Logger ready for the fork: on Ruby 4.0 and later,
       # while the thread that receives log entries from other Ractors is paused (see
       # RactorReceiver.pause).
@@ -89,12 +124,26 @@ module SemanticLogger
       # risking the loss of messages still on the queue.
       #
       # The child has an origin of its own first (see .origin), whether or not it reopens.
+      #
+      # A copy of this method reached again while it dispatches, made by wrapping `Process._fork`
+      # afterwards, calls the original method instead of `super`, and leaves the bookkeeping and
+      # reopen to the outer call.
       def _fork
-        identity  = Process.identity
-        child_pid = Process.pause_for_fork { super }
-        Process.forked(identity) if child_pid.zero?
-        SemanticLogger.reopen if child_pid.zero? && SemanticLogger.reopen_on_fork?
-        child_pid
+        if Thread.current[FORK_DISPATCHING]
+          original = Process.original_for(self, :_fork)
+          return original ? original.bind_call(self) : super
+        end
+
+        identity = Process.identity
+        Thread.current[FORK_DISPATCHING] = true
+        begin
+          child_pid = Process.pause_for_fork { super }
+          Process.forked(identity) if child_pid.zero?
+          SemanticLogger.reopen if child_pid.zero? && SemanticLogger.reopen_on_fork?
+          child_pid
+        ensure
+          Thread.current[FORK_DISPATCHING] = nil
+        end
       end
 
       # `Process.daemon` does not route through `_fork`, so reopen explicitly. Once
@@ -102,11 +151,26 @@ module SemanticLogger
       #
       # It first records that the process is a daemon (see .daemon?), so that what it inherited, such
       # as the metrics recorded before it was started, is kept, whether or not it reopens.
+      #
+      # As in #_fork, a copy reached again while dispatching calls the original method and leaves
+      # the bookkeeping and reopen to the outer call.
       def daemon(...)
+        if Thread.current[DAEMON_DISPATCHING]
+          original = Process.original_for(self, :daemon)
+          return original.bind_call(self, ...) if original
+
+          return super
+        end
+
         origin = Process.origin
-        Process.pause_for_fork { super }.tap do
-          Process.daemonized(origin)
-          SemanticLogger.reopen if SemanticLogger.reopen_on_fork?
+        Thread.current[DAEMON_DISPATCHING] = true
+        begin
+          Process.pause_for_fork { super }.tap do
+            Process.daemonized(origin)
+            SemanticLogger.reopen if SemanticLogger.reopen_on_fork?
+          end
+        ensure
+          Thread.current[DAEMON_DISPATCHING] = nil
         end
       end
     end

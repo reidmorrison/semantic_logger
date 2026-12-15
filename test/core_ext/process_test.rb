@@ -24,6 +24,18 @@ module CoreExt
       prepend SemanticLogger::CoreExt::Process
     end
 
+    # Stand-in for a process whose singleton class has the module prepended, as `Process`'s does,
+    # so that wrapping `_fork` or `daemon` afterwards can be tested without forking or daemonizing.
+    class ProcessStub
+      def initialize(fork_result: 0)
+        @fork_result = fork_result
+      end
+
+      def _fork = @fork_result
+
+      def daemon(...) = :daemonized
+    end
+
     # Records that it was reopened by touching a marker file. Used by the real
     # fork test so the parent can observe what happened in the child.
     class ReopenRecorder < SemanticLogger::Test::CaptureLogEvents
@@ -207,6 +219,139 @@ module CoreExt
           end
         ensure
           SemanticLogger.reopen_on_fork = nil
+        end
+      end
+
+      describe "when wrapped afterwards" do
+        let(:extension) { SemanticLogger::CoreExt::Process }
+
+        def process_stub(fork_result: 0)
+          ProcessStub.new(fork_result: fork_result).tap do |process|
+            process.singleton_class.prepend(extension)
+          end
+        end
+
+        def wrap(process, name, wrapper)
+          case wrapper
+          when :alias_chain
+            process.singleton_class.class_eval do
+              alias_method :"#{name}_before_app", name
+              define_method(name) do |*args, **kwargs, &block|
+                __send__(:"#{name}_before_app", *args, **kwargs, &block)
+              end
+            end
+          when :stub
+            process.stub(name, nil) { nil }
+          when :captured_method
+            original = process.method(name)
+            process.define_singleton_method(name) do |*args, **kwargs, &block|
+              original.call(*args, **kwargs, &block)
+            end
+          end
+        end
+
+        %i[alias_chain stub captured_method].each do |wrapper|
+          describe "with #{wrapper}" do
+            it "does not recurse and reopens once in the child when _fork returns 0" do
+              process = process_stub(fork_result: 0)
+              wrap(process, :_fork, wrapper)
+              calls = 0
+
+              SemanticLogger.stub(:reopen, -> { calls += 1 }) do
+                assert_equal 0, process._fork
+              end
+
+              assert_equal 1, calls
+              assert_nil Thread.current[extension::FORK_DISPATCHING]
+            end
+
+            it "does not recurse and does not reopen in the parent when _fork returns the child pid" do
+              process = process_stub(fork_result: 12_345)
+              wrap(process, :_fork, wrapper)
+              calls = 0
+
+              SemanticLogger.stub(:reopen, -> { calls += 1 }) do
+                assert_equal 12_345, process._fork
+              end
+
+              assert_equal 0, calls
+              assert_nil Thread.current[extension::FORK_DISPATCHING]
+            end
+
+            it "does not recurse and reopens once when daemon runs" do
+              process = process_stub(fork_result: 0)
+              wrap(process, :daemon, wrapper)
+              calls = 0
+
+              SemanticLogger.stub(:reopen, -> { calls += 1 }) do
+                assert_equal :daemonized, process.daemon
+              end
+
+              assert_equal 1, calls
+              assert_nil Thread.current[extension::DAEMON_DISPATCHING]
+            end
+          end
+        end
+
+        def recording_hook
+          Module.new do
+            attr_reader :hook_calls
+
+            def _fork
+              (@hook_calls ||= []) << :_fork
+              super
+            end
+
+            def daemon(...)
+              (@hook_calls ||= []) << :daemon
+              super
+            end
+          end
+        end
+
+        it "calls super into a module prepended before or after the module" do
+          [true, false].each do |before|
+            hook    = recording_hook
+            process = ProcessStub.new
+            process.singleton_class.prepend(hook) if before
+            process.singleton_class.prepend(extension)
+            process.singleton_class.prepend(hook) unless before
+
+            SemanticLogger.stub(:reopen, nil) do
+              assert_equal 0, process._fork
+              assert_equal :daemonized, process.daemon
+            end
+
+            assert_equal %i[_fork daemon], process.hook_calls
+          end
+        end
+
+        it "calls a module prepended before the module once through an alias chain" do
+          hook    = recording_hook
+          process = ProcessStub.new
+          process.singleton_class.prepend(hook)
+          process.singleton_class.prepend(extension)
+          wrap(process, :_fork, :alias_chain)
+          wrap(process, :daemon, :alias_chain)
+
+          SemanticLogger.stub(:reopen, nil) do
+            assert_equal 0, process._fork
+            assert_equal :daemonized, process.daemon
+          end
+
+          assert_equal %i[_fork daemon], process.hook_calls
+        end
+
+        it "clears the dispatch flag when the method raises" do
+          process = process_stub
+          wrap(process, :_fork, :alias_chain)
+          process.singleton_class.class_eval do
+            alias_method :_fork_before_raise, :_fork_before_app
+            define_method(:_fork_before_app) { raise "failed" }
+          end
+
+          assert_raises(RuntimeError) { process._fork }
+          assert_nil Thread.current[extension::FORK_DISPATCHING]
         end
       end
     end
