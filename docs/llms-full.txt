@@ -8859,6 +8859,15 @@ forking framework (Puma, Unicorn, Resque, Spring, Phusion Passenger, parallel te
 `Kernel#system`, backticks, `spawn`, and `IO.popen` with a command start another program instead,
 which has nothing to reopen. The process can also fork in a signal trap.
 
+Wrapping `Process._fork` or `Process.daemon` after loading Semantic Logger works too, whether with a
+prepended module, as Ruby's documentation advises, or with `alias_method` or Minitest's `stub`.
+Prefer a prepended module. Before Ruby 4.3, `alias_method` copies the method of the module prepended
+to `Process` last, such as Semantic Logger's, rather than the application's wrapper. So a second
+wrapper made with it, or Minitest's `stub` once it is restored, replaces the first one, which then
+no longer runs. Once one of them is wrapped without prepending, a fork that the parent starts while
+another one is under way on the same fiber, such as in a signal trap, skips that wrapper and any
+module prepended to `Process` before Semantic Logger was loaded.
+
 `reopen` runs only once per process after a fork, so it is safe even if something else also calls it.
 
 Each appender is reopened by the thread that writes its entries, before it writes the next one, so

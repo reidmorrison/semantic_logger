@@ -2,7 +2,7 @@ module SemanticLogger
   module CoreExt
     # Reopen all appenders in the child process after a fork.
     #
-    # Prepended onto `Process.singleton_class` when Semantic Logger is loaded.
+    # Prepended onto `Process.singleton_class` when Semantic Logger is loaded (see .prepend_to).
     # Enabled by default; opt out with `SemanticLogger.reopen_on_fork = false`.
     #
     # `Process._fork` (Ruby 3.1+) is the method that every fork of the Ruby process
@@ -21,7 +21,83 @@ module SemanticLogger
     # appender thread, since `Process.daemon` does not route through `_fork`
     # (https://bugs.ruby-lang.org/issues/18911). Do not collapse this down to only
     # `_fork`.
+    #
+    # Ruby defines `_fork` and `daemon` on `Process`'s singleton class itself. An application that
+    # wraps either after loading Semantic Logger without prepending, with `alias_method`, Minitest's
+    # `stub` once it is restored, or a `Process.method(:_fork)` that a new `Process._fork` calls,
+    # replaces Ruby's method there with one that reaches this module's method again. Ruby resolves
+    # `super` in a copy of that method from this module's place, which leads back to the application's
+    # method, until SystemStackError (https://bugs.ruby-lang.org/issues/22273: Ruby 4.3 changes this
+    # for `alias_method`, not for a captured Method). So this module keeps Ruby's methods as it is
+    # installed, and calls the kept one when its method is reached again while it passes a call on,
+    # after the one on `Process` was replaced (see .pass_on). The method reached again also reopens in
+    # the child, which the first one then does not repeat (see SemanticLogger.reopen).
+    #
+    # Once the method on `Process` is replaced, a fork made on the same fiber in the parent while
+    # another is passed on, such as in a signal trap, also calls the kept method: it skips the
+    # application's method and the modules prepended to `Process` before Semantic Logger was loaded.
     module Process
+      # Key of the fiber-local Hash that holds, for each of #_fork and #daemon that is passing a call on,
+      # the pid of the process it was called in (see .pass_on).
+      RUNNING = :semantic_logger_process_running
+
+      # The `_fork` and `daemon` that each object this module was installed on defined itself when it was
+      # installed, keyed by that object (see .prepend_to).
+      @own_methods = {}.compare_by_identity
+
+      # Prepends this module to the singleton class of `process`, which is `Process`, after keeping the
+      # `_fork` and `daemon` that `process` defines itself, below any modules prepended to it already
+      # (see .pass_on). Returns `process`.
+      def self.prepend_to(process)
+        klass                 = process.singleton_class
+        @own_methods[process] = %i[_fork daemon].to_h { |name| [name, own_method(klass, name)] }.freeze
+        klass.prepend(self)
+        process
+      end
+
+      # Returns [UnboundMethod] the method `name` that `klass` defines itself, where `super` in the
+      # modules prepended to it leads. Takes at most one step for each of those modules, so that it
+      # returns whatever copies of their methods `klass` holds.
+      def self.own_method(klass, name)
+        method = klass.instance_method(name)
+        klass.ancestors.index(klass).times do
+          break if method.owner.equal?(klass) || method.super_method.nil?
+
+          method = method.super_method
+        end
+        method
+      end
+
+      # Runs the block, which calls `super` from the method `name` of `process`, and returns its result.
+      #
+      # When that method is reached again while the block runs, on the same fiber and in the same
+      # process, after the method `name` that `process` defines itself was replaced, calls the one it
+      # defined when this module was installed instead (see Process). A fork made in the child, such as
+      # by an after-fork callback of a module prepended before this one, is passed on as usual.
+      def self.pass_on(process, name, *)
+        running = Thread.current[RUNNING] ||= {}
+        pid     = ::Process.pid
+        if running[name] == pid && (kept = replaced_own_method(process, name))
+          return kept.bind_call(process, *)
+        end
+
+        previous      = running[name]
+        running[name] = pid
+        begin
+          yield
+        ensure
+          running[name] = previous
+        end
+      end
+
+      # Returns [UnboundMethod|nil] the method `name` that `process` defined itself when this module was
+      # installed on it, once `process` defines another one; nil while it still defines that one, or
+      # when this module was not installed through .prepend_to.
+      def self.replaced_own_method(process, name)
+        kept = @own_methods.dig(process, name)
+        kept unless kept.nil? || own_method(process.singleton_class, name) == kept
+      end
+
       # Runs the block, which forks, with Semantic Logger ready for the fork: on Ruby 4.0 and later,
       # while the thread that receives log entries from other Ractors is paused (see
       # RactorReceiver.pause).
@@ -91,7 +167,7 @@ module SemanticLogger
       # The child has an origin of its own first (see .origin), whether or not it reopens.
       def _fork
         identity  = Process.identity
-        child_pid = Process.pause_for_fork { super }
+        child_pid = Process.pause_for_fork { Process.pass_on(self, :_fork) { super } }
         Process.forked(identity) if child_pid.zero?
         SemanticLogger.reopen if child_pid.zero? && SemanticLogger.reopen_on_fork?
         child_pid
@@ -102,9 +178,9 @@ module SemanticLogger
       #
       # It first records that the process is a daemon (see .daemon?), so that what it inherited, such
       # as the metrics recorded before it was started, is kept, whether or not it reopens.
-      def daemon(...)
+      def daemon(*args)
         origin = Process.origin
-        Process.pause_for_fork { super }.tap do
+        Process.pause_for_fork { Process.pass_on(self, :daemon, *args) { super } }.tap do
           Process.daemonized(origin)
           SemanticLogger.reopen if SemanticLogger.reopen_on_fork?
         end

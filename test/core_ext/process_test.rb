@@ -1,4 +1,5 @@
 require_relative "../test_helper"
+require "open3"
 require "tempfile"
 
 require "semantic_logger/core_ext/process"
@@ -209,6 +210,128 @@ module CoreExt
           SemanticLogger.reopen_on_fork = nil
         end
       end
+
+      # Each of these wraps a method of a stand-in for `Process` without prepending, after the module is
+      # installed on it, as an application can wrap `Process._fork` or `Process.daemon` after loading
+      # Semantic Logger, so that the module's method is reached again while it passes a call on.
+      describe "wrapped afterwards" do
+        let(:calls) { [] }
+
+        before { SemanticLogger.reopen_on_fork = false }
+        after { SemanticLogger.reopen_on_fork = nil }
+
+        # Returns a stand-in for `Process` with `_fork` and `daemon` of its own, as Ruby defines them,
+        # which record their calls, and `before` prepended to it ahead of the module, as another library
+        # can. Its `_fork` returns what `fork` does.
+        def stand_in(before: nil, fork: -> { 0 })
+          calls   = self.calls
+          process = Module.new do
+            define_singleton_method(:_fork) do
+              calls << :_fork
+              fork.call
+            end
+            define_singleton_method(:daemon) do |*args|
+              calls << [:daemon, *args]
+              :daemonized
+            end
+          end
+          process.singleton_class.prepend(before) if before
+          SemanticLogger::CoreExt::Process.prepend_to(process)
+        end
+
+        # Wraps the method `name` of `process` with an alias chain that records :app.
+        def alias_chain(process, name)
+          calls = self.calls
+          process.singleton_class.class_eval do
+            alias_method :"#{name}_before_app", name
+            define_method(name) do |*args|
+              calls << :app
+              send(:"#{name}_before_app", *args)
+            end
+          end
+        end
+
+        # Returns a module whose `_fork` records :tracker and then forks once more from within the first
+        # fork that returns a pid for which `nest` is true, as an after-fork callback of a library can.
+        def forks_again(nest)
+          calls = self.calls
+          Module.new do
+            define_method(:_fork) do
+              calls << :tracker
+              super().tap { |pid| _fork if nest.call(pid) && calls.count(:tracker) == 1 }
+            end
+          end
+        end
+
+        it "forks once through an alias chain" do
+          process = stand_in
+          alias_chain(process, :_fork)
+
+          assert_equal 0, process._fork
+          assert_equal %i[app _fork], calls
+        end
+
+        it "forks once after Minitest's stub of _fork is restored" do
+          process = stand_in
+
+          process.stub(:_fork, 12_345) do
+            assert_equal 12_345, process._fork
+          end
+
+          assert_equal 0, process._fork
+          assert_equal %i[_fork], calls
+        end
+
+        it "forks once through a Method captured and then called by a _fork of its own" do
+          process  = stand_in
+          original = process.method(:_fork)
+          calls    = self.calls
+          process.define_singleton_method(:_fork) do
+            calls << :app
+            original.call
+          end
+
+          assert_equal 0, process._fork
+          assert_equal %i[app _fork], calls
+        end
+
+        it "passes the arguments of daemon on once through an alias chain" do
+          process = stand_in
+          alias_chain(process, :daemon)
+
+          assert_equal :daemonized, process.daemon(true, false)
+          assert_equal [:app, [:daemon, true, false]], calls
+        end
+
+        it "runs a module prepended before it was installed once" do
+          process = stand_in(before: forks_again(->(_pid) { false }))
+          alias_chain(process, :_fork)
+
+          assert_equal 0, process._fork
+          assert_equal %i[tracker app _fork], calls
+        end
+
+        it "passes a fork made in the child on through every method" do
+          pids    = [10]
+          # In the child, whose pid is another.
+          child   = lambda do
+            pids[0] += 1
+            0
+          end
+          process = stand_in(before: forks_again(:zero?.to_proc), fork: child)
+          alias_chain(process, :_fork)
+          ::Process.stub(:pid, -> { pids[0] }) { process._fork }
+
+          assert_equal({tracker: 2, app: 2, _fork: 2}, calls.tally)
+        end
+
+        it "passes a fork made meanwhile on through every method while _fork is not replaced" do
+          process = stand_in(before: forks_again(:positive?.to_proc), fork: -> { 12_345 })
+          process._fork
+
+          assert_equal({tracker: 2, _fork: 2}, calls.tally)
+        end
+      end
     end
 
     describe "SemanticLogger.reopen_on_fork?" do
@@ -273,6 +396,48 @@ module CoreExt
           SemanticLogger.remove_appender(appender)
           FileUtils.rm_f(marker)
         end
+      end
+
+      # In another Ruby, since a wrapper stays on Process for the rest of the process. Returns the
+      # standard output of forking after `wrap`, its standard error, which can hold Ruby's warnings
+      # about the wrapper, and the status of that Ruby.
+      def fork_after(wrap)
+        script = <<~RUBY
+          require "minitest/mock"
+          require "semantic_logger"
+          $stdout.sync = true
+          SemanticLogger.add_appender(appender: Class.new(SemanticLogger::Subscriber) {
+            def log(_log) = true
+            def reopen = puts("reopened")
+          }.new)
+          #{wrap}
+          Process.wait(fork { SemanticLogger.flush; exit!(0) })
+          puts "child exited \#{$?.exitstatus}"
+        RUBY
+        Open3.capture3(RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script)
+      end
+
+      it "forks and reopens once after an alias chain wraps Process._fork" do
+        skip "fork not supported on this platform" unless Process.respond_to?(:_fork)
+
+        output, errors, status = fork_after(<<~RUBY)
+          class << Process
+            alias_method :_fork_before_app, :_fork
+            def _fork = _fork_before_app
+          end
+        RUBY
+
+        assert_predicate status, :success?, errors
+        assert_equal "reopened\nchild exited 0\n", output, errors
+      end
+
+      it "forks and reopens once after Minitest's stub of Process._fork is restored" do
+        skip "fork not supported on this platform" unless Process.respond_to?(:_fork)
+
+        output, errors, status = fork_after("Process.stub(:_fork, nil) {}")
+
+        assert_predicate status, :success?, errors
+        assert_equal "reopened\nchild exited 0\n", output, errors
       end
     end
   end
