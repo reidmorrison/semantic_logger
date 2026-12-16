@@ -78,12 +78,10 @@ search, filter, and build dashboards on those fields directly, no log parsing re
 
 ## Quick start
 
-> These pages describe v6, which is a pre-release. The commands below install the latest release, v5.
-> For v6, use `gem install semantic_logger --pre`, or `gem "semantic_logger", "~> 6.0.0.beta1"` in your
-> `Gemfile`, and see [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6).
-> In a Rails application, upgrade `rails_semantic_logger` to its v6 pre-release at the same time, since its
-> v5 releases do not support Semantic Logger v6: `gem "semantic_logger", "~> 6.0.0.beta1"` and
-> `gem "rails_semantic_logger", "~> 6.0.0.beta1"`.
+> These pages describe v6. To upgrade from v5, see
+> [Upgrading to Semantic Logger v6](upgrading.html#upgrading-to-semantic-logger-v6). In a Rails
+> application, upgrade `rails_semantic_logger` to v6 at the same time, since its v5 releases do not
+> support Semantic Logger v6: `gem "semantic_logger", "~> 6.0"` and `gem "rails_semantic_logger", "~> 6.0"`.
 > For v5, see [its documentation](https://github.com/reidmorrison/semantic_logger/tree/v5.4.0/docs).
 
 Install the gem:
@@ -5942,15 +5940,14 @@ list of tested Ruby and Rails versions, see the
 
 ### Installation
 
-> This guide describes Rails Semantic Logger v6, which is a pre-release and requires Semantic Logger
-> v6. For v5, which requires Semantic Logger v5, see
-> [its guide](https://github.com/reidmorrison/semantic_logger/blob/v5.4.0/docs/rails.md).
+> This guide describes Rails Semantic Logger v6, which requires Semantic Logger v6. For v5, which
+> requires Semantic Logger v5, see [its guide](https://github.com/reidmorrison/semantic_logger/blob/v5.4.0/docs/rails.md).
 
 Add the following lines to your `Gemfile`:
 
 ~~~ruby
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
-gem "semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0"
+gem "semantic_logger", "~> 6.0"
 gem "amazing_print" # optional
 ~~~
 
@@ -7444,8 +7441,8 @@ each of its ports listens only on your own machine. To send the same logs and me
 
 ## Add the stack
 
-Run the generator in the root of the application. It needs Rails Semantic Logger 6.0.0.beta1 or
-later, and Docker with Compose to run the stack.
+Run the generator in the root of the application. It needs Rails Semantic Logger v6, and Docker with
+Compose to run the stack.
 
 ~~~shell
 bin/rails generate rails_semantic_logger:observability
@@ -8120,8 +8117,8 @@ for the changes there. Change the requirements of both gems in the `Gemfile`, as
 
 ~~~ruby
 # Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
+gem "rails_semantic_logger", "~> 6.0"
 ~~~
 
 For a Rails application the largest change is the metrics: renamed after the OpenTelemetry
@@ -10409,26 +10406,24 @@ then wait on that thread's own queue, which can stop all logging while the queue
 
 ### Upgrading to Semantic Logger v6
 
-v6 is a pre-release, `6.0.0.beta1`, which Bundler and RubyGems only install when asked for one. Until
-6.0.0 is released, `"~> 6.0"` does not accept it. This does, as well as the pre-releases after it,
-6.0.0, and the patch releases of 6.0:
+Change the requirement in the `Gemfile`:
 
 ~~~ruby
 # Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
 ~~~
 
-In a Rails application, upgrade `rails_semantic_logger` to its v6 pre-release at the same time:
+In a Rails application, upgrade `rails_semantic_logger` to v6 at the same time:
 
 ~~~ruby
 # Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
+gem "rails_semantic_logger", "~> 6.0"
 ~~~
 
-Without a version for `rails_semantic_logger`, Bundler can choose `rails_semantic_logger` 5.3 with this
-pre-release, without an error, since 5.3 does not exclude Semantic Logger v6, but the two are not
-supported together. See
+Without a version for `rails_semantic_logger`, Bundler can choose `rails_semantic_logger` 5.3 with v6,
+without an error, since 5.3 does not exclude Semantic Logger v6, but the two are not supported
+together. See
 [Rails Semantic Logger](#rails-semantic-logger).
 
 These notes cover its metrics changes, the removal of what v5 deprecated, and its other changes in
@@ -11033,15 +11028,7 @@ gems keep their major versions in step: `rails_semantic_logger` v6 requires Sema
 `rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
 Bundler can choose one of them, rather than 5.4, when the `Gemfile` lists `semantic_logger` with no
 version, or with one that allows v6, and its `rails_semantic_logger` requirement allows one of them
-but not v6, such as `"~> 5.0"`. So change both requirements. For the pre-releases:
-
-~~~ruby
-# Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
-~~~
-
-Once both gems have released 6.0.0:
+but not v6, such as `"~> 5.0"`. So change both requirements:
 
 ~~~ruby
 # Gemfile

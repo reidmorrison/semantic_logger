@@ -108,25 +108,22 @@ upgrading between major versions.
 
     gem install semantic_logger
 
-That installs the latest release, v5, whose documentation is in its
-[docs directory](https://github.com/reidmorrison/semantic_logger/tree/v5.4.0/docs). This page, and
-[logger.reidmorrison.com](https://logger.reidmorrison.com/), describe v6, which is a pre-release:
-
-    gem install semantic_logger --pre
-
 Or, in a `Gemfile`:
 
 ~~~ruby
-gem "semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
 ~~~
 
-In a Rails application, upgrade `rails_semantic_logger` to its v6 pre-release at the same time, since its
-v5 releases do not support Semantic Logger v6:
+In a Rails application, upgrade `rails_semantic_logger` to v6 at the same time, since its v5 releases
+do not support Semantic Logger v6:
 
 ~~~ruby
-gem "semantic_logger", "~> 6.0.0.beta1"
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
+gem "rails_semantic_logger", "~> 6.0"
 ~~~
+
+This page, and [logger.reidmorrison.com](https://logger.reidmorrison.com/), describe v6. The
+documentation of v5 is in its [docs directory](https://github.com/reidmorrison/semantic_logger/tree/v5.4.0/docs).
 
 To configure a stand-alone application for Semantic Logger:
 
