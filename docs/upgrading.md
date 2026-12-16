@@ -61,26 +61,24 @@ then wait on that thread's own queue, which can stop all logging while the queue
 
 ### Upgrading to Semantic Logger v6
 
-v6 is a pre-release, `6.0.0.beta1`, which Bundler and RubyGems only install when asked for one. Until
-6.0.0 is released, `"~> 6.0"` does not accept it. This does, as well as the pre-releases after it,
-6.0.0, and the patch releases of 6.0:
+Change the requirement in the `Gemfile`:
 
 ~~~ruby
 # Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
 ~~~
 
-In a Rails application, upgrade `rails_semantic_logger` to its v6 pre-release at the same time:
+In a Rails application, upgrade `rails_semantic_logger` to v6 at the same time:
 
 ~~~ruby
 # Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
+gem "rails_semantic_logger", "~> 6.0"
 ~~~
 
-Without a version for `rails_semantic_logger`, Bundler can choose `rails_semantic_logger` 5.3 with this
-pre-release, without an error, since 5.3 does not exclude Semantic Logger v6, but the two are not
-supported together. See
+Without a version for `rails_semantic_logger`, Bundler can choose `rails_semantic_logger` 5.3 with v6,
+without an error, since 5.3 does not exclude Semantic Logger v6, but the two are not supported
+together. See
 [Rails Semantic Logger](#rails-semantic-logger).
 
 These notes cover its metrics changes, the removal of what v5 deprecated, and its other changes in
@@ -685,15 +683,7 @@ gems keep their major versions in step: `rails_semantic_logger` v6 requires Sema
 `rails_semantic_logger` 5.0 to 5.3 do not exclude Semantic Logger v6, but are not supported with it.
 Bundler can choose one of them, rather than 5.4, when the `Gemfile` lists `semantic_logger` with no
 version, or with one that allows v6, and its `rails_semantic_logger` requirement allows one of them
-but not v6, such as `"~> 5.0"`. So change both requirements. For the pre-releases:
-
-~~~ruby
-# Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
-~~~
-
-Once both gems have released 6.0.0:
+but not v6, such as `"~> 5.0"`. So change both requirements:
 
 ~~~ruby
 # Gemfile
@@ -708,6 +698,9 @@ v5 too:
 # Gemfile
 gem "rails_semantic_logger", "~> 5.4"
 ~~~
+
+Semantic Logger v5 no longer gets fixes, security fixes included: see the
+[security policy](https://github.com/reidmorrison/semantic_logger/blob/main/SECURITY.md#supported-versions).
 
 After `bundle update semantic_logger rails_semantic_logger`, check in `Gemfile.lock` that both gems
 have the same major version.

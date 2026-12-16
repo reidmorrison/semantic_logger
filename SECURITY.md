@@ -17,9 +17,9 @@ Security fixes are released for the latest minor version of the current major ve
 
 | Version            | Supported |
 |--------------------|-----------|
-| 5.x (latest minor) | Yes       |
-| Older 5.x minors   | No        |
-| < 5.0              | No        |
+| 6.x (latest minor) | Yes       |
+| Older 6.x minors   | No        |
+| < 6.0              | No        |
 
 Pre-releases, both betas and release candidates, do not get fixes of their own. Each one has the fixes
 that are in `main` when it is released, so a later fix is in the next pre-release or release made

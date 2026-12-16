@@ -21,8 +21,8 @@ for the changes there. Change the requirements of both gems in the `Gemfile`, as
 
 ~~~ruby
 # Gemfile
-gem "semantic_logger", "~> 6.0.0.beta1"
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0"
+gem "rails_semantic_logger", "~> 6.0"
 ~~~
 
 For a Rails application the largest change is the metrics: renamed after the OpenTelemetry

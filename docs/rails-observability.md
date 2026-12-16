@@ -36,8 +36,8 @@ each of its ports listens only on your own machine. To send the same logs and me
 
 ## Add the stack
 
-Run the generator in the root of the application. It needs Rails Semantic Logger 6.0.0.beta1 or
-later, and Docker with Compose to run the stack.
+Run the generator in the root of the application. It needs Rails Semantic Logger v6, and Docker with
+Compose to run the stack.
 
 ~~~shell
 bin/rails generate rails_semantic_logger:observability
