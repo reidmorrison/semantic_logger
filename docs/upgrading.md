@@ -699,6 +699,9 @@ v5 too:
 gem "rails_semantic_logger", "~> 5.4"
 ~~~
 
+Semantic Logger v5 no longer gets fixes, security fixes included: see the
+[security policy](https://github.com/reidmorrison/semantic_logger/blob/main/SECURITY.md#supported-versions).
+
 After `bundle update semantic_logger rails_semantic_logger`, check in `Gemfile.lock` that both gems
 have the same major version.
 

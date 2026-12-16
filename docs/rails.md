@@ -81,7 +81,8 @@ list of tested Ruby and Rails versions, see the
 ### Installation
 
 > This guide describes Rails Semantic Logger v6, which requires Semantic Logger v6. For v5, which
-> requires Semantic Logger v5, see [its guide](https://github.com/reidmorrison/semantic_logger/blob/v5.4.0/docs/rails.md).
+> requires Semantic Logger v5, see
+> [its guide](https://github.com/reidmorrison/semantic_logger/blob/v5.4.0/docs/rails.md).
 
 Add the following lines to your `Gemfile`:
 

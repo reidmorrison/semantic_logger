@@ -123,7 +123,8 @@ gem "rails_semantic_logger", "~> 6.0"
 ~~~
 
 This page, and [logger.reidmorrison.com](https://logger.reidmorrison.com/), describe v6. The
-documentation of v5 is in its [docs directory](https://github.com/reidmorrison/semantic_logger/tree/v5.4.0/docs).
+documentation of v5 is in its
+[docs directory](https://github.com/reidmorrison/semantic_logger/tree/v5.4.0/docs).
 
 To configure a stand-alone application for Semantic Logger:
 
